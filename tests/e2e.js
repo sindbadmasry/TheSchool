@@ -1,0 +1,202 @@
+/**
+ * اختبار شامل للواجهة مع الباك اند الحقيقي (Code.gs) على محاكي Apps Script.
+ * التشغيل: node tests/e2e.js
+ * اختياري: LIBS_DIR=مجلد فيه node_modules لـ alpinejs و @fortawesome و tw.css (لو الـ CDN غير متاح)
+ * اختياري: SHOTS_DIR=مجلد لحفظ لقطات الشاشة
+ */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright');
+const { createGas } = require('./gas-mock');
+
+const ROOT = path.join(__dirname, '..');
+const LIBS = process.env.LIBS_DIR;
+const SHOTS = process.env.SHOTS_DIR;
+const API = 'https://script.google.com/macros/s/TEST/exec';
+
+const server = http.createServer((req, res) => {
+  const p = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]).replace(/^\/$/, '/index.html'));
+  if (!p.startsWith(ROOT) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); }
+  const type = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(p)] || 'text/plain';
+  res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
+  fs.createReadStream(p).pipe(res);
+});
+
+(async () => {
+  await new Promise(r => server.listen(0, r));
+  const base = 'http://127.0.0.1:' + server.address().port + '/';
+  const gas = createGas();
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
+  const errors = [];
+  const page = await ctx.newPage();
+  page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  page.on('console', m => { if (m.type() === 'error' || /Alpine Expression Error/.test(m.text())) errors.push(m.type() + ': ' + m.text()); });
+  page.on('dialog', d => d.dismiss());
+
+  await ctx.route(API, async route => {
+    const body = route.request().postData();
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(gas.call(body)) });
+  });
+  if (LIBS) {
+    const nm = path.join(LIBS, 'node_modules');
+    await ctx.route('https://cdn.tailwindcss.com/**', r => r.fulfill({ contentType: 'text/javascript', body: `document.head.insertAdjacentHTML('beforeend', ${JSON.stringify('<style>' + fs.readFileSync(path.join(LIBS, 'tw.css'), 'utf8') + '</style>')});` }));
+    await ctx.route('https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(nm, 'alpinejs/dist/cdn.min.js')) }));
+    await ctx.route('https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css', r => r.fulfill({ contentType: 'text/css', body: fs.readFileSync(path.join(nm, '@fortawesome/fontawesome-free/css/all.min.css'), 'utf8').replace(/\.\.\/webfonts\//g, 'https://fa.local/webfonts/') }));
+    await ctx.route('https://fa.local/webfonts/*', r => r.fulfill({ body: fs.readFileSync(path.join(nm, '@fortawesome/fontawesome-free/webfonts', path.basename(new URL(r.request().url()).pathname))) }));
+    await ctx.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
+  }
+
+  const shot = async name => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name + '.png'), fullPage: false }); };
+  const step = async (name, fn) => { process.stdout.write('• ' + name + ' ... '); await fn(); console.log('ok'); };
+  const app = () => page.evaluate(() => document.body._x_dataStack[0]);
+  const tab = async name => { await page.locator('nav button', { hasText: name }).click(); await page.waitForTimeout(150); };
+  const idle = () => page.waitForFunction(() => !document.body._x_dataStack[0].loading);
+  const assert = (c, m) => { if (!c) throw new Error(m); };
+
+  await page.goto(base);
+  await page.waitForFunction(() => window.Alpine && document.body._x_dataStack);
+
+  await step('ضبط رابط السكريبت والدخول', async () => {
+    await page.click('button:has-text("إعدادات الاتصال")');
+    await page.fill('input[type=url]', API);
+    await page.click('button:has-text("اختبار")');
+    await page.waitForSelector('text=تم الاتصال بنجاح');
+    await page.locator('button', { hasText: /^حفظ$/ }).last().click();
+    await page.fill('input[placeholder="اسم المستخدم"]', 'admin');
+    await page.fill('input[placeholder="كلمة المرور"]', 'admin');
+    await page.click('button:has-text("دخول")');
+    await page.waitForSelector('header');
+    await idle();
+    await shot('01-home-empty');
+  });
+
+  await step('تحميل البيانات التجريبية', async () => {
+    await page.click('text=أو جرّب ببيانات تجريبية');
+    await page.click('button:has-text("تأكيد")');
+    await idle();
+    const n = await page.evaluate(() => document.body._x_dataStack[0].data.Students.length);
+    assert(n === 72, 'students ' + n);
+  });
+
+  await step('توليد الجدول تلقائياً وحفظه', async () => {
+    await tab('الجدول');
+    await page.click('button:has-text("توليد تلقائي")');
+    await page.click('button:has-text("ابدأ التوليد")');
+    await page.waitForSelector('text=تم توزيع 192 من 192 حصة', { timeout: 20000 });
+    await shot('02-generate-result');
+    await page.locator('.fixed:visible button:has(.fa-floppy-disk)').click();
+    await idle();
+    const s = await page.evaluate(() => { const a = document.body._x_dataStack[0]; return { tt: a.data.Timetable.length, dirty: a.ttDirty, conflicts: a.ttConflicts, missing: a.ttMissing.length }; });
+    assert(s.tt === 192 && !s.dirty && s.conflicts === 0 && s.missing === 0, JSON.stringify(s));
+    await shot('03-timetable-class');
+  });
+
+  await step('تعديل يدوي: تبديل حصتين وتثبيت', async () => {
+    const cells = page.locator('button.tt-cell');
+    await cells.nth(0).click();
+    await page.click('button:has-text("تبديل")');
+    await cells.nth(1).click();
+    let s = await page.evaluate(() => document.body._x_dataStack[0].ttDirty);
+    assert(s, 'dirty after swap');
+    await cells.nth(0).click();
+    await page.locator('.fixed button', { hasText: 'تثبيت' }).click();
+    await page.locator('.fixed .fa-xmark').first().click({ force: true }).catch(() => {});
+    await page.evaluate(() => { document.body._x_dataStack[0].cellModal.show = false; });
+    await page.click('button:has-text("حفظ الجدول")');
+    await idle();
+    s = await page.evaluate(() => document.body._x_dataStack[0].data.Timetable.filter(r => r.Locked === 'نعم').length);
+    assert(s === 1, 'locked saved ' + s);
+    await page.click('button:has-text("جدول معلم")');
+    await page.waitForTimeout(100);
+    await shot('04-timetable-teacher');
+  });
+
+  await step('تسجيل الحضور والغياب', async () => {
+    await tab('الحضور');
+    const cards = page.locator('div.card:has(button:has-text("غائب"))');
+    await cards.nth(0).locator('button:has-text("غائب")').click();
+    await cards.nth(1).locator('button:has-text("متأخر")').click();
+    await cards.nth(2).locator('button:has-text("بعذر")').click();
+    await shot('05-attendance');
+    await page.click('button:has-text("حفظ الحضور")');
+    await idle();
+    const r = await page.evaluate(() => { const a = document.body._x_dataStack[0]; return a.data.Attendance.map(x => [x.Absent, x.Late, x.Excused, x.Present]); });
+    assert(JSON.stringify(r) === '[[1,1,1,10]]', JSON.stringify(r));
+    await page.click('button:has-text("التقارير")');
+    await page.waitForTimeout(100);
+    await shot('06-attendance-report');
+  });
+
+  await step('إضافة طالب', async () => {
+    await tab('الطلاب');
+    await page.locator('button:has(.fa-plus)').first().click();
+    await page.locator('.fixed:visible input[type=text]').first().fill('يوسف محمد أحمد');
+    await page.locator('.fixed:visible input[type=tel]').fill('01098765432');
+    await page.locator('.fixed:visible button', { hasText: /^حفظ$/ }).click();
+    await idle();
+    const st = await page.evaluate(() => document.body._x_dataStack[0].data.Students.find(s => s.Name === 'يوسف محمد أحمد'));
+    assert(st && st.Guardian_Phone === '01098765432', JSON.stringify(st));
+    await shot('07-students');
+  });
+
+  await step('امتحان ورصد درجات', async () => {
+    await tab('الدرجات');
+    await page.click('button:has-text("امتحان / تقييم جديد")');
+    const m = page.locator('.fixed:visible');
+    await m.locator('input[type=text]').first().fill('اختبار نوفمبر');
+    await m.locator('select').nth(1).selectOption({ index: 1 });
+    await page.click('button:has-text("حفظ ورصد الدرجات")');
+    await idle();
+    const inputs = page.locator('.fixed:visible input[inputmode=decimal]');
+    await inputs.nth(0).fill('18');
+    await inputs.nth(1).fill('7');
+    await page.locator('.fixed:visible button', { hasText: /^غ$/ }).nth(2).click();
+    await shot('08-scores');
+    await page.click('button:has-text("حفظ الدرجات")');
+    await idle();
+    const sc = await page.evaluate(() => Object.values(document.body._x_dataStack[0].data.Exams[0]._scores));
+    assert(JSON.stringify(sc.sort()) === JSON.stringify([18, 7, 'غ'].sort()), JSON.stringify(sc));
+    await shot('09-grades');
+  });
+
+  await step('تحصيل مصروفات', async () => {
+    await tab('المالية');
+    await page.locator('table button:has-text("تحصيل")').first().click();
+    await page.locator('.fixed:visible input[type=number]').fill('1500');
+    await page.click('button:has-text("تسجيل الدفعة")');
+    await idle();
+    await page.locator('.fixed:visible button', { hasText: /^\s*لا\s*$/ }).click();
+    const paid = await page.evaluate(() => document.body._x_dataStack[0].finStats.collected);
+    assert(paid === 1500, 'paid ' + paid);
+    await shot('10-finance');
+  });
+
+  await step('حساب معلم يرى جدوله', async () => {
+    await tab('الإدارة');
+    await page.click('button:has-text("المستخدمين")');
+    const f = page.locator('div.card:has(p:has-text("إضافة مستخدم"))');
+    await f.locator('input').nth(0).fill('teacher1');
+    await f.locator('input').nth(1).fill('1234');
+    await f.locator('select').nth(0).selectOption('teacher');
+    await f.locator('select').nth(1).selectOption({ index: 1 });
+    await f.locator('button:has-text("إضافة")').click();
+    await idle();
+    await page.click('header button:has(.fa-power-off)');
+    await page.fill('input[placeholder="اسم المستخدم"]', 'teacher1');
+    await page.fill('input[placeholder="كلمة المرور"]', '1234');
+    await page.click('button:has-text("دخول")');
+    await idle();
+    const tabs = await page.locator('nav button').allInnerTexts();
+    assert(!tabs.join().includes('المالية'), 'teacher should not see finance: ' + tabs);
+    await shot('11-teacher-home');
+    await tab('الجدول');
+    await shot('12-teacher-timetable');
+  });
+
+  console.log(errors.length ? 'JS errors:\n' + errors.join('\n') : 'no JS errors');
+  await browser.close();
+  server.close();
+  process.exit(errors.length ? 1 : 0);
+})().catch(e => { console.error('\nFAILED:', e.message); process.exit(1); });

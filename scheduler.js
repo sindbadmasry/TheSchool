@@ -1,0 +1,334 @@
+/**
+ * محرك توليد جدول الحصص تلقائياً
+ * ------------------------------------------------------------
+ * يعمل بالكامل في المتصفح (بدون خادم) على مرحلتين:
+ *  1) الإنشاء: توزيع كل الحصص مع احترام القيود الإلزامية بطريقة "الإزاحة" (ejection chains):
+ *     لو الحصة لا تجد خانة فاضية، تأخذ أنسب خانة وتُزيح الحصص المتعارضة لتُعاد جدولتها، مع قائمة تابو تمنع الدوران.
+ *  2) التحسين: محاكاة التلدين (simulated annealing) بتبديل/نقل الحصص لتقليل:
+ *     الفراغات في يوم الفصل، تكرار المادة في نفس اليوم، والفراغات في يوم المعلم.
+ *
+ * القيود الإلزامية:
+ *  - لا يدرّس المعلم فصلين في نفس الحصة، ولا يكون للفصل حصتان في نفس الوقت.
+ *  - أوقات عدم تواجد المعلم.
+ *  - الحد الأقصى لحصص المادة في اليوم (تلقائي = ceil(حصص الأسبوع / عدد الأيام)).
+ *  - الحد الأقصى لحصص المعلم في اليوم (اختياري).
+ *  - الحصص المثبتة (المقفولة) لا تتحرك.
+ */
+(function (root) {
+  'use strict';
+
+  const W_CLASS_GAP = 10;   // خانة فارغة في يوم الفصل قبل آخر حصة
+  const W_SPREAD = 4;       // كل حصة إضافية لنفس المادة في نفس اليوم
+  const W_TEACHER_GAP = 1;  // فراغ في يوم المعلم بين أول وآخر حصة
+
+  function rng(seed) {
+    let a = (seed >>> 0) || 1;
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const now = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+
+  /** تجهيز المدخلات وفحصها قبل التوليد */
+  function prepare(input) {
+    const D = Math.max(1, input.days | 0), P = Math.max(1, input.periods | 0), S = D * P;
+    const errors = [], warnings = [];
+    const classIdx = {}, teacherIdx = {};
+    const classes = (input.classes || []).map((c, i) => { classIdx[c.id] = i; return { id: c.id, name: c.name || c.id, load: 0 }; });
+    const teachers = (input.teachers || []).map((t, i) => {
+      teacherIdx[t.id] = i;
+      const avail = new Uint8Array(S).fill(1);
+      (t.unavailable || []).forEach(k => {
+        const m = /^(\d+)-(\d+)$/.exec(String(k));
+        if (m && +m[1] < D && +m[2] < P) avail[(+m[1]) * P + (+m[2])] = 0;
+      });
+      let availCount = 0; for (let s = 0; s < S; s++) availCount += avail[s];
+      return { id: t.id, name: t.name || t.id, maxPerDay: Math.max(0, t.maxPerDay | 0), avail, availCount, load: 0 };
+    });
+
+    const assignments = [];
+    (input.assignments || []).forEach(a => {
+      const c = classIdx[a.classId], t = teacherIdx[a.teacherId];
+      const n = Math.max(0, a.periods | 0);
+      if (c === undefined || t === undefined || !n) { warnings.push({ type: 'skip', assignmentId: a.id }); return; }
+      const maxPerDay = a.maxPerDay > 0 ? a.maxPerDay | 0 : Math.ceil(n / D);
+      assignments.push({ id: a.id, c, t, subjectId: a.subjectId, n, maxPerDay, label: a.label || a.subjectId });
+      classes[c].load += n; teachers[t].load += n;
+    });
+
+    classes.forEach(c => { if (c.load > S) errors.push({ type: 'classOverload', name: c.name, load: c.load, slots: S }); });
+    teachers.forEach(t => {
+      if (t.load > t.availCount) errors.push({ type: 'teacherOverload', name: t.name, load: t.load, slots: t.availCount });
+      else if (t.maxPerDay && t.load > t.maxPerDay * D) errors.push({ type: 'teacherDayLimit', name: t.name, load: t.load, slots: t.maxPerDay * D });
+    });
+    assignments.forEach(a => {
+      if (a.n > a.maxPerDay * D) errors.push({ type: 'assignmentDayLimit', name: classes[a.c].name + ' / ' + a.label, load: a.n, slots: a.maxPerDay * D });
+    });
+    return { D, P, S, classes, teachers, assignments, errors, warnings, classIdx };
+  }
+
+  function generate(input) {
+    const started = now();
+    const timeLimit = input.timeLimitMs || 5000;
+    const prep = prepare(input);
+    const { D, P, S, classes, teachers, assignments } = prep;
+    const C = classes.length, T = teachers.length, A = assignments.length;
+
+    // الحصص (وحدات)
+    const unitA = [], unitLocked = [], lockedSlot = [];
+    const placedCount = new Array(A).fill(0);
+    const asgIndex = {}; assignments.forEach((a, i) => { asgIndex[a.id] = i; });
+    // الحصص المقفولة أولاً
+    (input.locked || []).forEach(l => {
+      const ai = asgIndex[l.assignmentId];
+      if (ai === undefined || placedCount[ai] >= assignments[ai].n) return;
+      if (l.day >= D || l.period >= P) return;
+      placedCount[ai]++;
+      unitA.push(ai); unitLocked.push(1); lockedSlot.push(l.day * P + l.period);
+    });
+    assignments.forEach((a, ai) => {
+      for (let k = placedCount[ai]; k < a.n; k++) { unitA.push(ai); unitLocked.push(0); lockedSlot.push(-1); }
+    });
+    const U = unitA.length;
+    const unitC = unitA.map(ai => assignments[ai].c), unitT = unitA.map(ai => assignments[ai].t);
+
+    let best = null;
+    let attempt = 0;
+    const baseSeed = (input.seed >>> 0) || 12345;
+    do {
+      const r = construct(baseSeed + attempt * 7919);
+      if (!best || r.unplaced.length < best.unplaced.length) best = r;
+      attempt++;
+    } while (best.unplaced.length && attempt < 30 && now() - started < timeLimit * 0.6);
+
+    const st = best.state;
+    const rand = rng(baseSeed ^ 0x9e3779b9);
+    improve(st, rand, started + timeLimit);
+
+    const placements = [];
+    for (let u = 0; u < U; u++) {
+      const s = st.unitSlot[u];
+      if (s < 0) continue;
+      const a = assignments[unitA[u]];
+      placements.push({ classId: classes[a.c].id, day: Math.floor(s / P), period: s % P, assignmentId: a.id, subjectId: a.subjectId, teacherId: teachers[a.t].id, locked: !!unitLocked[u] });
+    }
+    const unplacedMap = {};
+    for (let u = 0; u < U; u++) {
+      if (st.unitSlot[u] >= 0) continue;
+      const a = assignments[unitA[u]];
+      unplacedMap[a.id] = unplacedMap[a.id] || { assignmentId: a.id, classId: classes[a.c].id, teacherId: teachers[a.t].id, subjectId: a.subjectId, count: 0 };
+      unplacedMap[a.id].count++;
+    }
+    const score = fullScore(st);
+    return {
+      placements,
+      unplaced: Object.keys(unplacedMap).map(k => unplacedMap[k]),
+      errors: prep.errors,
+      warnings: prep.warnings,
+      stats: Object.assign({ total: U, placed: placements.length, attempts: attempt, ms: Math.round(now() - started) }, score)
+    };
+
+    /* ---------------- الحالة ---------------- */
+    function newState() {
+      return {
+        classOcc: new Int32Array(C * S).fill(-1),
+        teachOcc: new Int32Array(T * S).fill(-1),
+        unitSlot: new Int32Array(U).fill(-1),
+        dayA: new Int16Array(A * D),
+        dayT: new Int16Array(T * D)
+      };
+    }
+    function place(st, u, s) {
+      const d = (s / P) | 0;
+      st.classOcc[unitC[u] * S + s] = u; st.teachOcc[unitT[u] * S + s] = u; st.unitSlot[u] = s;
+      st.dayA[unitA[u] * D + d]++; st.dayT[unitT[u] * D + d]++;
+    }
+    function remove(st, u) {
+      const s = st.unitSlot[u]; if (s < 0) return;
+      const d = (s / P) | 0;
+      st.classOcc[unitC[u] * S + s] = -1; st.teachOcc[unitT[u] * S + s] = -1; st.unitSlot[u] = -1;
+      st.dayA[unitA[u] * D + d]--; st.dayT[unitT[u] * D + d]--;
+    }
+    function canPlace(st, u, s) {
+      const t = unitT[u], a = assignments[unitA[u]], d = (s / P) | 0;
+      if (st.classOcc[unitC[u] * S + s] >= 0 || st.teachOcc[t * S + s] >= 0) return false;
+      if (!teachers[t].avail[s] && !unitLocked[u]) return false;
+      if (st.dayA[unitA[u] * D + d] >= a.maxPerDay) return false;
+      const tm = teachers[t].maxPerDay;
+      if (tm && st.dayT[t * D + d] >= tm) return false;
+      return true;
+    }
+
+    /* ---------------- المرحلة 1: الإنشاء ---------------- */
+    function construct(seed) {
+      const rand = rng(seed);
+      const st = newState();
+      const locked = new Uint8Array(U);
+      const unplaced = [];
+      for (let u = 0; u < U; u++) {
+        if (unitLocked[u]) {
+          const s = lockedSlot[u];
+          if (st.classOcc[unitC[u] * S + s] < 0 && st.teachOcc[unitT[u] * S + s] < 0) { place(st, u, s); locked[u] = 1; }
+          else unplaced.push(u);
+        }
+      }
+      // ترتيب الصعوبة: المعلم الأكثر ضغطاً (حمل / خانات متاحة) والمادة الأكثر حصصاً أولاً
+      const difficulty = new Float64Array(U);
+      for (let u = 0; u < U; u++) {
+        const t = teachers[unitT[u]], a = assignments[unitA[u]];
+        difficulty[u] = t.load / Math.max(1, t.availCount) * 10 + a.n / a.maxPerDay / D + classes[unitC[u]].load / S + rand() * 0.5;
+      }
+      const queue = [];
+      for (let u = 0; u < U; u++) if (!locked[u] && st.unitSlot[u] < 0 && !unitLocked[u]) queue.push(u);
+      queue.sort((x, y) => difficulty[x] - difficulty[y]); // نسحب من آخر القائمة (الأصعب أولاً)
+
+      const tabu = new Int32Array(U * S);
+      const ejected = new Int32Array(U);
+      const maxIter = 60 * U + 5000;
+      let iter = 0;
+      const conf = [];
+      while (queue.length && iter < maxIter) {
+        iter++;
+        const u = queue.pop();
+        const c = unitC[u], t = unitT[u], ai = unitA[u], a = assignments[ai];
+        const tm = teachers[t].maxPerDay;
+        let bestS = -1, bestCost = Infinity, bestConf = null;
+        for (let pass = 0; pass < 2 && bestS < 0; pass++) {
+          for (let s = 0; s < S; s++) {
+            if (!teachers[t].avail[s]) continue;
+            if (pass === 0 && tabu[u * S + s] > iter) continue;
+            const d = (s / P) | 0;
+            conf.length = 0;
+            const co = st.classOcc[c * S + s];
+            if (co >= 0) { if (locked[co]) continue; conf.push(co); }
+            const to = st.teachOcc[t * S + s];
+            if (to >= 0 && to !== co) { if (locked[to]) continue; conf.push(to); }
+            // حد المادة في اليوم
+            let sameA = st.dayA[ai * D + d];
+            for (let k = 0; k < conf.length; k++) if (unitA[conf[k]] === ai) sameA--;
+            if (sameA >= a.maxPerDay) {
+              let pick = -1;
+              for (let p = 0; p < P; p++) {
+                const x = st.classOcc[c * S + d * P + p];
+                if (x >= 0 && unitA[x] === ai && !locked[x] && conf.indexOf(x) < 0) { pick = x; break; }
+              }
+              if (pick < 0) continue;
+              conf.push(pick);
+            }
+            // حد المعلم في اليوم
+            if (tm) {
+              let sameT = st.dayT[t * D + d];
+              for (let k = 0; k < conf.length; k++) if (unitT[conf[k]] === t) sameT--;
+              if (sameT >= tm) {
+                let pick = -1;
+                for (let p = 0; p < P; p++) {
+                  const x = st.teachOcc[t * S + d * P + p];
+                  if (x >= 0 && !locked[x] && conf.indexOf(x) < 0) { pick = x; break; }
+                }
+                if (pick < 0) continue;
+                conf.push(pick);
+              }
+            }
+            let cost = 0;
+            for (let k = 0; k < conf.length; k++) cost += 10 + ejected[conf[k]] * 2;
+            cost += st.dayA[ai * D + d] * 2 + (s % P) * 0.15 + rand() * 0.5;
+            if (cost < bestCost) { bestCost = cost; bestS = s; bestConf = conf.slice(); }
+          }
+        }
+        if (bestS < 0) { unplaced.push(u); continue; }
+        for (let k = 0; k < bestConf.length; k++) {
+          const x = bestConf[k];
+          const old = st.unitSlot[x];
+          remove(st, x);
+          ejected[x]++;
+          tabu[x * S + old] = iter + 8 + ((rand() * 10) | 0);
+          queue.push(x);
+        }
+        place(st, u, bestS);
+      }
+      while (queue.length) unplaced.push(queue.pop());
+      return { state: st, unplaced };
+    }
+
+    /* ---------------- التكلفة ---------------- */
+    function classDayCost(st, c, d) {
+      let last = -1;
+      for (let p = P - 1; p >= 0; p--) if (st.classOcc[c * S + d * P + p] >= 0) { last = p; break; }
+      let gaps = 0;
+      for (let p = 0; p < last; p++) if (st.classOcc[c * S + d * P + p] < 0) gaps++;
+      return gaps * W_CLASS_GAP;
+    }
+    function teacherDayCost(st, t, d) {
+      let first = -1, last = -1, n = 0;
+      for (let p = 0; p < P; p++) if (st.teachOcc[t * S + d * P + p] >= 0) { if (first < 0) first = p; last = p; n++; }
+      return first < 0 ? 0 : (last - first + 1 - n) * W_TEACHER_GAP;
+    }
+    function assignDayCost(st, ai, d) {
+      const n = st.dayA[ai * D + d];
+      return n > 1 ? (n - 1) * W_SPREAD : 0;
+    }
+    function fullScore(st) {
+      let classGaps = 0, teacherGaps = 0, repeats = 0;
+      for (let c = 0; c < C; c++) for (let d = 0; d < D; d++) classGaps += classDayCost(st, c, d) / W_CLASS_GAP;
+      for (let t = 0; t < T; t++) for (let d = 0; d < D; d++) teacherGaps += teacherDayCost(st, t, d) / W_TEACHER_GAP;
+      for (let ai = 0; ai < A; ai++) for (let d = 0; d < D; d++) repeats += assignDayCost(st, ai, d) / W_SPREAD;
+      return { classGaps, teacherGaps, repeats, score: classGaps * W_CLASS_GAP + teacherGaps * W_TEACHER_GAP + repeats * W_SPREAD };
+    }
+
+    /* ---------------- المرحلة 2: التحسين ---------------- */
+    function improve(st, rand, deadline) {
+      const movable = [];
+      for (let u = 0; u < U; u++) if (!unitLocked[u] && st.unitSlot[u] >= 0) movable.push(u);
+      if (!movable.length) return;
+      const iters = Math.min(400000, 400 * movable.length);
+      const T0 = 3, T1 = 0.05;
+      const keysC = [], keysT = [], keysA = [];
+      const addKey = (arr, k) => { if (arr.indexOf(k) < 0) arr.push(k); };
+      const localCost = () => {
+        let sum = 0;
+        for (let i = 0; i < keysC.length; i++) sum += classDayCost(st, (keysC[i] / D) | 0, keysC[i] % D);
+        for (let i = 0; i < keysT.length; i++) sum += teacherDayCost(st, (keysT[i] / D) | 0, keysT[i] % D);
+        for (let i = 0; i < keysA.length; i++) sum += assignDayCost(st, (keysA[i] / D) | 0, keysA[i] % D);
+        return sum;
+      };
+      for (let it = 0; it < iters; it++) {
+        if ((it & 1023) === 0 && now() > deadline) break;
+        const temp = T0 * Math.pow(T1 / T0, it / iters);
+        const u = movable[(rand() * movable.length) | 0];
+        const s1 = st.unitSlot[u];
+        const c = unitC[u];
+        const s2 = (rand() * S) | 0;
+        if (s2 === s1) continue;
+        const v = st.classOcc[c * S + s2];
+        if (v >= 0 && unitLocked[v]) continue;
+        const d1 = (s1 / P) | 0, d2 = (s2 / P) | 0;
+        keysC.length = 0; keysT.length = 0; keysA.length = 0;
+        addKey(keysC, c * D + d1); addKey(keysC, c * D + d2);
+        addKey(keysT, unitT[u] * D + d1); addKey(keysT, unitT[u] * D + d2);
+        addKey(keysA, unitA[u] * D + d1); addKey(keysA, unitA[u] * D + d2);
+        if (v >= 0) {
+          addKey(keysT, unitT[v] * D + d1); addKey(keysT, unitT[v] * D + d2);
+          addKey(keysA, unitA[v] * D + d1); addKey(keysA, unitA[v] * D + d2);
+        }
+        const before = localCost();
+        remove(st, u); if (v >= 0) remove(st, v);
+        let ok = canPlace(st, u, s2);
+        if (ok) { place(st, u, s2); if (v >= 0) { ok = canPlace(st, v, s1); if (ok) place(st, v, s1); else remove(st, u); } }
+        if (!ok) { place(st, u, s1); if (v >= 0) place(st, v, s2); continue; }
+        const delta = localCost() - before;
+        if (delta <= 0 || rand() < Math.exp(-delta / temp)) continue;
+        // تراجع
+        remove(st, u); if (v >= 0) remove(st, v);
+        place(st, u, s1); if (v >= 0) place(st, v, s2);
+      }
+    }
+  }
+
+  const api = { generate, prepare };
+  root.SchoolScheduler = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof self !== 'undefined' ? self : this);

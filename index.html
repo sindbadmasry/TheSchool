@@ -1,0 +1,1209 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#4f46e5">
+<meta name="description" content="نظام إدارة المدرسة: الطلاب، الجدول الدراسي التلقائي، الحضور والغياب، الدرجات، المصروفات">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="المدرسة">
+<title>إدارة المدرسة</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="scheduler.js"></script>
+<script src="app.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<style>
+body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparent; }
+[x-cloak] { display: none !important; }
+.custom-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 10px; }
+.inp { width: 100%; padding: .75rem 1rem; background: #f8fafc; border: 2px solid transparent; border-radius: 1rem; outline: none; font-weight: 700; transition: all .2s; }
+.inp:focus { border-color: #4f46e5; background: #fff; }
+.inp-sm { padding: .5rem .75rem; font-size: 12px; border-radius: .75rem; }
+.lbl { display: block; font-size: 11px; font-weight: 800; color: #64748b; margin-bottom: 4px; }
+.chip { padding: .35rem .75rem; border-radius: .75rem; font-size: 11px; font-weight: 900; white-space: nowrap; }
+.seg { display: flex; gap: .25rem; background: #e2e8f0; padding: .25rem; border-radius: 1rem; }
+.seg button { flex: 1; padding: .5rem; border-radius: .75rem; font-size: 12px; font-weight: 900; color: #475569; }
+.seg button.on { background: #fff; color: #4338ca; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+.card { background: #fff; border-radius: 1.25rem; border: 1px solid #f1f5f9; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+.btn { padding: .6rem 1rem; border-radius: 1rem; font-weight: 900; font-size: 13px; transition: all .15s; }
+.btn:active { transform: scale(.97); }
+.btn-p { background: #4f46e5; color: #fff; }
+.btn-s { background: #f1f5f9; color: #334155; }
+.tt-cell { min-width: 70px; height: 56px; }
+.tbl th, .tbl td { padding: .5rem; font-size: 12px; border-bottom: 1px solid #f1f5f9; text-align: right; }
+.tbl th { color: #64748b; font-weight: 900; font-size: 11px; }
+</style>
+</head>
+<body x-data="schoolApp()" x-init="init()" class="bg-slate-50 text-slate-900 min-h-screen pb-28">
+
+<!-- شاشة التحميل -->
+<div x-show="loading" x-cloak class="fixed inset-0 z-[3000] bg-black/60 backdrop-blur-md flex flex-col items-center justify-center text-white">
+  <div class="animate-spin rounded-full h-16 w-16 border-4 border-indigo-400 border-t-transparent mb-4"></div>
+  <p class="font-black animate-pulse">جاري المعالجة...</p>
+</div>
+
+<!-- رسائل التنبيه -->
+<div x-show="toast.show" x-cloak x-transition class="fixed top-4 inset-x-4 z-[4000] flex justify-center pointer-events-none">
+  <div class="px-5 py-3 rounded-2xl shadow-2xl font-black text-sm text-white max-w-md text-center" :class="toast.type === 'error' ? 'bg-rose-600' : 'bg-emerald-600'" x-text="toast.message"></div>
+</div>
+
+<!-- شاشة الدخول -->
+<div x-show="!isLoggedIn" x-cloak class="fixed inset-0 z-[2000] bg-gradient-to-br from-indigo-50 to-slate-100 flex items-center justify-center p-6 overflow-y-auto">
+  <div class="w-full max-w-md bg-white p-8 rounded-[2.5rem] shadow-2xl">
+    <div class="text-center mb-8">
+      <img src="icon-192.png" alt="" class="w-28 h-28 rounded-full mx-auto mb-4 shadow-xl shadow-indigo-200">
+      <h2 class="text-3xl font-black text-slate-800">إدارة المدرسة</h2>
+      <p class="text-slate-400 font-bold">تسجيل الدخول</p>
+    </div>
+    <div x-show="!apiUrl" class="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-2xl text-amber-800 text-xs font-bold">
+      <i class="fa-solid fa-triangle-exclamation ml-1"></i> لم يتم ضبط رابط Google Apps Script بعد. اضغط على "إعدادات الاتصال" بالأسفل.
+    </div>
+    <div class="space-y-4">
+      <input type="text" x-model="loginForm.username" placeholder="اسم المستخدم" class="inp p-5 text-center" autocomplete="username">
+      <input type="password" x-model="loginForm.password" @keyup.enter="login()" placeholder="كلمة المرور" class="inp p-5 text-center" autocomplete="current-password">
+      <button @click="login()" class="w-full py-5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-black text-lg shadow-lg shadow-indigo-200 transition-all active:scale-95">دخول</button>
+      <button @click="openApiModal()" class="w-full py-3 bg-slate-100 text-slate-600 rounded-2xl font-black text-sm"><i class="fa-solid fa-link ml-1"></i> إعدادات الاتصال</button>
+    </div>
+  </div>
+</div>
+
+<template x-if="isLoggedIn">
+<div class="max-w-5xl mx-auto">
+  <!-- الهيدر -->
+  <header class="bg-white/90 backdrop-blur-md sticky top-0 z-40 border-b px-5 py-3 flex justify-between items-center shadow-sm">
+    <div class="flex items-center gap-3 min-w-0">
+      <img src="icon-192.png" alt="" class="w-10 h-10 rounded-full shadow-lg">
+      <div class="min-w-0">
+        <h1 class="font-black text-lg leading-tight truncate" x-text="schoolName"></h1>
+        <p class="text-[10px] font-bold text-indigo-600" x-text="user.username + ' (' + roleName + ')' + (user.teacherId ? ' - ' + teacherName(user.teacherId) : '')"></p>
+      </div>
+    </div>
+    <div class="flex gap-2">
+      <button @click="fetchData()" class="p-2 bg-indigo-50 text-indigo-600 rounded-xl" title="تحديث"><i class="fa-solid fa-sync" :class="loading ? 'animate-spin' : ''"></i></button>
+      <button @click="logout()" class="p-2 bg-rose-50 text-rose-600 rounded-xl" title="خروج"><i class="fa-solid fa-power-off"></i></button>
+    </div>
+  </header>
+
+  <main class="p-4 space-y-5">
+
+    <!-- ===================== الرئيسية ===================== -->
+    <div x-show="currentTab === 'home'" class="space-y-5">
+      <div class="bg-gradient-to-br from-indigo-600 to-violet-700 p-5 rounded-3xl text-white shadow-xl relative overflow-hidden">
+        <p class="text-xs font-bold opacity-80" x-text="dayName(today()) + ' ' + today() + (setting('Academic_Year','') ? ' — العام الدراسي ' + setting('Academic_Year','') : '')"></p>
+        <h3 class="text-2xl font-black mt-1">حضور اليوم: <span class="tabular-nums" x-text="todayAtt.total ? todayAtt.rate + '%' : '—'"></span></h3>
+        <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-[11px] font-bold opacity-90">
+          <span>غياب اليوم: <b x-text="todayAtt.absent"></b></span>
+          <span>فصول مسجلة: <b x-text="todayAtt.classes + ' / ' + classes.length"></b></span>
+        </div>
+        <i class="fa-solid fa-school absolute -bottom-4 -left-4 text-8xl opacity-10"></i>
+      </div>
+
+      <div class="grid grid-cols-3 gap-3">
+        <div class="card p-4 text-center"><p class="text-[10px] font-black text-slate-400">الطلاب</p><p class="text-2xl font-black text-indigo-600" x-text="activeStudents.length"></p></div>
+        <div class="card p-4 text-center"><p class="text-[10px] font-black text-slate-400">المعلمين</p><p class="text-2xl font-black text-emerald-600" x-text="data.Teachers.length"></p></div>
+        <div class="card p-4 text-center"><p class="text-[10px] font-black text-slate-400">الفصول</p><p class="text-2xl font-black text-amber-600" x-text="data.Classes.length"></p></div>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <button @click="openAttFor(attForm.classId)" class="p-4 bg-emerald-600 text-white rounded-2xl font-black text-sm shadow-lg shadow-emerald-100"><i class="fa-solid fa-clipboard-check block text-2xl mb-1"></i>تسجيل الحضور</button>
+        <button @click="goTab('timetable')" class="p-4 bg-indigo-600 text-white rounded-2xl font-black text-sm shadow-lg shadow-indigo-100"><i class="fa-solid fa-calendar-days block text-2xl mb-1"></i>الجدول الدراسي</button>
+        <button x-show="isStaff" @click="goTab('students'); openStudentModal()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-user-plus block text-2xl mb-1 text-indigo-500"></i>طالب جديد</button>
+        <button x-show="isStaff" @click="goTab('finance'); openPayModal()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-money-bill-wave block text-2xl mb-1 text-emerald-500"></i>تحصيل مصروفات</button>
+        <button x-show="!isStaff" @click="goTab('grades')" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-file-pen block text-2xl mb-1 text-indigo-500"></i>رصد الدرجات</button>
+      </div>
+
+      <!-- جدولي اليوم -->
+      <div x-show="user.teacherId" class="card p-4">
+        <p class="font-black text-sm mb-3"><i class="fa-solid fa-chalkboard-user text-indigo-500 ml-1"></i> حصصي اليوم</p>
+        <p x-show="!myToday.length" class="text-xs text-slate-400 font-bold">لا توجد حصص اليوم</p>
+        <div class="space-y-2">
+          <template x-for="x in myToday" :key="x.p">
+            <div class="flex items-center gap-3 p-2 rounded-xl bg-slate-50">
+              <span class="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-black text-sm" x-text="x.p + 1"></span>
+              <div class="flex-1"><p class="font-black text-sm" x-text="subjectName(x.e?.subjectId)"></p><p class="text-[11px] text-slate-500 font-bold" x-text="'فصل ' + className(x.e?.classId) + (periodTimes[x.p] ? ' — ' + periodTimes[x.p] : '')"></p></div>
+              <button @click="openAttFor(x.e?.classId)" class="chip bg-emerald-50 text-emerald-700">الحضور</button>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- فصول لم يسجل حضورها -->
+      <div x-show="classes.length && missingClasses.length" class="card p-4">
+        <p class="font-black text-sm mb-3"><i class="fa-solid fa-hourglass-half text-amber-500 ml-1"></i> فصول لم يُسجَّل حضورها اليوم (<span x-text="missingClasses.length"></span>)</p>
+        <div class="flex flex-wrap gap-2">
+          <template x-for="c in missingClasses" :key="c.ID">
+            <button @click="openAttFor(c.ID)" class="chip bg-amber-50 text-amber-800 border border-amber-200" x-text="c.Name"></button>
+          </template>
+        </div>
+      </div>
+
+      <!-- تنبيهات الغياب -->
+      <div x-show="alertStudents.length" class="card p-4">
+        <p class="font-black text-sm mb-3"><i class="fa-solid fa-bell text-rose-500 ml-1"></i> تجاوزوا <span x-text="absenceAlert"></span> أيام غياب هذا الشهر</p>
+        <div class="divide-y">
+          <template x-for="x in alertStudents" :key="x.s.ID">
+            <div class="flex items-center justify-between py-2">
+              <button @click="openProfile(x.s)" class="text-right"><p class="font-black text-sm" x-text="x.s.Name"></p><p class="text-[10px] text-slate-400 font-bold" x-text="className(x.s.Class_ID)"></p></button>
+              <div class="flex items-center gap-2">
+                <span class="chip bg-rose-100 text-rose-700" x-text="x.n + ' يوم'"></span>
+                <a x-show="x.s.Guardian_Phone" :href="waLink(x.s.Guardian_Phone, 'السيد ولي أمر الطالب/ ' + x.s.Name + '\nنحيطكم علماً بأن عدد أيام غياب الطالب هذا الشهر ' + x.n + ' يوم.\n' + schoolName)" target="_blank" class="p-2 bg-emerald-50 text-emerald-600 rounded-lg"><i class="fa-brands fa-whatsapp"></i></a>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- ملخص مالي -->
+      <div x-show="isAdmin" class="grid grid-cols-2 gap-3">
+        <div class="card p-4 border-r-4 border-emerald-500"><p class="text-[10px] font-black text-slate-400">المحصّل هذا الشهر</p><p class="text-xl font-black text-emerald-600 tabular-nums" x-text="fmt(finStats.collected)"></p></div>
+        <div class="card p-4 border-r-4 border-rose-500"><p class="text-[10px] font-black text-slate-400">المتأخرات على الطلاب</p><p class="text-xl font-black text-rose-600 tabular-nums" x-text="fmt(finStats.outstanding)"></p></div>
+      </div>
+
+      <!-- بداية سريعة -->
+      <div x-show="isAdmin && !data.Classes.length" class="card p-5 border-2 border-dashed border-indigo-200">
+        <p class="font-black mb-2"><i class="fa-solid fa-rocket text-indigo-500 ml-1"></i> البداية</p>
+        <ol class="text-xs font-bold text-slate-600 space-y-1 list-decimal pr-5">
+          <li>من <b>الإدارة ← الإعدادات</b> اضبط اسم المدرسة وأيام الدراسة وعدد الحصص.</li>
+          <li>أضف <b>المواد</b> ثم <b>المعلمين</b> ثم <b>الفصول</b>.</li>
+          <li>من <b>الجدول ← خطة الحصص</b> حدد لكل فصل: المادة، المعلم، وعدد الحصص في الأسبوع.</li>
+          <li>اضغط <b>توليد تلقائي</b> ثم <b>حفظ</b>.</li>
+          <li>أضف الطلاب (أو استوردهم دفعة واحدة) وابدأ تسجيل الحضور.</li>
+        </ol>
+        <button @click="loadDemo()" class="btn btn-s mt-3 text-xs"><i class="fa-solid fa-flask ml-1"></i> أو جرّب ببيانات تجريبية</button>
+      </div>
+    </div>
+
+    <!-- ===================== الطلاب ===================== -->
+    <div x-show="currentTab === 'students'" class="space-y-4">
+      <div class="flex gap-2">
+        <div class="relative flex-1">
+          <i class="fa-solid fa-search absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
+          <input type="search" x-model="stuSearch" placeholder="بحث بالاسم أو الكود أو الهاتف" class="inp pr-10">
+        </div>
+        <button x-show="isStaff" @click="openStudentModal()" class="btn btn-p"><i class="fa-solid fa-plus"></i></button>
+      </div>
+      <div class="flex gap-2">
+        <select x-model="stuClass" class="inp inp-sm flex-1">
+          <option value="">كل الفصول</option>
+          <template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name + ' (' + classStudents(c.ID).length + ')'"></option></template>
+        </select>
+        <select x-model="stuStatus" class="inp inp-sm w-28">
+          <option value="نشط">نشط</option><option value="منقول">منقول</option><option value="">الكل</option>
+        </select>
+      </div>
+      <div class="flex gap-2 justify-between items-center">
+        <p class="text-xs font-black text-slate-500" x-text="filteredStudents.length + ' طالب'"></p>
+        <div class="flex gap-2">
+          <button x-show="isStaff" @click="openImport()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-file-import ml-1"></i>استيراد</button>
+          <button @click="printStudentList()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة كشف</button>
+        </div>
+      </div>
+      <div class="space-y-2">
+        <template x-for="s in filteredStudents.slice(0, stuLimit)" :key="s.ID">
+          <div @click="openProfile(s)" class="card p-3 flex items-center gap-3 cursor-pointer active:bg-slate-50">
+            <div class="w-11 h-11 rounded-full flex items-center justify-center font-black text-white shrink-0" :class="s.Gender === 'أنثى' ? 'bg-pink-400' : 'bg-indigo-400'" x-text="String(s.Name).charAt(0)"></div>
+            <div class="flex-1 min-w-0">
+              <p class="font-black text-sm truncate" x-text="s.Name"></p>
+              <p class="text-[11px] text-slate-500 font-bold" x-text="'#' + s.Code + ' — ' + className(s.Class_ID) + (s.Status === 'منقول' ? ' — منقول' : '')"></p>
+            </div>
+            <span x-show="absCount(s.ID)" class="chip bg-rose-50 text-rose-700" x-text="'غ ' + absCount(s.ID)"></span>
+            <span x-show="isStaff && studentRemaining(s) > 0" class="chip bg-amber-50 text-amber-700" x-text="fmt(studentRemaining(s))"></span>
+          </div>
+        </template>
+        <button x-show="filteredStudents.length > stuLimit" @click="stuLimit += 60" class="w-full btn btn-s">عرض المزيد</button>
+        <p x-show="!filteredStudents.length" class="text-center text-slate-400 font-bold py-10">لا يوجد طلاب</p>
+      </div>
+    </div>
+
+    <!-- ===================== الحضور والغياب ===================== -->
+    <div x-show="currentTab === 'attendance'" class="space-y-4">
+      <div class="seg">
+        <button :class="attView === 'take' ? 'on' : ''" @click="attView = 'take'">تسجيل الحضور</button>
+        <button :class="attView === 'report' ? 'on' : ''" @click="attView = 'report'">التقارير</button>
+      </div>
+
+      <!-- تسجيل -->
+      <div x-show="attView === 'take'" class="space-y-3">
+        <div class="card p-4 space-y-3">
+          <div x-show="isStaff" class="seg">
+            <button :class="attForm.kind === 'طلاب' ? 'on' : ''" @click="attForm.kind = 'طلاب'; loadAttForm()">الطلاب</button>
+            <button :class="attForm.kind === 'معلمين' ? 'on' : ''" @click="attForm.kind = 'معلمين'; loadAttForm()">المعلمين</button>
+          </div>
+          <div class="flex gap-2 items-end">
+            <button @click="shiftAttDate(-1)" class="btn btn-s"><i class="fa-solid fa-chevron-right"></i></button>
+            <div class="flex-1"><label class="lbl" x-text="'التاريخ — ' + dayName(attForm.date)"></label><input type="date" x-model="attForm.date" @change="loadAttForm()" class="inp inp-sm"></div>
+            <button @click="shiftAttDate(1)" class="btn btn-s"><i class="fa-solid fa-chevron-left"></i></button>
+          </div>
+          <div x-show="attForm.kind === 'طلاب'">
+            <label class="lbl">الفصل</label>
+            <select x-model="attForm.classId" @change="loadAttForm()" class="inp">
+              <template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template>
+            </select>
+          </div>
+          <p x-show="existingAtt" class="text-[11px] font-bold text-emerald-700 bg-emerald-50 p-2 rounded-xl"><i class="fa-solid fa-circle-check ml-1"></i> مسجّل بواسطة <span x-text="existingAtt && existingAtt.User"></span> — يمكنك التعديل والحفظ مرة أخرى</p>
+        </div>
+
+        <div class="grid grid-cols-4 gap-2 text-center">
+          <div class="card p-2"><p class="text-[10px] font-black text-slate-400">حاضر</p><p class="font-black text-emerald-600" x-text="attCounts.present"></p></div>
+          <div class="card p-2"><p class="text-[10px] font-black text-slate-400">غائب</p><p class="font-black text-rose-600" x-text="attCounts.absent"></p></div>
+          <div class="card p-2"><p class="text-[10px] font-black text-slate-400">متأخر</p><p class="font-black text-amber-600" x-text="attCounts.late"></p></div>
+          <div class="card p-2"><p class="text-[10px] font-black text-slate-400">بعذر</p><p class="font-black text-sky-600" x-text="attCounts.excused"></p></div>
+        </div>
+
+        <div class="flex gap-2">
+          <button @click="markAll('')" class="chip bg-emerald-50 text-emerald-700">الكل حاضر</button>
+          <button @click="markAll('غ')" class="chip bg-rose-50 text-rose-700">الكل غائب</button>
+          <button @click="printAttendanceSheet()" class="chip bg-white border text-slate-600 mr-auto"><i class="fa-solid fa-print ml-1"></i>طباعة الكشف</button>
+        </div>
+
+        <div class="space-y-2">
+          <template x-for="(p, i) in attPeople" :key="p.id">
+            <div class="card p-3" :class="attMarks[p.id] === 'غ' ? 'border-rose-200 bg-rose-50/40' : ''">
+              <div class="flex items-center justify-between mb-2">
+                <p class="font-black text-sm"><span class="text-slate-400 ml-1" x-text="(i + 1) + '.'"></span><span x-text="p.name"></span> <span class="text-[10px] text-slate-400" x-text="p.sub"></span></p>
+                <a x-show="attMarks[p.id] === 'غ' && p.phone && attForm.kind === 'طلاب'" :href="waLink(p.phone, absenceMsg(p.name, attForm.date))" target="_blank" class="p-1.5 px-2 bg-emerald-50 text-emerald-600 rounded-lg text-sm"><i class="fa-brands fa-whatsapp"></i></a>
+              </div>
+              <div class="grid grid-cols-4 gap-1">
+                <template x-for="st in ATT_STATUSES" :key="st.code">
+                  <button @click="setMark(p.id, st.code)" class="py-2 rounded-xl text-xs font-black transition-all" :class="(attMarks[p.id] || '') === st.code ? st.on : st.off" x-text="st.name"></button>
+                </template>
+              </div>
+            </div>
+          </template>
+          <p x-show="!attPeople.length" class="text-center text-slate-400 font-bold py-8">لا يوجد أحد في القائمة</p>
+        </div>
+        <div x-show="attPeople.length" class="sticky bottom-24 z-30">
+          <button @click="saveAtt()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black shadow-xl shadow-indigo-200"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ الحضور (<span x-text="attCounts.present + ' / ' + attCounts.total"></span>)</button>
+        </div>
+      </div>
+
+      <!-- التقارير -->
+      <div x-show="attView === 'report'" class="space-y-4">
+        <div class="card p-4 space-y-3">
+          <div class="flex gap-2">
+            <button @click="setRange(rep, 'today')" class="flex-1 btn btn-s text-xs">اليوم</button>
+            <button @click="setRange(rep, 'month')" class="flex-1 btn btn-s text-xs">الشهر الحالي</button>
+            <button @click="setRange(rep, 'all')" class="flex-1 btn btn-s text-xs">الكل</button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><label class="lbl">من</label><input type="date" x-model="rep.from" class="inp inp-sm"></div>
+            <div><label class="lbl">إلى</label><input type="date" x-model="rep.to" class="inp inp-sm"></div>
+            <div class="col-span-2"><label class="lbl">الفصل</label>
+              <select x-model="rep.classId" class="inp inp-sm"><option value="">كل الفصول</option><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
+            </div>
+          </div>
+          <button @click="printAttendanceReport()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة التقرير</button>
+        </div>
+
+        <div class="card p-4 overflow-x-auto">
+          <p class="font-black text-sm mb-2">الحضور حسب الفصل</p>
+          <table class="tbl w-full">
+            <tr><th>الفصل</th><th>أيام</th><th>غياب</th><th>تأخير</th><th>بعذر</th><th>الحضور</th></tr>
+            <template x-for="r in repClassRows" :key="r.c.ID">
+              <tr><td class="font-black" x-text="r.c.Name"></td><td x-text="r.days"></td><td class="text-rose-600 font-black" x-text="r.absent"></td><td x-text="r.late"></td><td x-text="r.excused"></td>
+                <td><div class="flex items-center gap-1"><div class="h-2 w-12 bg-slate-100 rounded-full overflow-hidden"><div class="h-full bg-emerald-500" :style="'width:' + r.rate + '%'"></div></div><span class="font-black" x-text="r.days ? r.rate + '%' : '-'"></span></div></td></tr>
+            </template>
+          </table>
+        </div>
+
+        <div class="card p-4">
+          <div class="flex justify-between items-center mb-2">
+            <p class="font-black text-sm">غياب يوم محدد</p>
+            <button @click="printAttendanceDay()" class="chip bg-slate-100 text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة</button>
+          </div>
+          <input type="date" x-model="rep.day" class="inp inp-sm mb-2">
+          <div class="divide-y">
+            <template x-for="x in dailyAbsent" :key="x.s.ID">
+              <div class="flex justify-between items-center py-2 text-sm">
+                <div><p class="font-black" x-text="x.s.Name"></p><p class="text-[10px] text-slate-400 font-bold" x-text="className(x.classId)"></p></div>
+                <div class="flex gap-2 items-center">
+                  <span class="chip" :class="x.code === 'غ' ? 'bg-rose-100 text-rose-700' : x.code === 'ت' ? 'bg-amber-100 text-amber-700' : 'bg-sky-100 text-sky-700'" x-text="ATT_STATUSES.find(a => a.code === x.code).name"></span>
+                  <a x-show="x.code === 'غ' && x.s.Guardian_Phone" :href="waLink(x.s.Guardian_Phone, absenceMsg(x.s.Name, rep.day))" target="_blank" class="p-1.5 px-2 bg-emerald-50 text-emerald-600 rounded-lg"><i class="fa-brands fa-whatsapp"></i></a>
+                </div>
+              </div>
+            </template>
+            <p x-show="!dailyAbsent.length" class="text-xs text-slate-400 font-bold py-2">لا يوجد غياب مسجل في هذا اليوم</p>
+          </div>
+        </div>
+
+        <div class="card p-4">
+          <p class="font-black text-sm mb-2">الطلاب الأكثر غياباً في الفترة</p>
+          <div class="divide-y">
+            <template x-for="x in repStudents" :key="x.s.ID">
+              <button @click="openProfile(x.s)" class="w-full flex justify-between items-center py-2 text-right">
+                <div><p class="font-black text-sm" x-text="x.s.Name"></p><p class="text-[10px] text-slate-400 font-bold" x-text="className(x.s.Class_ID) + ' — نسبة الحضور ' + x.a.rate + '%'"></p></div>
+                <div class="flex gap-1"><span class="chip bg-rose-100 text-rose-700" x-text="'غ ' + x.a.absent"></span><span x-show="x.a.late" class="chip bg-amber-100 text-amber-700" x-text="'ت ' + x.a.late"></span><span x-show="x.a.excused" class="chip bg-sky-100 text-sky-700" x-text="'ع ' + x.a.excused"></span></div>
+              </button>
+            </template>
+            <p x-show="!repStudents.length" class="text-xs text-slate-400 font-bold py-2">لا يوجد</p>
+          </div>
+        </div>
+
+        <div x-show="isStaff && repTeachers.length" class="card p-4">
+          <p class="font-black text-sm mb-2">غياب المعلمين في الفترة</p>
+          <template x-for="x in repTeachers" :key="x.t.ID">
+            <div class="flex justify-between items-center py-2 border-b last:border-0 text-sm">
+              <p class="font-black" x-text="x.t.Name"></p>
+              <div class="flex gap-1"><span class="chip bg-rose-100 text-rose-700" x-text="'غ ' + x.absent"></span><span class="chip bg-amber-100 text-amber-700" x-text="'ت ' + x.late"></span><span class="chip bg-sky-100 text-sky-700" x-text="'ع ' + x.excused"></span></div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== الجدول الدراسي ===================== -->
+    <div x-show="currentTab === 'timetable'" class="space-y-4">
+      <div x-show="isAdmin" class="seg">
+        <button :class="ttView === 'grid' ? 'on' : ''" @click="ttView = 'grid'">الجدول</button>
+        <button :class="ttView === 'plan' ? 'on' : ''" @click="ttView = 'plan'">خطة الحصص</button>
+      </div>
+
+      <!-- عرض الجدول -->
+      <div x-show="ttView === 'grid'" class="space-y-3">
+        <div x-show="isAdmin" class="flex flex-wrap gap-2">
+          <button @click="openGenerate()" class="btn btn-p flex-1"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توليد تلقائي</button>
+          <button x-show="ttDirty" @click="saveTT()" class="btn bg-emerald-600 text-white flex-1 animate-pulse"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ الجدول</button>
+          <button x-show="ttDirty" @click="loadTT()" class="btn btn-s" title="تراجع عن التعديلات"><i class="fa-solid fa-rotate-left"></i></button>
+          <button x-show="tt.length" @click="clearTT()" class="btn btn-s" title="مسح"><i class="fa-solid fa-eraser"></i></button>
+        </div>
+        <div x-show="ttDirty" class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold"><i class="fa-solid fa-circle-exclamation ml-1"></i> تعديلات غير محفوظة. اضغط "حفظ الجدول" لتظهر للجميع.</div>
+
+        <div class="card p-3 space-y-2">
+          <div class="seg">
+            <button :class="ttMode === 'class' ? 'on' : ''" @click="ttMode = 'class'">جدول فصل</button>
+            <button :class="ttMode === 'teacher' ? 'on' : ''" @click="ttMode = 'teacher'">جدول معلم</button>
+          </div>
+          <div class="flex gap-2">
+            <select x-show="ttMode === 'class'" x-model="ttClass" class="inp inp-sm flex-1"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
+            <select x-show="ttMode === 'teacher'" x-model="ttTeacher" class="inp inp-sm flex-1"><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name + ' (' + teacherWeek(t.ID) + ' حصة)'"></option></template></select>
+            <button @click="printTT()" class="btn btn-s" title="طباعة"><i class="fa-solid fa-print"></i></button>
+          </div>
+          <div class="flex flex-wrap gap-3 text-[11px] font-bold text-slate-500">
+            <span x-show="ttConflicts" class="text-rose-600"><i class="fa-solid fa-triangle-exclamation"></i> <span x-text="ttConflicts"></span> تعارض</span>
+            <span x-show="ttMissing.length" class="text-amber-600"><i class="fa-solid fa-circle-exclamation"></i> <span x-text="ttMissing.reduce((s, x) => s + x.n, 0)"></span> حصة غير موزعة</span>
+            <span x-show="swapFrom" class="text-indigo-600 font-black"><i class="fa-solid fa-right-left"></i> اختر الخانة للتبديل <button @click="swapFrom = null" class="underline mr-1">إلغاء</button></span>
+          </div>
+        </div>
+
+        <div class="card p-2 overflow-x-auto custom-scrollbar">
+          <table class="border-separate" style="border-spacing:3px">
+            <tr>
+              <th class="text-[10px] font-black text-slate-400 px-1"></th>
+              <template x-for="p in periodList" :key="p">
+                <th class="text-[11px] font-black text-slate-500 text-center"><span x-text="p + 1"></span><span x-show="periodTimes[p]" class="block text-[9px] text-slate-400" x-text="periodTimes[p]"></span></th>
+              </template>
+            </tr>
+            <template x-for="(dn, d) in days" :key="d">
+              <tr>
+                <th class="text-[11px] font-black text-slate-600 px-1 whitespace-nowrap" :class="d === todayDayIndex ? 'text-indigo-600' : ''" x-text="dn"></th>
+                <template x-for="p in periodList" :key="p">
+                  <td class="p-0">
+                    <template x-if="ttMode === 'class'">
+                      <button @click="clickCell(ttClass, d, p)" class="tt-cell w-full rounded-xl text-[11px] font-black leading-tight p-1 relative transition-all"
+                        :class="[cellAt(ttClass, d, p) ? 'text-white' : 'bg-slate-50 text-slate-300 border border-dashed border-slate-200', isConflict(cellAt(ttClass, d, p)) ? 'ring-4 ring-rose-500' : '', swapFrom && swapFrom.day === d && swapFrom.period === p ? 'ring-4 ring-indigo-400 scale-95' : '']"
+                        :style="cellAt(ttClass, d, p) ? 'background:' + subjectColor(cellAt(ttClass, d, p)?.subjectId) : ''">
+                        <template x-if="cellAt(ttClass, d, p)">
+                          <span><span class="block" x-text="subjectName(cellAt(ttClass, d, p)?.subjectId)"></span><span class="block text-[9px] font-bold opacity-90 truncate" x-text="teacherName(cellAt(ttClass, d, p)?.teacherId)"></span></span>
+                        </template>
+                        <span x-show="!cellAt(ttClass, d, p) && isAdmin">+</span>
+                        <i x-show="cellAt(ttClass, d, p) && cellAt(ttClass, d, p).locked" class="fa-solid fa-lock absolute top-1 left-1 text-[8px]"></i>
+                      </button>
+                    </template>
+                    <template x-if="ttMode === 'teacher'">
+                      <button @click="clickTeacherCell(ttTeacher, d, p)" class="tt-cell w-full rounded-xl text-[11px] font-black leading-tight p-1"
+                        :class="[teacherCells(ttTeacher, d, p).length ? 'text-white' : (teacherById(ttTeacher) && (teacherById(ttTeacher)._unav || []).indexOf(d + '-' + p) >= 0 ? 'bg-slate-200 text-slate-400' : 'bg-slate-50 text-slate-300 border border-dashed border-slate-200'), teacherCells(ttTeacher, d, p).length > 1 ? 'ring-4 ring-rose-500' : '']"
+                        :style="teacherCells(ttTeacher, d, p).length ? 'background:' + subjectColor(teacherCells(ttTeacher, d, p)[0]?.subjectId) : ''">
+                        <template x-if="teacherCells(ttTeacher, d, p).length">
+                          <span><span class="block" x-text="teacherCells(ttTeacher, d, p).map(e => className(e.classId)).join(' + ')"></span><span class="block text-[9px] font-bold opacity-90" x-text="subjectName(teacherCells(ttTeacher, d, p)[0]?.subjectId)"></span></span>
+                        </template>
+                        <span x-show="!teacherCells(ttTeacher, d, p).length && teacherById(ttTeacher) && (teacherById(ttTeacher)._unav || []).indexOf(d + '-' + p) >= 0" class="text-[9px]">غير متاح</span>
+                      </button>
+                    </template>
+                  </td>
+                </template>
+              </tr>
+            </template>
+          </table>
+          <p x-show="!classes.length" class="text-center text-slate-400 font-bold py-6 text-sm">أضف الفصول أولاً من تبويب الإدارة</p>
+        </div>
+
+        <!-- ملخص الفصل -->
+        <div x-show="ttMode === 'class' && ttClass" class="card p-4">
+          <p class="font-black text-sm mb-2">مواد الفصل وتوزيعها</p>
+          <div class="flex flex-wrap gap-2">
+            <template x-for="a in classAssignments(ttClass)" :key="a.ID">
+              <span class="chip text-white" :style="'background:' + subjectColor(a.Subject_ID)" :class="placedCount(a.ID) < num(a.Periods) ? 'ring-2 ring-offset-1 ring-amber-400' : ''"
+                x-text="subjectName(a.Subject_ID) + ' ' + placedCount(a.ID) + '/' + a.Periods"></span>
+            </template>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+          <button @click="printTT('allClasses')" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة جداول كل الفصول</button>
+          <button @click="printTT('allTeachers')" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة جداول كل المعلمين</button>
+        </div>
+        <p x-show="isAdmin" class="text-[11px] text-slate-400 font-bold"><i class="fa-solid fa-circle-info ml-1"></i> اضغط على أي حصة لتغييرها أو تبديلها أو تثبيتها. الحصص المثبتة <i class="fa-solid fa-lock"></i> لا يغيرها التوليد التلقائي.</p>
+      </div>
+
+      <!-- خطة الحصص -->
+      <div x-show="ttView === 'plan' && isAdmin" class="space-y-3">
+        <div class="card p-4 space-y-3">
+          <p class="text-xs font-bold text-slate-500">حدد لكل فصل المواد التي يدرسها، والمعلم، وعدد الحصص في الأسبوع. التوليد التلقائي يعتمد على هذه الخطة.</p>
+          <div class="flex gap-2">
+            <select x-model="asgClass" class="inp flex-1"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
+            <button @click="openAsgModal()" class="btn btn-p"><i class="fa-solid fa-plus"></i></button>
+          </div>
+          <div x-show="asgClass" class="flex items-center justify-between text-xs font-black">
+            <span :class="classLoad(asgClass) > totalSlots ? 'text-rose-600' : 'text-slate-600'" x-text="'إجمالي الحصص: ' + classLoad(asgClass) + ' من ' + totalSlots + ' خانة أسبوعياً'"></span>
+            <select x-show="classes.length > 1" @change="copyPlan($event.target.value); $event.target.value = ''" class="inp inp-sm w-40">
+              <option value="">نسخ خطة من فصل...</option>
+              <template x-for="c in classes.filter(c => c.ID !== asgClass && classAssignments(c.ID).length)" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template>
+            </select>
+          </div>
+        </div>
+        <div class="space-y-2">
+          <template x-for="a in classAssignments(asgClass)" :key="a.ID">
+            <div class="card p-3 flex items-center gap-3">
+              <span class="w-3 h-10 rounded-full" :style="'background:' + subjectColor(a.Subject_ID)"></span>
+              <div class="flex-1">
+                <p class="font-black text-sm" x-text="subjectName(a.Subject_ID)"></p>
+                <p class="text-[11px] text-slate-500 font-bold" x-text="teacherName(a.Teacher_ID) + (num(a.Max_Per_Day) ? ' — حد يومي ' + a.Max_Per_Day : '')"></p>
+              </div>
+              <span class="chip bg-indigo-50 text-indigo-700" x-text="a.Periods + ' حصة'"></span>
+              <button @click="openAsgModal(a)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
+              <button @click="deleteAsg(a)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
+            </div>
+          </template>
+          <p x-show="asgClass && !classAssignments(asgClass).length" class="text-center text-slate-400 font-bold py-6 text-sm">لا توجد مواد في خطة هذا الفصل</p>
+        </div>
+
+        <div class="card p-4 overflow-x-auto">
+          <p class="font-black text-sm mb-2">نصاب المعلمين</p>
+          <table class="tbl w-full">
+            <tr><th>المعلم</th><th>الحصص</th><th>المتاح</th><th>الحد اليومي</th></tr>
+            <template x-for="t in teachers" :key="t.ID">
+              <tr><td class="font-black" x-text="t.Name"></td>
+                <td :class="teacherLoad(t.ID) > totalSlots - (t._unav || []).length ? 'text-rose-600 font-black' : ''" x-text="teacherLoad(t.ID)"></td>
+                <td x-text="totalSlots - (t._unav || []).length"></td><td x-text="num(t.Max_Per_Day) || '-'"></td></tr>
+            </template>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== الدرجات ===================== -->
+    <div x-show="currentTab === 'grades'" class="space-y-4">
+      <div class="card p-4 space-y-2">
+        <div class="grid grid-cols-3 gap-2">
+          <select x-model="exClass" class="inp inp-sm"><option value="">كل الفصول</option><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
+          <select x-model="exSubject" class="inp inp-sm"><option value="">كل المواد</option><template x-for="s in subjects" :key="s.ID"><option :value="s.ID" x-text="s.Name"></option></template></select>
+          <select x-model="exTerm" class="inp inp-sm"><option value="">كل الفترات</option><template x-for="t in terms" :key="t"><option :value="t" x-text="t"></option></template></select>
+        </div>
+        <button @click="openExamModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> امتحان / تقييم جديد</button>
+      </div>
+
+      <div class="space-y-2">
+        <template x-for="x in filteredExams" :key="x.ID">
+          <div class="card p-3">
+            <div class="flex items-start gap-3">
+              <span class="w-3 h-12 rounded-full shrink-0" :style="'background:' + subjectColor(x.Subject_ID)"></span>
+              <div class="flex-1 min-w-0">
+                <p class="font-black text-sm" x-text="x.Name"></p>
+                <p class="text-[11px] text-slate-500 font-bold" x-text="subjectName(x.Subject_ID) + ' — ' + className(x.Class_ID) + ' — ' + (x.Term || '') + ' — ' + x.Date"></p>
+                <div class="flex flex-wrap gap-1 mt-1">
+                  <span class="chip bg-slate-100 text-slate-600" x-text="'من ' + x.Max_Score"></span>
+                  <span class="chip" :class="examStats(x).entered >= examStats(x).students ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'" x-text="'رُصد ' + examStats(x).entered + '/' + examStats(x).students"></span>
+                  <span x-show="examStats(x).entered" class="chip bg-indigo-50 text-indigo-700" x-text="'متوسط ' + examStats(x).avg"></span>
+                  <span x-show="examStats(x).entered" class="chip bg-emerald-50 text-emerald-700" x-text="'نجاح ' + examStats(x).passRate + '%'"></span>
+                </div>
+              </div>
+            </div>
+            <div class="flex gap-2 mt-2 justify-end">
+              <button @click="openScores(x)" class="chip bg-indigo-600 text-white"><i class="fa-solid fa-pen-to-square ml-1"></i>رصد الدرجات</button>
+              <button @click="printExam(x)" class="chip bg-slate-100 text-slate-600"><i class="fa-solid fa-print"></i></button>
+              <button @click="openExamModal(x)" class="chip bg-slate-100 text-slate-600"><i class="fa-solid fa-gear"></i></button>
+              <button x-show="isAdmin" @click="deleteExam(x)" class="chip bg-rose-50 text-rose-600"><i class="fa-solid fa-trash"></i></button>
+            </div>
+          </div>
+        </template>
+        <p x-show="!filteredExams.length" class="text-center text-slate-400 font-bold py-8">لا توجد امتحانات</p>
+      </div>
+
+      <div class="card p-4 space-y-2">
+        <p class="font-black text-sm"><i class="fa-solid fa-award text-amber-500 ml-1"></i> الشهادات والنتائج</p>
+        <div class="grid grid-cols-2 gap-2">
+          <select x-model="cardForm.classId" class="inp inp-sm"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
+          <select x-model="cardForm.term" class="inp inp-sm"><option value="">كل الفترات</option><template x-for="t in terms" :key="t"><option :value="t" x-text="t"></option></template></select>
+        </div>
+        <div class="flex gap-2">
+          <button @click="printCards(classStudents(cardForm.classId), cardForm.term)" class="flex-1 btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> شهادات الفصل</button>
+          <button @click="printClassResults()" class="flex-1 btn btn-s text-xs"><i class="fa-solid fa-list-ol ml-1"></i> نتيجة الفصل مرتبة</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== المالية ===================== -->
+    <div x-show="currentTab === 'finance' && isStaff" class="space-y-4">
+      <div class="seg">
+        <button :class="finView === 'collect' ? 'on' : ''" @click="finView = 'collect'">التحصيل</button>
+        <button :class="finView === 'expenses' ? 'on' : ''" @click="finView = 'expenses'">المصروفات</button>
+        <button x-show="isAdmin" :class="finView === 'plans' ? 'on' : ''" @click="finView = 'plans'">بنود الرسوم</button>
+      </div>
+
+      <div class="card p-4 space-y-2">
+        <div class="flex gap-2">
+          <button @click="setRange(finFilter, 'today')" class="flex-1 btn btn-s text-xs">اليوم</button>
+          <button @click="setRange(finFilter, 'month')" class="flex-1 btn btn-s text-xs">الشهر</button>
+          <button @click="setRange(finFilter, 'all')" class="flex-1 btn btn-s text-xs">الكل</button>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="lbl">من</label><input type="date" x-model="finFilter.from" class="inp inp-sm"></div>
+          <div><label class="lbl">إلى</label><input type="date" x-model="finFilter.to" class="inp inp-sm"></div>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="card p-4 border-r-4 border-emerald-500"><p class="text-[10px] font-black text-slate-400">المحصّل في الفترة</p><p class="text-xl font-black text-emerald-600 tabular-nums" x-text="fmt(finStats.collected)"></p></div>
+        <div class="card p-4 border-r-4 border-rose-500"><p class="text-[10px] font-black text-slate-400">المصروفات في الفترة</p><p class="text-xl font-black text-rose-600 tabular-nums" x-text="fmt(finStats.expenses)"></p></div>
+        <div x-show="isAdmin" class="card p-4 border-r-4 border-indigo-500"><p class="text-[10px] font-black text-slate-400">الصافي</p><p class="text-xl font-black text-indigo-600 tabular-nums" x-text="fmt(finStats.net)"></p></div>
+        <div class="card p-4 border-r-4 border-amber-500"><p class="text-[10px] font-black text-slate-400">المتبقي على الطلاب</p><p class="text-xl font-black text-amber-600 tabular-nums" x-text="fmt(finStats.outstanding)"></p></div>
+      </div>
+
+      <!-- التحصيل -->
+      <div x-show="finView === 'collect'" class="space-y-3">
+        <button @click="openPayModal()" class="w-full btn bg-emerald-600 text-white py-3"><i class="fa-solid fa-money-bill-wave ml-1"></i> تسجيل دفعة</button>
+        <div class="flex gap-2">
+          <input type="search" x-model="finSearch" placeholder="بحث عن طالب" class="inp inp-sm flex-1">
+          <select x-model="finClass" class="inp inp-sm w-32"><option value="">كل الفصول</option><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
+        </div>
+        <div class="card overflow-x-auto">
+          <table class="tbl w-full">
+            <tr><th>الطالب</th><th>المطلوب</th><th>المدفوع</th><th>المتبقي</th><th></th></tr>
+            <template x-for="x in finStudents" :key="x.s.ID">
+              <tr>
+                <td><button @click="openProfile(x.s)" class="font-black text-right" x-text="x.s.Name"></button><p class="text-[10px] text-slate-400" x-text="className(x.s.Class_ID)"></p></td>
+                <td x-text="fmt(x.due)"></td><td class="text-emerald-600" x-text="fmt(x.paid)"></td>
+                <td class="font-black" :class="x.due - x.paid > 0 ? 'text-rose-600' : 'text-emerald-600'" x-text="fmt(x.due - x.paid)"></td>
+                <td><button @click="openPayModal(x.s)" class="chip bg-emerald-50 text-emerald-700">تحصيل</button></td>
+              </tr>
+            </template>
+          </table>
+        </div>
+        <div class="card p-4">
+          <p class="font-black text-sm mb-2">الإيصالات في الفترة</p>
+          <div class="divide-y">
+            <template x-for="p in recentPayments" :key="p.ID">
+              <div class="flex justify-between items-center py-2 text-sm">
+                <div><p class="font-black" x-text="(studentById(p.Student_ID) || {}).Name || '؟'"></p><p class="text-[10px] text-slate-400 font-bold" x-text="p.Date + ' — ' + p.User + (p.Notes ? ' — ' + p.Notes : '')"></p></div>
+                <div class="flex items-center gap-1">
+                  <span class="font-black text-emerald-600 tabular-nums" x-text="fmt(p.Amount)"></span>
+                  <button @click="printReceipt(p)" class="p-2 text-slate-400"><i class="fa-solid fa-print"></i></button>
+                  <button x-show="isAdmin" @click="deletePayment(p)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
+                </div>
+              </div>
+            </template>
+            <p x-show="!recentPayments.length" class="text-xs text-slate-400 font-bold py-2">لا توجد إيصالات</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- المصروفات -->
+      <div x-show="finView === 'expenses'" class="space-y-3">
+        <button @click="openExpModal()" class="w-full btn bg-rose-600 text-white py-3"><i class="fa-solid fa-receipt ml-1"></i> تسجيل مصروف</button>
+        <div class="card p-4 divide-y">
+          <template x-for="p in filteredExpenses" :key="p.ID">
+            <div class="flex justify-between items-center py-2 text-sm">
+              <div><p class="font-black" x-text="p.Description"></p><p class="text-[10px] text-slate-400 font-bold" x-text="p.Date + (p.Category ? ' — ' + p.Category : '') + ' — ' + p.User"></p></div>
+              <div class="flex items-center gap-1"><span class="font-black text-rose-600 tabular-nums" x-text="fmt(p.Amount)"></span><button x-show="isAdmin" @click="deleteExpense(p)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button></div>
+            </div>
+          </template>
+          <p x-show="!filteredExpenses.length" class="text-xs text-slate-400 font-bold py-2">لا توجد مصروفات في الفترة</p>
+        </div>
+      </div>
+
+      <!-- بنود الرسوم -->
+      <div x-show="finView === 'plans' && isAdmin" class="space-y-3">
+        <p class="text-xs font-bold text-slate-500">بنود الرسوم المطلوبة من كل طالب. اترك "الصف" فارغاً ليُطبق البند على كل الصفوف. يمكن تحديد خصم لكل طالب من بياناته.</p>
+        <button @click="openPlanModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> بند جديد</button>
+        <template x-for="f in data.FeePlans" :key="f.ID">
+          <div class="card p-3 flex items-center gap-3">
+            <div class="flex-1"><p class="font-black text-sm" x-text="f.Name"></p><p class="text-[11px] text-slate-500 font-bold" x-text="f.Grade || 'كل الصفوف'"></p></div>
+            <span class="font-black text-indigo-600" x-text="fmt(f.Amount) + ' ج'"></span>
+            <button @click="openPlanModal(f)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
+            <button @click="deletePlan(f)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <!-- ===================== الإدارة والإعدادات ===================== -->
+    <div x-show="currentTab === 'admin'" class="space-y-4">
+      <div x-show="isAdmin" class="flex gap-1 overflow-x-auto custom-scrollbar pb-1">
+        <template x-for="v in [['classes','الفصول','fa-door-open'],['subjects','المواد','fa-book'],['teachers','المعلمين','fa-chalkboard-user'],['users','المستخدمين','fa-users'],['settings','الإعدادات','fa-sliders']]" :key="v[0]">
+          <button @click="admView = v[0]" class="chip flex items-center gap-1 py-2" :class="admView === v[0] ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid" :class="v[2]"></i><span x-text="v[1]"></span></button>
+        </template>
+      </div>
+
+      <!-- الفصول -->
+      <div x-show="isAdmin && admView === 'classes'" class="space-y-2">
+        <button @click="openClassModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> فصل جديد</button>
+        <template x-for="c in classes" :key="c.ID">
+          <div class="card p-3 flex items-center gap-3">
+            <div class="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center"><i class="fa-solid fa-door-open"></i></div>
+            <div class="flex-1"><p class="font-black text-sm" x-text="c.Name"></p><p class="text-[11px] text-slate-500 font-bold" x-text="[c.Grade, c.Room ? 'غرفة ' + c.Room : '', c.Homeroom_Teacher_ID ? 'رائد: ' + teacherName(c.Homeroom_Teacher_ID) : ''].filter(Boolean).join(' — ')"></p></div>
+            <span class="chip bg-indigo-50 text-indigo-700" x-text="classStudents(c.ID).length + ' طالب'"></span>
+            <button @click="openClassModal(c)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
+            <button @click="deleteClass(c)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </template>
+      </div>
+
+      <!-- المواد -->
+      <div x-show="isAdmin && admView === 'subjects'" class="space-y-2">
+        <button @click="openSubjectModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> مادة جديدة</button>
+        <template x-for="s in subjects" :key="s.ID">
+          <div class="card p-3 flex items-center gap-3">
+            <span class="w-4 h-10 rounded-full" :style="'background:' + subjectColor(s.ID)"></span>
+            <p class="flex-1 font-black text-sm" x-text="s.Name"></p>
+            <span class="chip bg-slate-100 text-slate-600" x-text="data.Assignments.filter(a => a.Subject_ID === s.ID).length + ' فصل'"></span>
+            <button @click="openSubjectModal(s)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
+            <button @click="deleteSubject(s)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </template>
+      </div>
+
+      <!-- المعلمين -->
+      <div x-show="isAdmin && admView === 'teachers'" class="space-y-2">
+        <button @click="openTeacherModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> معلم جديد</button>
+        <template x-for="t in teachers" :key="t.ID">
+          <div class="card p-3 flex items-center gap-3">
+            <div class="w-11 h-11 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-black" x-text="String(t.Name).charAt(0)"></div>
+            <div class="flex-1 min-w-0"><p class="font-black text-sm" x-text="t.Name"></p><p class="text-[11px] text-slate-500 font-bold truncate" x-text="[t.Specialty, t.Phone, (t._unav || []).length ? 'غير متاح ' + t._unav.length + ' حصة' : ''].filter(Boolean).join(' — ')"></p></div>
+            <span class="chip bg-indigo-50 text-indigo-700" x-text="teacherLoad(t.ID) + ' حصة'"></span>
+            <button @click="openTeacherModal(t)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
+            <button @click="deleteTeacher(t)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </template>
+      </div>
+
+      <!-- المستخدمين -->
+      <div x-show="isAdmin && admView === 'users'" class="space-y-3">
+        <div class="card p-4 space-y-2">
+          <p class="font-black text-sm">إضافة مستخدم</p>
+          <div class="grid grid-cols-2 gap-2">
+            <input type="text" x-model="userForm.username" placeholder="اسم المستخدم" class="inp inp-sm">
+            <input type="text" x-model="userForm.password" placeholder="كلمة المرور" class="inp inp-sm">
+            <select x-model="userForm.role" class="inp inp-sm"><option value="staff">موظف (شؤون طلاب)</option><option value="teacher">معلم</option><option value="admin">مدير</option></select>
+            <select x-show="userForm.role === 'teacher'" x-model="userForm.teacherId" class="inp inp-sm"><option value="">-- المعلم --</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name"></option></template></select>
+          </div>
+          <button @click="addUser()" class="w-full btn btn-p">إضافة</button>
+        </div>
+        <div class="card p-4 divide-y">
+          <template x-for="u in data.Users" :key="u.Username">
+            <div class="flex justify-between items-center py-2">
+              <div><p class="font-black text-sm" x-text="u.Username"></p><p class="text-[10px] text-slate-400 font-bold" x-text="(ROLE_NAMES[u.Role] || u.Role) + (u.Teacher_ID ? ' — ' + teacherName(u.Teacher_ID) : '')"></p></div>
+              <div class="flex gap-1">
+                <button @click="resetForm.username = u.Username" class="p-2 text-slate-400" title="تغيير كلمة المرور"><i class="fa-solid fa-key"></i></button>
+                <button x-show="u.Username !== user.username" @click="deleteUser(u)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div x-show="resetForm.username" class="card p-4 space-y-2">
+          <p class="font-black text-sm" x-text="'كلمة مرور جديدة للمستخدم: ' + resetForm.username"></p>
+          <div class="flex gap-2"><input type="text" x-model="resetForm.password" class="inp inp-sm flex-1"><button @click="resetPassword()" class="btn btn-p">حفظ</button><button @click="resetForm.username = ''" class="btn btn-s">إلغاء</button></div>
+        </div>
+        <div class="card p-4 text-[11px] font-bold text-slate-500 space-y-1">
+          <p><b class="text-slate-700">المدير:</b> كل الصلاحيات.</p>
+          <p><b class="text-slate-700">الموظف:</b> الطلاب، الحضور، الدرجات، تحصيل المصروفات وتسجيل المصروفات.</p>
+          <p><b class="text-slate-700">المعلم:</b> تسجيل حضور الطلاب ورصد الدرجات، ويرى جدوله في الرئيسية.</p>
+        </div>
+      </div>
+
+      <!-- الإعدادات -->
+      <div x-show="!isAdmin || admView === 'settings'" class="space-y-3">
+        <div x-show="isAdmin" class="card p-4 space-y-3">
+          <p class="font-black text-sm">بيانات المدرسة</p>
+          <div><label class="lbl">اسم المدرسة</label><input type="text" x-model="settingsForm.School_Name" class="inp"></div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><label class="lbl">الهاتف</label><input type="tel" x-model="settingsForm.School_Phone" class="inp"></div>
+            <div><label class="lbl">العام الدراسي</label><input type="text" x-model="settingsForm.Academic_Year" placeholder="2026/2027" class="inp"></div>
+          </div>
+          <div>
+            <label class="lbl">أيام الدراسة</label>
+            <div class="flex flex-wrap gap-1">
+              <template x-for="d in ALL_DAYS" :key="d">
+                <button @click="toggleDay(d)" class="chip" :class="settingsForm.days.indexOf(d) >= 0 ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'" x-text="d"></button>
+              </template>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><label class="lbl">عدد الحصص في اليوم</label><input type="number" min="1" max="12" x-model="settingsForm.Periods_Per_Day" class="inp"></div>
+            <div><label class="lbl">تنبيه الغياب بعد (يوم/شهر)</label><input type="number" min="1" x-model="settingsForm.Absence_Alert" class="inp"></div>
+          </div>
+          <div><label class="lbl">مواعيد الحصص (اختياري، مفصولة بفاصلة)</label><input type="text" x-model="settingsForm.Period_Times" placeholder="8:00, 8:45, 9:30, ..." class="inp text-xs" dir="ltr"></div>
+          <div><label class="lbl">الفترات / الترمات (مفصولة بفاصلة)</label><input type="text" x-model="settingsForm.Terms" class="inp"></div>
+          <button @click="saveSettings()" class="w-full btn btn-p">حفظ الإعدادات</button>
+        </div>
+
+        <div class="card p-4 space-y-2">
+          <p class="font-black text-sm">تغيير كلمة المرور</p>
+          <input type="password" x-model="pwForm.oldPassword" placeholder="كلمة المرور الحالية" class="inp inp-sm">
+          <input type="password" x-model="pwForm.newPassword" placeholder="كلمة المرور الجديدة" class="inp inp-sm">
+          <button @click="changePassword()" class="w-full btn btn-s">تغيير</button>
+        </div>
+        <div class="card p-4 space-y-2">
+          <p class="font-black text-sm">الاتصال بالخادم</p>
+          <p class="text-[11px] text-slate-500 font-bold break-all" dir="ltr" x-text="apiUrl"></p>
+          <button @click="openApiModal()" class="w-full btn btn-s"><i class="fa-solid fa-link ml-1"></i> إعدادات الاتصال</button>
+        </div>
+        <div x-show="isAdmin && !data.Classes.length && !data.Teachers.length" class="card p-4">
+          <button @click="loadDemo()" class="w-full btn btn-s"><i class="fa-solid fa-flask ml-1"></i> تحميل بيانات تجريبية</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- شريط التنقل -->
+  <nav class="fixed bottom-0 inset-x-0 max-w-5xl mx-auto bg-white/95 backdrop-blur-md border-t z-50 py-3 flex justify-around px-1 shadow-[0_-10px_40px_rgba(0,0,0,0.05)]">
+    <template x-for="t in tabs" :key="t.id">
+      <button @click="goTab(t.id)" :class="currentTab === t.id ? 'text-indigo-600 -translate-y-1' : 'text-slate-400'" class="flex flex-col items-center flex-1 transition-all transform min-w-0">
+        <i :class="t.icon" class="text-lg mb-1"></i>
+        <span class="text-[10px] font-black truncate" x-text="t.name"></span>
+      </button>
+    </template>
+  </nav>
+</div>
+</template>
+
+<!-- ===================== نافذة الطالب ===================== -->
+<div x-show="stuModal.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-lg rounded-t-[2rem] sm:rounded-[2rem] p-6 max-h-[92vh] overflow-y-auto custom-scrollbar">
+    <div class="flex justify-between items-center mb-4">
+      <h3 class="font-black text-xl" x-text="stuForm.ID ? 'تعديل بيانات طالب' : 'طالب جديد'"></h3>
+      <button @click="stuModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="space-y-3">
+      <div><label class="lbl">اسم الطالب رباعي</label><input type="text" x-model="stuForm.Name" class="inp"></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="lbl">الفصل</label><select x-model="stuForm.Class_ID" class="inp"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select></div>
+        <div><label class="lbl">النوع</label><select x-model="stuForm.Gender" class="inp"><option>ذكر</option><option>أنثى</option></select></div>
+        <div><label class="lbl">تاريخ الميلاد</label><input type="date" x-model="stuForm.Birth_Date" class="inp"></div>
+        <div><label class="lbl">الحالة</label><select x-model="stuForm.Status" class="inp"><option>نشط</option><option>منقول</option></select></div>
+        <div><label class="lbl">اسم ولي الأمر</label><input type="text" x-model="stuForm.Guardian_Name" class="inp"></div>
+        <div><label class="lbl">هاتف ولي الأمر</label><input type="tel" x-model="stuForm.Guardian_Phone" class="inp" dir="ltr"></div>
+      </div>
+      <div><label class="lbl">العنوان</label><input type="text" x-model="stuForm.Address" class="inp"></div>
+      <div x-show="isAdmin"><label class="lbl">خصم على الرسوم (ج)</label><input type="number" step="any" x-model="stuForm.Discount" class="inp"></div>
+      <div><label class="lbl">ملاحظات</label><textarea x-model="stuForm.Notes" rows="2" class="inp"></textarea></div>
+      <button @click="saveStudent()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">حفظ</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== استيراد الطلاب ===================== -->
+<div x-show="importModal.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-lg rounded-t-[2rem] sm:rounded-[2rem] p-6 max-h-[92vh] overflow-y-auto custom-scrollbar">
+    <div class="flex justify-between items-center mb-4">
+      <h3 class="font-black text-xl">استيراد طلاب</h3>
+      <button @click="importModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="space-y-3">
+      <div><label class="lbl">إلى فصل</label><select x-model="importModal.Class_ID" class="inp"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select></div>
+      <p class="text-[11px] font-bold text-slate-500">الصق الأسماء (اسم في كل سطر). يمكن النسخ من Excel مباشرة بالأعمدة: الاسم، هاتف ولي الأمر، اسم ولي الأمر، النوع.</p>
+      <textarea x-model="importModal.text" rows="8" class="inp text-sm" placeholder="محمد أحمد علي&#10;مريم حسن محمود, 01012345678"></textarea>
+      <p class="text-xs font-black text-indigo-600" x-text="importRows.length + ' طالب جاهز للاستيراد'"></p>
+      <button @click="doImport()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">استيراد</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== ملف الطالب ===================== -->
+<div x-show="profile.show" x-cloak class="fixed inset-0 z-[450] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-lg rounded-t-[2rem] sm:rounded-[2rem] p-6 max-h-[92vh] overflow-y-auto custom-scrollbar">
+    <template x-if="profile.show && profileStudent.ID">
+      <div class="space-y-4">
+        <div class="flex justify-between items-start">
+          <div class="flex gap-3 items-center">
+            <div class="w-14 h-14 rounded-full flex items-center justify-center font-black text-white text-xl" :class="profileStudent.Gender === 'أنثى' ? 'bg-pink-400' : 'bg-indigo-400'" x-text="String(profileStudent.Name).charAt(0)"></div>
+            <div><h3 class="font-black text-lg" x-text="profileStudent.Name"></h3><p class="text-xs text-slate-500 font-bold" x-text="'#' + profileStudent.Code + ' — ' + className(profileStudent.Class_ID) + ' — ' + profileStudent.Status"></p></div>
+          </div>
+          <button @click="profile.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div class="flex flex-wrap gap-2 text-xs font-bold text-slate-600">
+          <span x-show="profileStudent.Guardian_Name"><i class="fa-solid fa-user-shield ml-1 text-slate-400"></i><span x-text="profileStudent.Guardian_Name"></span></span>
+          <a x-show="profileStudent.Guardian_Phone" :href="'tel:' + profileStudent.Guardian_Phone" class="chip bg-slate-100" dir="ltr"><i class="fa-solid fa-phone mr-1"></i><span x-text="profileStudent.Guardian_Phone"></span></a>
+          <a x-show="profileStudent.Guardian_Phone" :href="waLink(profileStudent.Guardian_Phone)" target="_blank" class="chip bg-emerald-50 text-emerald-700"><i class="fa-brands fa-whatsapp ml-1"></i>واتساب</a>
+        </div>
+
+        <div class="grid grid-cols-4 gap-2 text-center">
+          <div class="bg-slate-50 rounded-2xl p-2"><p class="text-[10px] font-black text-slate-400">الحضور</p><p class="font-black text-indigo-600" x-text="studentAtt(profileStudent.ID).rate + '%'"></p></div>
+          <div class="bg-rose-50 rounded-2xl p-2"><p class="text-[10px] font-black text-slate-400">غياب</p><p class="font-black text-rose-600" x-text="studentAtt(profileStudent.ID).absent"></p></div>
+          <div class="bg-amber-50 rounded-2xl p-2"><p class="text-[10px] font-black text-slate-400">تأخير</p><p class="font-black text-amber-600" x-text="studentAtt(profileStudent.ID).late"></p></div>
+          <div class="bg-sky-50 rounded-2xl p-2"><p class="text-[10px] font-black text-slate-400">بعذر</p><p class="font-black text-sky-600" x-text="studentAtt(profileStudent.ID).excused"></p></div>
+        </div>
+        <div x-show="studentAtt(profileStudent.ID).list.length">
+          <p class="lbl">آخر أيام الغياب / التأخير</p>
+          <div class="flex flex-wrap gap-1">
+            <template x-for="x in studentAtt(profileStudent.ID).list.slice(0, 20)" :key="x.date">
+              <span class="chip" :class="x.code === 'غ' ? 'bg-rose-50 text-rose-700' : x.code === 'ت' ? 'bg-amber-50 text-amber-700' : 'bg-sky-50 text-sky-700'" x-text="x.date + ' ' + x.code"></span>
+            </template>
+          </div>
+        </div>
+
+        <div x-show="studentExams(profileStudent.ID).length">
+          <p class="lbl">الدرجات</p>
+          <div class="divide-y bg-slate-50 rounded-2xl px-3">
+            <template x-for="x in studentExams(profileStudent.ID)" :key="x.ID">
+              <div class="flex justify-between py-2 text-xs font-bold">
+                <span x-text="subjectName(x.Subject_ID) + ' — ' + x.Name"></span>
+                <span class="font-black" :class="x._scores[profileStudent.ID] !== 'غ' && num(x._scores[profileStudent.ID]) >= passMark(x) ? 'text-emerald-600' : 'text-rose-600'" x-text="x._scores[profileStudent.ID] + ' / ' + x.Max_Score"></span>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <div x-show="isStaff" class="bg-slate-50 rounded-2xl p-3">
+          <div class="grid grid-cols-3 text-center">
+            <div><p class="text-[10px] font-black text-slate-400">المطلوب</p><p class="font-black" x-text="fmt(studentDue(profileStudent))"></p></div>
+            <div><p class="text-[10px] font-black text-slate-400">المدفوع</p><p class="font-black text-emerald-600" x-text="fmt(studentPaid(profileStudent))"></p></div>
+            <div><p class="text-[10px] font-black text-slate-400">المتبقي</p><p class="font-black text-rose-600" x-text="fmt(studentRemaining(profileStudent))"></p></div>
+          </div>
+          <div class="mt-2 divide-y">
+            <template x-for="p in studentPayments(profileStudent.ID)" :key="p.ID">
+              <div class="flex justify-between items-center py-1 text-xs font-bold"><span x-text="p.Date"></span><span class="text-emerald-600" x-text="fmt(p.Amount)"></span><button @click="printReceipt(p)" class="text-slate-400"><i class="fa-solid fa-print"></i></button></div>
+            </template>
+          </div>
+        </div>
+
+        <p x-show="profileStudent.Notes" class="text-xs font-bold text-slate-600 bg-slate-50 p-3 rounded-2xl" x-text="profileStudent.Notes"></p>
+
+        <div class="grid grid-cols-2 gap-2">
+          <button x-show="isStaff" @click="openPayModal(profileStudent)" class="btn bg-emerald-600 text-white text-xs"><i class="fa-solid fa-money-bill-wave ml-1"></i> تحصيل</button>
+          <button @click="printCards([profileStudent], '')" class="btn btn-s text-xs"><i class="fa-solid fa-award ml-1"></i> طباعة الشهادة</button>
+          <button x-show="isStaff" @click="openStudentModal(profileStudent)" class="btn btn-s text-xs"><i class="fa-solid fa-pen ml-1"></i> تعديل</button>
+          <button x-show="isAdmin" @click="deleteStudent(profileStudent)" class="btn bg-rose-50 text-rose-600 text-xs"><i class="fa-solid fa-trash ml-1"></i> حذف</button>
+        </div>
+      </div>
+    </template>
+  </div>
+</div>
+
+<!-- ===================== خانة الجدول ===================== -->
+<div x-show="cellModal.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-md rounded-t-[2rem] sm:rounded-[2rem] p-6 max-h-[92vh] overflow-y-auto custom-scrollbar">
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="font-black text-lg" x-text="className(cellModal.classId) + ' — ' + (days[cellModal.day] || '') + ' — الحصة ' + (cellModal.period + 1)"></h3>
+      <button @click="cellModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <template x-if="cellEntry">
+      <div class="p-3 rounded-2xl text-white mb-3" :style="'background:' + subjectColor(cellEntry?.subjectId)">
+        <p class="font-black" x-text="subjectName(cellEntry?.subjectId)"></p>
+        <p class="text-xs font-bold opacity-90" x-text="teacherName(cellEntry?.teacherId)"></p>
+        <p x-show="isConflict(cellEntry)" class="text-xs font-black mt-1 bg-white/20 rounded-lg px-2 py-1"><i class="fa-solid fa-triangle-exclamation ml-1"></i> تعارض: المعلم مشغول أو غير متاح في هذا الوقت</p>
+      </div>
+    </template>
+    <div x-show="cellEntry" class="grid grid-cols-3 gap-2 mb-4">
+      <button @click="toggleLock()" class="btn btn-s text-xs"><i class="fa-solid ml-1" :class="cellEntry && cellEntry.locked ? 'fa-lock-open' : 'fa-lock'"></i><span x-text="cellEntry && cellEntry.locked ? 'إلغاء التثبيت' : 'تثبيت'"></span></button>
+      <button @click="startSwap()" class="btn btn-s text-xs"><i class="fa-solid fa-right-left ml-1"></i> تبديل</button>
+      <button @click="setCell(null)" class="btn bg-rose-50 text-rose-600 text-xs"><i class="fa-solid fa-eraser ml-1"></i> تفريغ</button>
+    </div>
+    <button x-show="!cellEntry" @click="startSwap()" class="btn btn-s text-xs w-full mb-3"><i class="fa-solid fa-right-left ml-1"></i> نقل حصة أخرى إلى هنا</button>
+    <p class="lbl">اختر المادة لهذه الحصة</p>
+    <div class="space-y-1">
+      <template x-for="a in classAssignments(cellModal.classId)" :key="a.ID">
+        <button @click="setCell(a)" class="w-full flex items-center gap-2 p-2 rounded-xl border text-right" :class="cellEntry && cellEntry.assignmentId === a.ID ? 'border-indigo-500 bg-indigo-50' : 'border-slate-100'">
+          <span class="w-3 h-8 rounded-full" :style="'background:' + subjectColor(a.Subject_ID)"></span>
+          <div class="flex-1"><p class="font-black text-sm" x-text="subjectName(a.Subject_ID)"></p><p class="text-[10px] font-bold text-slate-500" x-text="teacherName(a.Teacher_ID)"></p></div>
+          <span x-show="cellOptionState(a).busy" class="chip bg-rose-50 text-rose-600" x-text="'مشغول: ' + cellOptionState(a).busy"></span>
+          <span x-show="cellOptionState(a).unav" class="chip bg-slate-100 text-slate-500">غير متاح</span>
+          <span class="chip" :class="cellOptionState(a).remaining > 0 ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'" x-text="cellOptionState(a).remaining > 0 ? 'باقي ' + cellOptionState(a).remaining : 'مكتمل'"></span>
+        </button>
+      </template>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== التوليد التلقائي ===================== -->
+<div x-show="genModal.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-lg rounded-t-[2rem] sm:rounded-[2rem] p-6 max-h-[92vh] overflow-y-auto custom-scrollbar">
+    <div class="flex justify-between items-center mb-4">
+      <h3 class="font-black text-xl text-indigo-700"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توليد الجدول تلقائياً</h3>
+      <button @click="genModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="space-y-3">
+      <div class="grid grid-cols-3 gap-2 text-center text-xs font-black">
+        <div class="bg-slate-50 rounded-2xl p-2"><p class="text-slate-400 text-[10px]">الفصول</p><p x-text="data.Classes.length"></p></div>
+        <div class="bg-slate-50 rounded-2xl p-2"><p class="text-slate-400 text-[10px]">الحصص المطلوبة</p><p x-text="data.Assignments.reduce((s, a) => s + num(a.Periods), 0)"></p></div>
+        <div class="bg-slate-50 rounded-2xl p-2"><p class="text-slate-400 text-[10px]">الخانات/فصل</p><p x-text="days.length + '×' + periodsPerDay + '=' + totalSlots"></p></div>
+      </div>
+      <label class="flex items-center gap-2 text-sm font-black"><input type="checkbox" x-model="genModal.keepLocked" class="w-4 h-4 accent-indigo-600"> الإبقاء على الحصص المثبتة (<span x-text="tt.filter(e => e.locked).length"></span>)</label>
+      <label class="flex items-center gap-2 text-sm font-black"><input type="checkbox" x-model="genModal.thorough" class="w-4 h-4 accent-indigo-600"> بحث أعمق (أبطأ لكن نتيجة أفضل)</label>
+      <div class="text-[11px] font-bold text-slate-500 bg-slate-50 rounded-2xl p-3 space-y-1">
+        <p>✓ لا يدرّس المعلم فصلين في نفس الوقت، ويحترم أوقات عدم تواجده وحده اليومي.</p>
+        <p>✓ توزيع المادة على أيام الأسبوع وعدم تكرارها في نفس اليوم قدر الإمكان.</p>
+        <p>✓ عدم ترك حصص فراغ في منتصف يوم الطالب، وتقليل فراغات المعلمين.</p>
+      </div>
+      <button @click="runGenerate()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black"><i class="fa-solid fa-play ml-1"></i> <span x-text="genModal.result ? 'توليد مرة أخرى' : 'ابدأ التوليد'"></span></button>
+
+      <template x-if="genModal.result">
+        <div class="space-y-2">
+          <div class="p-3 rounded-2xl text-sm font-black" :class="genModal.result.unplaced.length ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'">
+            <p x-text="'تم توزيع ' + genModal.result.stats.placed + ' من ' + genModal.result.stats.total + ' حصة'"></p>
+            <p class="text-[11px] font-bold" x-text="'فراغات الطلاب: ' + genModal.result.stats.classGaps + ' — تكرار مادة في يوم: ' + genModal.result.stats.repeats + ' — فراغات المعلمين: ' + genModal.result.stats.teacherGaps + ' — ' + (genModal.result.stats.ms / 1000).toFixed(1) + ' ث'"></p>
+          </div>
+          <template x-for="(e, i) in genModal.result.errors" :key="i"><p class="text-xs font-bold text-rose-700 bg-rose-50 p-2 rounded-xl" x-text="genErrorText(e)"></p></template>
+          <div x-show="genModal.result.unplaced.length" class="text-xs font-bold bg-slate-50 rounded-2xl p-3">
+            <p class="font-black mb-1">حصص لم توزع:</p>
+            <template x-for="u in genModal.result.unplaced" :key="u.assignmentId"><p x-text="className(u.classId) + ' — ' + subjectName(u.subjectId) + ' (' + teacherName(u.teacherId) + '): ' + u.count"></p></template>
+            <p class="text-slate-500 mt-1">جرّب: تقليل القيود (أوقات عدم التواجد/الحد اليومي)، أو توزيع حصص معلم مضغوط على معلم آخر، أو زيادة عدد الحصص اليومية.</p>
+          </div>
+          <div class="flex gap-2">
+            <button @click="genModal.show = false" class="flex-1 btn btn-s">عرض الجدول</button>
+            <button @click="saveTT(); genModal.show = false" class="flex-1 btn bg-emerald-600 text-white"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ</button>
+          </div>
+        </div>
+      </template>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== خطة الحصص ===================== -->
+<div x-show="asgModal.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-md rounded-t-[2rem] sm:rounded-[2rem] p-6">
+    <div class="flex justify-between items-center mb-4">
+      <h3 class="font-black text-xl" x-text="asgForm.ID ? 'تعديل مادة في الخطة' : 'إضافة مادة للفصل'"></h3>
+      <button @click="asgModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="space-y-3">
+      <div><label class="lbl">الفصل</label><select x-model="asgForm.Class_ID" class="inp"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select></div>
+      <div><label class="lbl">المادة</label><select x-model="asgForm.Subject_ID" class="inp"><option value="">-- اختر --</option><template x-for="s in subjects" :key="s.ID"><option :value="s.ID" x-text="s.Name"></option></template></select></div>
+      <div><label class="lbl">المعلم</label><select x-model="asgForm.Teacher_ID" class="inp"><option value="">-- اختر --</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name + (t.Specialty ? ' — ' + t.Specialty : '') + ' (' + teacherLoad(t.ID) + ' حصة)'"></option></template></select></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="lbl">حصص في الأسبوع</label><input type="number" min="1" max="30" x-model="asgForm.Periods" class="inp"></div>
+        <div><label class="lbl">أقصى حصص في اليوم (0 = تلقائي)</label><input type="number" min="0" x-model="asgForm.Max_Per_Day" class="inp"></div>
+      </div>
+      <button @click="saveAsg()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">حفظ</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== الامتحان ===================== -->
+<div x-show="examModal.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-md rounded-t-[2rem] sm:rounded-[2rem] p-6 max-h-[92vh] overflow-y-auto">
+    <div class="flex justify-between items-center mb-4">
+      <h3 class="font-black text-xl" x-text="examForm.ID ? 'تعديل الامتحان' : 'امتحان / تقييم جديد'"></h3>
+      <button @click="examModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="space-y-3">
+      <div><label class="lbl">الاسم</label><input type="text" x-model="examForm.Name" placeholder="مثال: اختبار شهر أكتوبر" class="inp"></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="lbl">الفصل</label><select x-model="examForm.Class_ID" class="inp"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select></div>
+        <div><label class="lbl">المادة</label><select x-model="examForm.Subject_ID" class="inp"><option value="">-- اختر --</option><template x-for="s in subjects" :key="s.ID"><option :value="s.ID" x-text="s.Name"></option></template></select></div>
+        <div><label class="lbl">الفترة</label><select x-model="examForm.Term" class="inp"><template x-for="t in terms" :key="t"><option :value="t" x-text="t"></option></template></select></div>
+        <div><label class="lbl">التاريخ</label><input type="date" x-model="examForm.Date" class="inp"></div>
+        <div><label class="lbl">الدرجة النهائية</label><input type="number" step="any" x-model="examForm.Max_Score" class="inp"></div>
+        <div><label class="lbl">درجة النجاح</label><input type="number" step="any" x-model="examForm.Pass_Score" class="inp"></div>
+      </div>
+      <button @click="saveExamInfo()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black" x-text="examForm.ID ? 'حفظ' : 'حفظ ورصد الدرجات'"></button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== رصد الدرجات ===================== -->
+<div x-show="scoreModal.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-lg rounded-t-[2rem] sm:rounded-[2rem] p-6 max-h-[92vh] overflow-y-auto custom-scrollbar">
+    <div class="flex justify-between items-start mb-3">
+      <div><h3 class="font-black text-lg" x-text="scoreExam.Name"></h3><p class="text-xs text-slate-500 font-bold" x-text="subjectName(scoreExam.Subject_ID) + ' — ' + className(scoreExam.Class_ID) + ' — النهائية ' + scoreExam.Max_Score"></p></div>
+      <button @click="scoreModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <p class="text-[11px] font-bold text-slate-400 mb-2">اكتب الدرجة، أو اضغط "غ" للغائب. اتركها فارغة إن لم تُرصد.</p>
+    <div class="space-y-1">
+      <template x-for="(s, i) in classStudents(scoreExam.Class_ID)" :key="s.ID">
+        <div class="flex items-center gap-2 py-1 border-b border-slate-50">
+          <span class="text-xs text-slate-400 w-6" x-text="i + 1"></span>
+          <p class="flex-1 font-black text-sm truncate" x-text="s.Name"></p>
+          <input type="text" inputmode="decimal" x-model="scores[s.ID]" class="inp inp-sm w-20 text-center" :class="scoreInvalid(scores[s.ID]) ? '!border-rose-500' : (scores[s.ID] && scores[s.ID] !== 'غ' && num(scores[s.ID]) < passMark(scoreExam) ? 'text-rose-600' : '')">
+          <button @click="scores[s.ID] = scores[s.ID] === 'غ' ? '' : 'غ'; scores = Object.assign({}, scores)" class="w-9 h-9 rounded-xl font-black text-xs" :class="scores[s.ID] === 'غ' ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-500'">غ</button>
+        </div>
+      </template>
+    </div>
+    <div class="sticky bottom-0 bg-white pt-3">
+      <button @click="saveScores()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">حفظ الدرجات</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== دفعة رسوم ===================== -->
+<div x-show="payModal.show" x-cloak class="fixed inset-0 z-[550] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-md rounded-t-[2rem] sm:rounded-[2rem] p-6 max-h-[92vh] overflow-y-auto">
+    <div class="flex justify-between items-center mb-4">
+      <h3 class="font-black text-xl text-emerald-700">تحصيل مصروفات</h3>
+      <button @click="payModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="space-y-3">
+      <div x-show="!payForm.Student_ID">
+        <label class="lbl">ابحث عن الطالب</label>
+        <input type="search" x-model="payForm.search" placeholder="الاسم أو الكود" class="inp">
+        <div class="mt-1 space-y-1">
+          <template x-for="s in payStudentOptions" :key="s.ID">
+            <button @click="payForm.Student_ID = s.ID; payForm.Amount = Math.max(0, studentRemaining(s)) || ''" class="w-full text-right p-2 rounded-xl bg-slate-50 text-sm font-black" x-text="s.Name + ' — ' + className(s.Class_ID)"></button>
+          </template>
+        </div>
+      </div>
+      <div x-show="payForm.Student_ID" class="p-3 rounded-2xl bg-emerald-50 flex justify-between items-center">
+        <div><p class="font-black text-sm" x-text="(studentById(payForm.Student_ID) || {}).Name"></p><p class="text-[11px] font-bold text-slate-500" x-text="'المتبقي: ' + fmt(studentRemaining(studentById(payForm.Student_ID)))"></p></div>
+        <button @click="payForm.Student_ID = ''" class="text-slate-400"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="lbl">المبلغ</label><input type="number" step="any" x-model="payForm.Amount" class="inp"></div>
+        <div><label class="lbl">التاريخ</label><input type="date" x-model="payForm.Date" class="inp"></div>
+      </div>
+      <div><label class="lbl">ملاحظات</label><input type="text" x-model="payForm.Notes" placeholder="مثال: القسط الأول" class="inp"></div>
+      <button @click="savePayment()" class="w-full py-4 bg-emerald-600 text-white rounded-2xl font-black">تسجيل الدفعة</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== بند رسوم ===================== -->
+<div x-show="planModal.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-md rounded-t-[2rem] sm:rounded-[2rem] p-6">
+    <div class="flex justify-between items-center mb-4"><h3 class="font-black text-xl">بند رسوم</h3><button @click="planModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button></div>
+    <div class="space-y-3">
+      <div><label class="lbl">البند</label><input type="text" x-model="planForm.Name" placeholder="مصروفات دراسية / كتب / زي / أتوبيس" class="inp"></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="lbl">الصف</label><select x-model="planForm.Grade" class="inp"><option value="">كل الصفوف</option><template x-for="g in grades" :key="g"><option :value="g" x-text="g"></option></template></select></div>
+        <div><label class="lbl">المبلغ</label><input type="number" step="any" x-model="planForm.Amount" class="inp"></div>
+      </div>
+      <button @click="savePlan()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">حفظ</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== مصروف ===================== -->
+<div x-show="expModal.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-md rounded-t-[2rem] sm:rounded-[2rem] p-6">
+    <div class="flex justify-between items-center mb-4"><h3 class="font-black text-xl text-rose-700">تسجيل مصروف</h3><button @click="expModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button></div>
+    <div class="space-y-3">
+      <div><label class="lbl">البيان</label><input type="text" x-model="expForm.Description" class="inp"></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="lbl">التصنيف</label><input type="text" x-model="expForm.Category" list="expCats" placeholder="مرتبات / صيانة / أدوات" class="inp"></div>
+        <div><label class="lbl">المبلغ</label><input type="number" step="any" x-model="expForm.Amount" class="inp"></div>
+      </div>
+      <div><label class="lbl">التاريخ</label><input type="date" x-model="expForm.Date" class="inp"></div>
+      <datalist id="expCats"><template x-for="c in [...new Set(data.Expenses.map(e => e.Category).filter(Boolean).concat(['مرتبات','صيانة','كهرباء ومياه','أدوات مكتبية','نظافة']))]" :key="c"><option :value="c"></option></template></datalist>
+      <button @click="saveExpense()" class="w-full py-4 bg-rose-600 text-white rounded-2xl font-black">حفظ</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== فصل ===================== -->
+<div x-show="clsModal.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-md rounded-t-[2rem] sm:rounded-[2rem] p-6">
+    <div class="flex justify-between items-center mb-4"><h3 class="font-black text-xl" x-text="clsForm.ID ? 'تعديل فصل' : 'فصل جديد'"></h3><button @click="clsModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button></div>
+    <div class="space-y-3">
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="lbl">الصف / المرحلة</label><input type="text" x-model="clsForm.Grade" list="gradesList" placeholder="الصف الأول" class="inp"></div>
+        <div><label class="lbl">الشعبة</label><input type="text" x-model="clsForm.Section" placeholder="أ" class="inp"></div>
+      </div>
+      <datalist id="gradesList"><template x-for="g in grades" :key="g"><option :value="g"></option></template></datalist>
+      <div><label class="lbl">اسم الفصل (يظهر في الجدول)</label><input type="text" x-model="clsForm.Name" :placeholder="(clsForm.Grade || '') + ' ' + (clsForm.Section || '')" @focus="if (!clsForm.Name && clsForm.Grade) clsForm.Name = (String(clsForm.Grade).replace('الصف ', '') + ' ' + (clsForm.Section || '')).trim()" class="inp"></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="lbl">الغرفة</label><input type="text" x-model="clsForm.Room" class="inp"></div>
+        <div><label class="lbl">رائد الفصل</label><select x-model="clsForm.Homeroom_Teacher_ID" class="inp"><option value="">-</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name"></option></template></select></div>
+      </div>
+      <button @click="saveClass()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">حفظ</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== مادة ===================== -->
+<div x-show="subModal.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-md rounded-t-[2rem] sm:rounded-[2rem] p-6">
+    <div class="flex justify-between items-center mb-4"><h3 class="font-black text-xl" x-text="subForm.ID ? 'تعديل مادة' : 'مادة جديدة'"></h3><button @click="subModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button></div>
+    <div class="space-y-3">
+      <div><label class="lbl">اسم المادة</label><input type="text" x-model="subForm.Name" class="inp"></div>
+      <div><label class="lbl">اللون في الجدول</label>
+        <div class="flex flex-wrap gap-2">
+          <template x-for="c in SUBJECT_COLORS" :key="c"><button @click="subForm.Color = c" class="w-9 h-9 rounded-full" :class="subForm.Color === c ? 'ring-4 ring-offset-2 ring-slate-400' : ''" :style="'background:' + c"></button></template>
+        </div>
+      </div>
+      <button @click="saveSubject()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">حفظ</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== معلم ===================== -->
+<div x-show="tchModal.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
+  <div class="bg-white w-full max-w-lg rounded-t-[2rem] sm:rounded-[2rem] p-6 max-h-[92vh] overflow-y-auto custom-scrollbar">
+    <div class="flex justify-between items-center mb-4"><h3 class="font-black text-xl" x-text="tchForm.ID ? 'تعديل معلم' : 'معلم جديد'"></h3><button @click="tchModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button></div>
+    <div class="space-y-3">
+      <div><label class="lbl">الاسم</label><input type="text" x-model="tchForm.Name" class="inp"></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="lbl">التخصص</label><input type="text" x-model="tchForm.Specialty" list="subjectsList" class="inp"></div>
+        <div><label class="lbl">الهاتف</label><input type="tel" x-model="tchForm.Phone" class="inp" dir="ltr"></div>
+      </div>
+      <datalist id="subjectsList"><template x-for="s in subjects" :key="s.ID"><option :value="s.Name"></option></template></datalist>
+      <div><label class="lbl">أقصى عدد حصص في اليوم (0 = بدون حد)</label><input type="number" min="0" x-model="tchForm.Max_Per_Day" class="inp"></div>
+      <div>
+        <label class="lbl">أوقات عدم التواجد (اضغط على الحصة لإغلاقها، أو على اسم اليوم لإغلاق اليوم كله)</label>
+        <div class="overflow-x-auto">
+          <table class="border-separate" style="border-spacing:3px">
+            <tr><th></th><template x-for="p in periodList" :key="p"><th class="text-[10px] font-black text-slate-400" x-text="p + 1"></th></template></tr>
+            <template x-for="(dn, d) in days" :key="d">
+              <tr>
+                <th><button @click="toggleUnavDay(d)" class="text-[11px] font-black text-slate-600 whitespace-nowrap px-1" x-text="dn"></button></th>
+                <template x-for="p in periodList" :key="p">
+                  <td><button @click="toggleUnav(d, p)" class="w-8 h-8 rounded-lg text-xs" :class="isUnav(d, p) ? 'bg-rose-500 text-white' : 'bg-emerald-50 text-emerald-600'"><i class="fa-solid" :class="isUnav(d, p) ? 'fa-xmark' : 'fa-check'"></i></button></td>
+                </template>
+              </tr>
+            </template>
+          </table>
+        </div>
+      </div>
+      <button @click="saveTeacher()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">حفظ</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== إعدادات الاتصال ===================== -->
+<div x-show="apiModal" x-cloak class="fixed inset-0 z-[2500] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-white w-full max-w-md rounded-[2rem] p-6 space-y-3">
+    <h3 class="font-black text-xl">رابط Google Apps Script</h3>
+    <p class="text-xs font-bold text-slate-500">انشر ملف Code.gs كـ Web app ثم الصق الرابط الذي ينتهي بـ /exec</p>
+    <input type="url" x-model="apiForm.url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" class="inp text-xs">
+    <p x-show="apiForm.status" class="text-xs font-black" :class="apiForm.ok ? 'text-emerald-600' : 'text-rose-600'" x-text="apiForm.status"></p>
+    <div class="flex gap-2">
+      <button @click="apiModal = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إغلاق</button>
+      <button @click="testApi()" class="flex-1 py-3 bg-slate-700 text-white rounded-2xl font-black text-sm">اختبار</button>
+      <button @click="saveApiUrl() && (apiModal = false)" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm">حفظ</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== نافذة التأكيد ===================== -->
+<div x-show="confirmBox.show" x-cloak class="fixed inset-0 z-[3500] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-white w-full max-w-sm rounded-[2rem] p-6 text-center">
+    <div class="w-16 h-16 rounded-full mx-auto flex items-center justify-center text-2xl mb-3" :class="confirmBox.ok ? 'bg-indigo-100 text-indigo-600' : 'bg-rose-100 text-rose-600'"><i class="fa-solid" :class="confirmBox.ok ? 'fa-print' : 'fa-triangle-exclamation'"></i></div>
+    <p class="font-black mb-5" x-text="confirmBox.message"></p>
+    <div class="flex gap-2">
+      <button @click="confirmBox.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black" x-text="confirmBox.ok ? 'لا' : 'إلغاء'"></button>
+      <button @click="runConfirm()" class="flex-1 py-3 text-white rounded-2xl font-black" :class="confirmBox.ok ? 'bg-indigo-600' : 'bg-rose-600'" x-text="confirmBox.ok ? 'نعم' : 'تأكيد'"></button>
+    </div>
+  </div>
+</div>
+
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+}
+</script>
+</body>
+</html>
