@@ -45,6 +45,7 @@ const server = http.createServer((req, res) => {
     await ctx.route('https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(nm, 'alpinejs/dist/cdn.min.js')) }));
     await ctx.route('https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css', r => r.fulfill({ contentType: 'text/css', body: fs.readFileSync(path.join(nm, '@fortawesome/fontawesome-free/css/all.min.css'), 'utf8').replace(/\.\.\/webfonts\//g, 'https://fa.local/webfonts/') }));
     await ctx.route('https://fa.local/webfonts/*', r => r.fulfill({ body: fs.readFileSync(path.join(nm, '@fortawesome/fontawesome-free/webfonts', path.basename(new URL(r.request().url()).pathname))) }));
+    await ctx.route('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(nm, 'xlsx/dist/xlsx.full.min.js')) }));
     await ctx.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
   }
 
@@ -171,6 +172,50 @@ const server = http.createServer((req, res) => {
     const paid = await page.evaluate(() => document.body._x_dataStack[0].finStats.collected);
     assert(paid === 1500, 'paid ' + paid);
     await shot('10-finance');
+  });
+
+  let XLSX = null;
+  try { XLSX = require('xlsx'); } catch (e) { try { XLSX = require(path.join(LIBS || '', 'node_modules/xlsx')); } catch (e2) {} }
+  if (XLSX) await step('تنزيل نموذج Excel واستيراده', async () => {
+    await tab('الإدارة');
+    await page.click('button:has-text("استيراد Excel")');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("نموذج فارغ")')]);
+    const tpl = XLSX.read(fs.readFileSync(await dl.path()), { type: 'buffer' });
+    assert(JSON.stringify(tpl.SheetNames) === JSON.stringify(['تعليمات', 'المواد', 'المعلمين', 'الفصول', 'الطلاب']), tpl.SheetNames.join());
+    assert(XLSX.utils.sheet_to_json(tpl.Sheets['الطلاب'], { header: 1 })[0].join('|').startsWith('كود الطالب|اسم الطالب *|الفصل *'), 'students header');
+    const [dl2] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("بالبيانات الحالية")')]);
+    const full = XLSX.read(fs.readFileSync(await dl2.path()), { type: 'buffer' });
+    const stuRows = XLSX.utils.sheet_to_json(full.Sheets['الطلاب']).filter(r => r['اسم الطالب *']);
+    assert(stuRows.length === 73, 'exported students ' + stuRows.length);
+
+    // ملف معبأ: جديد + تحديث + خطأ
+    const wb = XLSX.utils.book_new();
+    const add = (name, aoa) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), name);
+    add('المواد', [['اسم المادة *', 'ملاحظات'], ['فلسفة', ''], ['لغة عربية', 'محدثة']]);
+    add('المعلمين', [['اسم المعلم *', 'التخصص', 'الهاتف', 'أقصى حصص في اليوم'], ['معلم إكسل', 'فلسفة', 1098765432, 4]]);
+    add('الفصول', [['اسم الفصل *', 'الصف / المرحلة', 'الشعبة', 'الغرفة', 'رائد الفصل (اسم المعلم)'], ['رابع أ', 'الصف الرابع', 'أ', 201, 'معلم إكسل']]);
+    add('الطلاب', [['كود الطالب', 'اسم الطالب *', 'الفصل *', 'النوع', 'تاريخ الميلاد', 'هاتف ولي الأمر'],
+      ['', 'سارة إكسل', 'رابع أ', 'بنت', new Date(Date.UTC(2016, 4, 7)), '01155556666'],
+      ['1', 'طالب منقول', 'رابع أ', '', '', ''],
+      ['', 'خطأ', 'فصل مجهول', '', '', '']]);
+    const file = path.join(require('os').tmpdir(), 'school-import-test.xlsx');
+    XLSX.writeFile(wb, file);
+    await page.setInputFiles('.fixed:visible input[type=file]', file);
+    await page.waitForSelector('text=راجع ثم استورد');
+    const secs = await page.evaluate(() => document.body._x_dataStack[0].xls.sections.map(s => [s.key, s.added, s.updated, s.errors.length]));
+    assert(JSON.stringify(secs) === JSON.stringify([['subjects', 1, 1, 0], ['teachers', 1, 0, 0], ['classes', 1, 0, 0], ['students', 1, 1, 1]]), JSON.stringify(secs));
+    await shot('13-excel-preview');
+    await page.click('button:has-text("استيراد 6 صف")');
+    await idle();
+    const r = await page.evaluate(() => {
+      const a = document.body._x_dataStack[0];
+      const c = a.data.Classes.find(x => x.Name === 'رابع أ');
+      const t = a.data.Teachers.find(x => x.Name === 'معلم إكسل');
+      const s = a.data.Students.find(x => x.Name === 'سارة إكسل');
+      const m = a.data.Students.find(x => String(x.Code) === '1');
+      return { phone: t && t.Phone, home: c && c.Homeroom_Teacher_ID === t.ID, s: s && [s.Gender, s.Birth_Date, s.Guardian_Phone, s.Class_ID === c.ID], moved: m && [m.Name, m.Class_ID === c.ID], show: a.xls.show };
+    });
+    assert(JSON.stringify(r) === JSON.stringify({ phone: '01098765432', home: true, s: ['أنثى', '2016-05-07', '01155556666', true], moved: ['طالب منقول', true], show: false }), JSON.stringify(r));
   });
 
   await step('حساب معلم يرى جدوله', async () => {

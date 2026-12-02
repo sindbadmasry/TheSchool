@@ -91,4 +91,37 @@ ok(A('saveSettings', { values: { Days: ['السبت', 'الأحد'], Periods_Per
 d = ok(A('getAllData'));
 assert.strictEqual(d.Settings.find(s => s.Key === 'Periods_Per_Day').Value, '6');
 assert(!d.Settings.find(s => s.Key === 'Hack'));
+// الاستيراد من Excel
+fail(A('bulkImport', {}), /لا يحتوي/);
+fail(A('bulkImport', { students: [{ _row: 4, Name: 'س', Class: 'فصل غير موجود' }] }), /الطلاب - صف 4: الفصل "فصل غير موجود" غير موجود/);
+fail(A('bulkImport', { classes: [{ _row: 2, Name: 'س', Homeroom: 'مجهول' }] }), /رائد الفصل/);
+let imp2 = ok(A('bulkImport', {
+  subjects: [{ _row: 2, Name: 'لغة عربية' }, { _row: 3, Name: 'فلسفة' }, { _row: 4, Name: 'فلسفة' }],
+  teachers: [{ _row: 2, Name: 'معلم جديد', Phone: '01234567890', Max_Per_Day: 5 }, { _row: 3, Name: 'أحمد محمود', Phone: '01111111111' }],
+  classes: [{ _row: 2, Name: 'رابع أ', Grade: 'الصف الرابع', Homeroom: 'معلم جديد' }, { _row: 3, Name: 'الأول أ', Room: '999' }],
+  students: [
+    { _row: 2, Name: 'طالب مستورد', Class: 'رابع أ', Gender: 'بنت', Guardian_Phone: '01022223333', Birth_Date: '2016-01-02' },
+    { _row: 3, Code: '73', Name: 'طالب اختبار معدل', Class: 'رابع أ' },
+    { _row: 4, Name: 'طالب بكود خاص', Code: '2026001', Class: 'الأول أ' }
+  ]
+}));
+assert.deepStrictEqual(imp2.result, { subjects: { added: 1, updated: 1 }, teachers: { added: 1, updated: 1 }, classes: { added: 1, updated: 1 }, students: { added: 2, updated: 1 } });
+d = ok(A('getAllData'));
+const newT = d.Teachers.find(t => t.Name === 'معلم جديد');
+assert.strictEqual(newT.Phone, '01234567890'); assert.strictEqual(Number(newT.Max_Per_Day), 5);
+assert.strictEqual(d.Teachers.find(t => t.Name === 'أحمد محمود').Phone, '01111111111');
+const c4 = d.Classes.find(c => c.Name === 'رابع أ');
+assert.strictEqual(c4.Homeroom_Teacher_ID, newT.ID);
+assert.strictEqual(d.Classes.find(c => c.Name === 'الأول أ').Room, '999');
+const moved = d.Students.find(s => s.Code === '73');
+assert.strictEqual(moved.Name, 'طالب اختبار معدل'); assert.strictEqual(moved.Class_ID, c4.ID);
+assert.strictEqual(moved.Guardian_Phone, '01001234567', 'empty cell keeps old value');
+const ns = d.Students.find(s => s.Name === 'طالب مستورد');
+assert.strictEqual(ns.Gender, 'أنثى'); assert.strictEqual(ns.Guardian_Phone, '01022223333'); assert.strictEqual(ns.Birth_Date, '2016-01-02');
+assert(d.Students.find(s => s.Code === '2026001'));
+assert(typeof d.Students[0].Created_At === 'string' && d.Students[0].Created_At.includes('T'), 'Created_At kept as date');
+// الموظف يستورد الطلاب فقط
+fail(gas.call({ action: 'bulkImport', token: sl.token, data: { subjects: [{ Name: 'x' }] } }), /للمدير فقط/);
+ok(gas.call({ action: 'bulkImport', token: sl.token, data: { students: [{ _row: 2, Name: 'طالب الموظف', Class: 'رابع أ' }] } }));
+fail(T('bulkImport', { students: [{ Name: 'x', Class: 'رابع أ' }] }), /صلاحية/);
 console.log('all backend tests passed');

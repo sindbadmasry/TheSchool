@@ -12,6 +12,31 @@ const ATT_STATUSES = [
 const ATT_NAMES = { '': 'حاضر', 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر' };
 const SUBJECT_COLORS = ['#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', '#14b8a6', '#06b6d4', '#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#64748b'];
 const ROLE_NAMES = { admin: 'مدير', staff: 'موظف', teacher: 'معلم' };
+const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+/** أوراق ملف Excel للاستيراد: [الحقل، عنوان العمود، إلزامي، نص؟] */
+const XLS_DEFS = [
+  { key: 'subjects', sheet: 'المواد', title: 'المواد', cols: [['Name', 'اسم المادة', 1], ['Notes', 'ملاحظات']] },
+  { key: 'teachers', sheet: 'المعلمين', title: 'المعلمين', cols: [['Name', 'اسم المعلم', 1], ['Specialty', 'التخصص'], ['Phone', 'الهاتف', 0, 1], ['Max_Per_Day', 'أقصى حصص في اليوم'], ['Notes', 'ملاحظات']] },
+  { key: 'classes', sheet: 'الفصول', title: 'الفصول', cols: [['Name', 'اسم الفصل', 1], ['Grade', 'الصف / المرحلة'], ['Section', 'الشعبة'], ['Room', 'الغرفة', 0, 1], ['Homeroom', 'رائد الفصل (اسم المعلم)'], ['Notes', 'ملاحظات']] },
+  { key: 'students', sheet: 'الطلاب', title: 'الطلاب', cols: [['Code', 'كود الطالب', 0, 1], ['Name', 'اسم الطالب', 1], ['Class', 'الفصل', 1], ['Gender', 'النوع'], ['Birth_Date', 'تاريخ الميلاد', 0, 1], ['Guardian_Name', 'اسم ولي الأمر'], ['Guardian_Phone', 'هاتف ولي الأمر', 0, 1], ['Address', 'العنوان'], ['Discount', 'خصم الرسوم'], ['Status', 'الحالة'], ['Notes', 'ملاحظات']] }
+];
+const GENDERS = { 'ذكر': 'ذكر', 'ولد': 'ذكر', 'm': 'ذكر', 'male': 'ذكر', 'أنثى': 'أنثى', 'انثى': 'أنثى', 'أنثي': 'أنثى', 'بنت': 'أنثى', 'f': 'أنثى', 'female': 'أنثى' };
+const nameKey = v => String(v === undefined || v === null ? '' : v).trim().replace(/\s+/g, ' ').toLowerCase();
+const headerKey = v => String(v || '').replace(/\*/g, '').split('(')[0].trim();
+let xlsxPromise = null;
+function loadXlsx() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  if (!xlsxPromise) {
+    xlsxPromise = new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = XLSX_URL;
+      sc.onload = () => resolve(window.XLSX);
+      sc.onerror = () => { xlsxPromise = null; reject(new Error('تعذر تحميل مكتبة Excel. تأكد من الاتصال بالإنترنت.')); };
+      document.head.appendChild(sc);
+    });
+  }
+  return xlsxPromise;
+}
 const EMPTY_DATA = () => ({ Classes: [], Subjects: [], Teachers: [], Students: [], Assignments: [], Timetable: [], Attendance: [], Exams: [], FeePlans: [], FeePayments: [], Expenses: [], Users: [], Settings: [] });
 
 function parseJson(v, def) {
@@ -41,6 +66,7 @@ function schoolApp() {
     stuModal: { show: false }, stuForm: {},
     profile: { show: false, id: '' },
     importModal: { show: false, Class_ID: '', text: '' },
+    xls: { show: false, fileName: '', sections: [], error: '' },
 
     // الحضور
     attView: 'take',
@@ -758,6 +784,171 @@ function schoolApp() {
       else go();
     },
     loadDemo() { this.confirmAction('تحميل بيانات تجريبية (6 فصول، 12 معلم، 9 مواد، 72 طالب) لتجربة النظام؟', () => this.run('loadDemoData', {}, 'تم تحميل البيانات التجريبية')); },
+
+    /* ================= الاستيراد من Excel ================= */
+    get xlsDefs() { return this.isAdmin ? XLS_DEFS : XLS_DEFS.filter(d => d.key === 'students'); },
+    openXls() { this.xls = { show: true, fileName: '', sections: [], error: '' }; loadXlsx().catch(() => {}); },
+    xlsRowsFromData(key) {
+      const tn = id => (id && this.teacherById(id) ? this.teacherById(id).Name : '');
+      if (key === 'subjects') return this.subjects.map(s => ({ Name: s.Name, Notes: s.Notes }));
+      if (key === 'teachers') return this.teachers.map(t => ({ Name: t.Name, Specialty: t.Specialty, Phone: t.Phone, Max_Per_Day: this.num(t.Max_Per_Day) || '', Notes: t.Notes }));
+      if (key === 'classes') return this.classes.map(c => ({ Name: c.Name, Grade: c.Grade, Section: c.Section, Room: c.Room, Homeroom: tn(c.Homeroom_Teacher_ID), Notes: c.Notes }));
+      return this.data.Students.slice().sort((a, b) => this.className(a.Class_ID).localeCompare(this.className(b.Class_ID), 'ar') || this.byName(a, b))
+        .map(s => ({ Code: s.Code, Name: s.Name, Class: this.className(s.Class_ID), Gender: s.Gender, Birth_Date: s.Birth_Date, Guardian_Name: s.Guardian_Name, Guardian_Phone: s.Guardian_Phone, Address: s.Address, Discount: this.num(s.Discount) || '', Status: s.Status, Notes: s.Notes }));
+    },
+    async downloadTemplate(withData) {
+      let X;
+      try { this.loading = true; X = await loadXlsx(); } catch (e) { this.loading = false; return this.notify(e.message, 'error'); }
+      this.loading = false;
+      const wb = X.utils.book_new();
+      wb.Workbook = { Views: [{ RTL: true }] };
+      const defs = this.xlsDefs;
+      const info = [
+        ['نموذج استيراد بيانات — ' + this.schoolName],
+        [''],
+        ['طريقة الاستخدام:'],
+        ['1) املأ الأوراق المطلوبة (' + defs.map(d => d.sheet).join('، ') + '). يمكنك ترك أي ورقة فارغة.'],
+        ['2) لا تغيّر أسماء الأوراق ولا عناوين الأعمدة في الصف الأول. الأعمدة المعلّمة بـ * إلزامية.'],
+        ['3) من البرنامج: استيراد Excel ← اختر الملف ← راجع المعاينة ← استيراد.'],
+        [''],
+        ['قواعد المطابقة (التحديث بدلاً من التكرار):'],
+        ['• المواد والمعلمين والفصول: إذا كان الاسم موجوداً يتم تحديث بياناته، وإلا يُضاف جديد.'],
+        ['• الطلاب: يُطابَق بكود الطالب إن وُجد، وإلا بالاسم + الفصل. اترك الكود فارغاً للطالب الجديد ليأخذ كوداً تلقائياً.'],
+        ['• لنقل طالب لفصل آخر: نزّل "النموذج بالبيانات الحالية" وغيّر الفصل مع الإبقاء على الكود.'],
+        ['• الخانة الفارغة لا تمسح القيمة الموجودة.'],
+        [''],
+        ['القيم المسموحة:'],
+        ['• الفصل: اسم الفصل كما هو في البرنامج أو في ورقة الفصول بنفس الملف.'],
+        ['• رائد الفصل: اسم المعلم كما هو في البرنامج أو في ورقة المعلمين.'],
+        ['• النوع: ذكر / أنثى — الحالة: نشط / منقول — تاريخ الميلاد: 2015-09-30'],
+        ['• أرقام الهواتف: تُكتب كما هي بالصفر في أولها (الأعمدة مضبوطة كنص).'],
+        [''],
+        ['الفصول الموجودة حالياً: ' + (this.classes.map(c => c.Name).join('، ') || 'لا يوجد')]
+      ];
+      const wsI = X.utils.aoa_to_sheet(info);
+      wsI['!cols'] = [{ wch: 110 }];
+      X.utils.book_append_sheet(wb, wsI, 'تعليمات');
+      defs.forEach(def => {
+        const rows = withData ? this.xlsRowsFromData(def.key) : [];
+        const aoa = [def.cols.map(c => c[1] + (c[2] ? ' *' : ''))].concat(rows.map(r => def.cols.map(c => (r[c[0]] === undefined || r[c[0]] === null ? '' : r[c[0]]))));
+        const ws = X.utils.aoa_to_sheet(aoa);
+        const lastRow = Math.max(rows.length, 300);
+        def.cols.forEach((c, j) => {
+          if (!c[3]) return;
+          for (let i = 1; i <= lastRow; i++) {
+            const addr = X.utils.encode_cell({ r: i, c: j });
+            const v = ws[addr] ? String(ws[addr].v) : '';
+            ws[addr] = { t: 's', v, z: '@' };
+          }
+        });
+        ws['!ref'] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: lastRow, c: def.cols.length - 1 } });
+        ws['!cols'] = def.cols.map(c => ({ wch: Math.max(12, c[1].length + 6) }));
+        X.utils.book_append_sheet(wb, ws, def.sheet);
+      });
+      X.writeFile(wb, (withData ? 'بيانات-المدرسة-' + this.today() : 'نموذج-استيراد-المدرسة') + '.xlsx');
+    },
+    xlsCell(v, field) {
+      if (v === undefined || v === null) return '';
+      if (v instanceof Date) return isNaN(v) ? '' : this.dateKey(new Date(v.getTime() + 12 * 3600 * 1000));
+      let s = String(v).trim();
+      if ((field === 'Phone' || field === 'Guardian_Phone') && /^1\d{9}$/.test(s)) s = '0' + s;
+      if (field === 'Birth_Date' && /^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}$/.test(s)) { const p = s.split(/[\/\-.]/); s = p[2] + '-' + p[1].padStart(2, '0') + '-' + p[0].padStart(2, '0'); }
+      return s;
+    },
+    async readXlsFile(ev) {
+      const f = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!f) return;
+      this.xls.error = ''; this.xls.sections = []; this.xls.fileName = f.name;
+      let X, wb;
+      try {
+        this.loading = true;
+        X = await loadXlsx();
+        wb = X.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
+      } catch (e) {
+        this.loading = false;
+        this.xls.error = e.message && e.message.includes('Excel') ? e.message : 'تعذر قراءة الملف. تأكد أنه ملف Excel صحيح.';
+        return;
+      }
+      this.loading = false;
+      const parsed = {};
+      this.xlsDefs.forEach(def => {
+        const ws = wb.Sheets[def.sheet];
+        if (!ws) return;
+        const aoa = X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+        const labels = def.cols.map(c => headerKey(c[1]));
+        const h = aoa.findIndex(r => r.some(v => headerKey(v) === labels[def.cols.findIndex(c => c[2])]));
+        if (h < 0) { parsed[def.key] = { def, rows: [], missing: def.cols.filter(c => c[2]).map(c => c[1]) }; return; }
+        const colIdx = {};
+        aoa[h].forEach((v, j) => { const i = labels.indexOf(headerKey(v)); if (i >= 0 && colIdx[def.cols[i][0]] === undefined) colIdx[def.cols[i][0]] = j; });
+        const missing = def.cols.filter(c => c[2] && colIdx[c[0]] === undefined).map(c => c[1]);
+        const rows = [];
+        for (let i = h + 1; i < aoa.length; i++) {
+          const item = { _row: i + 1 };
+          let any = false;
+          def.cols.forEach(c => { const j = colIdx[c[0]]; const v = j === undefined ? '' : this.xlsCell(aoa[i][j], c[0]); item[c[0]] = v; if (v !== '') any = true; });
+          if (any) rows.push(item);
+        }
+        parsed[def.key] = { def, rows, missing };
+      });
+      if (!Object.keys(parsed).length) { this.xls.error = 'الملف لا يحتوي على أوراق بالأسماء المطلوبة (' + this.xlsDefs.map(d => d.sheet).join('، ') + '). استخدم النموذج من البرنامج.'; return; }
+      this.xls.sections = this.validateXls(parsed);
+    },
+    validateXls(parsed) {
+      const rowsOf = k => (parsed[k] && !parsed[k].missing.length ? parsed[k].rows : []);
+      const teacherNames = new Set(this.data.Teachers.map(t => nameKey(t.Name)).concat(rowsOf('teachers').filter(r => r.Name).map(r => nameKey(r.Name))));
+      const classNames = new Set(this.data.Classes.map(c => nameKey(c.Name)).concat(rowsOf('classes').filter(r => r.Name).map(r => nameKey(r.Name))));
+      const existing = {
+        subjects: new Set(this.data.Subjects.map(x => nameKey(x.Name))),
+        teachers: new Set(this.data.Teachers.map(x => nameKey(x.Name))),
+        classes: new Set(this.data.Classes.map(x => nameKey(x.Name))),
+        codes: new Set(this.data.Students.map(x => String(x.Code))),
+        students: new Set(this.data.Students.map(x => nameKey(x.Name) + '|' + nameKey(this.className(x.Class_ID))))
+      };
+      const check = (key, r) => {
+        if (!r.Name) return 'الاسم مطلوب';
+        if (key === 'teachers' && r.Max_Per_Day !== '' && !(Number(r.Max_Per_Day) >= 0)) return 'أقصى حصص في اليوم يجب أن يكون رقماً';
+        if (key === 'classes' && r.Homeroom && !teacherNames.has(nameKey(r.Homeroom))) return 'رائد الفصل "' + r.Homeroom + '" غير موجود في المعلمين';
+        if (key === 'students') {
+          if (!r.Class) return 'الفصل مطلوب';
+          if (!classNames.has(nameKey(r.Class))) return 'الفصل "' + r.Class + '" غير موجود';
+          if (r.Gender && !GENDERS[r.Gender.toLowerCase()]) return 'النوع يجب أن يكون ذكر أو أنثى';
+          if (r.Status && ['نشط', 'منقول'].indexOf(r.Status) < 0) return 'الحالة يجب أن تكون نشط أو منقول';
+          if (r.Discount !== '' && !(Number(r.Discount) >= 0)) return 'الخصم يجب أن يكون رقماً';
+          if (r.Birth_Date && !/^\d{4}-\d{2}-\d{2}$/.test(r.Birth_Date)) return 'تاريخ الميلاد غير صحيح (مثال: 2015-09-30)';
+        }
+        return '';
+      };
+      return this.xlsDefs.filter(d => parsed[d.key]).map(def => {
+        const p = parsed[def.key];
+        const seen = new Set();
+        const rows = p.missing.length ? [] : p.rows.map(r => {
+          const err = check(def.key, r);
+          if (err) return { r, status: 'error', msg: err };
+          const k = def.key === 'students' ? nameKey(r.Name) + '|' + nameKey(r.Class) : nameKey(r.Name);
+          const exists = def.key === 'students' ? ((r.Code && existing.codes.has(r.Code)) || existing.students.has(k)) : existing[def.key].has(k);
+          const dup = seen.has((r.Code && def.key === 'students') ? 'c' + r.Code : k);
+          seen.add((r.Code && def.key === 'students') ? 'c' + r.Code : k);
+          return { r, status: exists || dup ? 'update' : 'new' };
+        });
+        const c = st => rows.filter(x => x.status === st).length;
+        return { key: def.key, title: def.title, missing: p.missing, rows, added: c('new'), updated: c('update'), errors: rows.filter(x => x.status === 'error') };
+      });
+    },
+    get xlsValidCount() { return this.xls.sections.reduce((s, x) => s + x.added + x.updated, 0); },
+    get xlsErrorCount() { return this.xls.sections.reduce((s, x) => s + x.errors.length, 0); },
+    async doXlsImport() {
+      const payload = {};
+      this.xls.sections.forEach(sec => { payload[sec.key] = sec.rows.filter(x => x.status !== 'error').map(x => x.r); });
+      if (!this.xlsValidCount) return this.notify('لا توجد صفوف صالحة للاستيراد', 'error');
+      const res = await this.run('bulkImport', payload);
+      if (res) {
+        const names = { subjects: 'المواد', teachers: 'المعلمين', classes: 'الفصول', students: 'الطلاب' };
+        const msg = Object.keys(res.result).map(k => names[k] + ': ' + res.result[k].added + ' جديد، ' + res.result[k].updated + ' تحديث').join(' — ');
+        this.xls.show = false;
+        this.notify('تم الاستيراد ✓ ' + msg);
+      }
+    },
 
     /* ================= الطباعة ================= */
     printHtml(title, body, landscape) {

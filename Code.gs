@@ -41,7 +41,7 @@ const TEXT_COLS = { Date: 1, Birth_Date: 1, Phone: 1, Guardian_Phone: 1, Code: 1
 const ROLES = ['admin', 'staff', 'teacher'];
 /** العمليات المسموحة لغير المدير (المدير مسموح له بكل شيء) */
 const PERMS = {
-  staff:   ['saveStudent', 'importStudents', 'saveAttendance', 'saveExam', 'saveFeePayment', 'saveExpense', 'changePassword'],
+  staff:   ['saveStudent', 'importStudents', 'bulkImport', 'saveAttendance', 'saveExam', 'saveFeePayment', 'saveExpense', 'changePassword'],
   teacher: ['saveAttendance', 'saveExam', 'changePassword']
 };
 
@@ -135,6 +135,7 @@ function handle_(req) {
       // الطلاب
       saveStudent:      () => saveStudent_(data),
       importStudents:   () => importStudents_(data),
+      bulkImport:       () => bulkImport_(data, user),
       deleteStudent:    () => deleteStudent_(data),
       // خطة الحصص والجدول
       saveAssignment:   () => saveAssignment_(data),
@@ -228,13 +229,19 @@ function readSheet_(name) {
     const obj = { _row: i + 2 };
     headers.forEach((h, j) => {
       if (!h) return;
-      let v = row[j];
-      if (v instanceof Date) v = TEXT_COLS[h] ? dateKey_(v) : v.toISOString();
-      else if (TEXT_COLS[h] && typeof v === 'string' && v.charAt(0) === "'") v = v.slice(1);
-      obj[h] = v;
+      const v = cellValue_(h, row[j]);
+      obj[h] = v instanceof Date ? v.toISOString() : v;
     });
     return obj;
   });
+}
+
+/** تحويل قيمة خلية للقراءة: التواريخ في الأعمدة النصية تصبح yyyy-MM-dd، وباقي التواريخ تبقى Date */
+function cellValue_(h, v) {
+  if (v instanceof Date) return TEXT_COLS[h] ? dateKey_(v) : v;
+  if (TEXT_COLS[h] && typeof v === 'string' && v.charAt(0) === "'") return v.slice(1);
+  if (TEXT_COLS[h] && typeof v === 'number') return String(v);
+  return v;
 }
 
 function appendObj_(name, obj) {
@@ -704,6 +711,147 @@ function saveExam_(data, user) {
   if (obj.Scores === undefined) obj.Scores = '{}';
   appendObj_('Exams', obj);
   return { success: true, id: obj.ID };
+}
+
+/* ====================== الاستيراد من Excel ====================== */
+
+/**
+ * تحديث الموجود وإضافة الجديد دفعة واحدة (قراءة واحدة + كتابة واحدة للشيت).
+ * keys(obj): مفاتيح المطابقة بالترتيب (أول مفتاح موجود هو المعتمد).
+ * build(item, existing): الحقول المراد كتابتها (existing = null للجديد).
+ */
+function upsert_(name, items, keys, build) {
+  const sh = sheet_(name);
+  const headers = headers_(name);
+  const last = sh.getLastRow();
+  const raw = last > 1 ? sh.getRange(2, 1, last - 1, headers.length).getValues() : [];
+  const all = raw.map(r => { const o = {}; headers.forEach((h, j) => { if (h) o[h] = cellValue_(h, r[j]); }); return o; });
+  const existingCount = all.length;
+  const index = {};
+  const register = (o, i) => keys(o).forEach(k => { if (k && index[k] === undefined) index[k] = i; });
+  all.forEach(register);
+  let added = 0, updated = 0;
+  const changed = {};
+  items.forEach(it => {
+    let i;
+    keys(it).some(k => { if (k && index[k] !== undefined) { i = index[k]; return true; } return false; });
+    if (i !== undefined) {
+      Object.assign(all[i], build(it, all[i]));
+      if (i < existingCount && !changed[i]) { changed[i] = 1; updated++; }
+      register(all[i], i);
+    } else {
+      all.push(build(it, null));
+      register(all[all.length - 1], all.length - 1);
+      added++;
+    }
+  });
+  if (updated) sh.getRange(2, 1, existingCount, headers.length).setValues(all.slice(0, existingCount).map(o => headers.map(h => toCell_(h, o[h]))));
+  appendRows_(name, all.slice(existingCount));
+  return { added: added, updated: updated, all: all };
+}
+
+const nameKey_ = v => clean_(v).replace(/\s+/g, ' ').toLowerCase();
+const pick_ = (v, old) => (clean_(v) !== '' ? clean_(v) : (old === undefined ? '' : old));
+
+function rowError_(sheetName, it, msg) {
+  return new Error(sheetName + ' - صف ' + (it._row || '?') + ': ' + msg);
+}
+
+function bulkImport_(data, user) {
+  const subjects = Array.isArray(data.subjects) ? data.subjects : [];
+  const teachers = Array.isArray(data.teachers) ? data.teachers : [];
+  const classes = Array.isArray(data.classes) ? data.classes : [];
+  const students = Array.isArray(data.students) ? data.students : [];
+  if (user.role !== 'admin' && (subjects.length || teachers.length || classes.length)) throw new Error('استيراد المواد والمعلمين والفصول متاح للمدير فقط');
+  if (subjects.length + teachers.length + classes.length + students.length === 0) throw new Error('الملف لا يحتوي على بيانات للاستيراد');
+  if (students.length > 3000) throw new Error('الحد الأقصى 3000 طالب في المرة الواحدة');
+  const now = new Date();
+  const result = {};
+  let seq = 0;
+  const id = p => newId_(p) + '-' + (seq++);
+
+  // المواد
+  subjects.forEach(it => { if (!clean_(it.Name)) throw rowError_('المواد', it, 'اسم المادة مطلوب'); });
+  if (subjects.length) {
+    const colorsUsed = readSheet_('Subjects').length;
+    const palette = ['#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', '#14b8a6', '#06b6d4', '#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#64748b'];
+    let n = colorsUsed;
+    const r = upsert_('Subjects', subjects, o => ['n:' + nameKey_(o.Name)], (it, old) => old
+      ? { Notes: pick_(it.Notes, old.Notes) }
+      : { ID: id('SUB'), Name: clean_(it.Name), Color: palette[(n++) % palette.length], Notes: clean_(it.Notes), Created_At: now });
+    result.subjects = { added: r.added, updated: r.updated };
+  }
+
+  // المعلمين
+  teachers.forEach(it => {
+    if (!clean_(it.Name)) throw rowError_('المعلمين', it, 'اسم المعلم مطلوب');
+    if (clean_(it.Max_Per_Day) !== '' && (isNaN(Number(it.Max_Per_Day)) || Number(it.Max_Per_Day) < 0)) throw rowError_('المعلمين', it, 'أقصى حصص في اليوم يجب أن يكون رقماً');
+  });
+  if (teachers.length) {
+    const r = upsert_('Teachers', teachers, o => ['n:' + nameKey_(o.Name)], (it, old) => {
+      const o = {
+        Specialty: pick_(it.Specialty, old && old.Specialty), Phone: pick_(it.Phone, old && old.Phone),
+        Max_Per_Day: clean_(it.Max_Per_Day) !== '' ? Math.floor(num_(it.Max_Per_Day)) : (old ? old.Max_Per_Day : 0),
+        Notes: pick_(it.Notes, old && old.Notes)
+      };
+      if (!old) { o.ID = id('TCH'); o.Name = clean_(it.Name); o.Unavailable = '[]'; o.Created_At = now; }
+      return o;
+    });
+    result.teachers = { added: r.added, updated: r.updated };
+  }
+
+  // الفصول
+  const teacherByName = {};
+  readSheet_('Teachers').forEach(t => { teacherByName[nameKey_(t.Name)] = String(t.ID); });
+  classes.forEach(it => {
+    if (!clean_(it.Name)) throw rowError_('الفصول', it, 'اسم الفصل مطلوب');
+    if (clean_(it.Homeroom) && !teacherByName[nameKey_(it.Homeroom)]) throw rowError_('الفصول', it, 'رائد الفصل "' + clean_(it.Homeroom) + '" غير موجود في المعلمين');
+  });
+  if (classes.length) {
+    const r = upsert_('Classes', classes, o => ['n:' + nameKey_(o.Name)], (it, old) => {
+      const o = {
+        Grade: pick_(it.Grade, old && old.Grade), Section: pick_(it.Section, old && old.Section), Room: pick_(it.Room, old && old.Room),
+        Homeroom_Teacher_ID: clean_(it.Homeroom) ? teacherByName[nameKey_(it.Homeroom)] : (old ? old.Homeroom_Teacher_ID : ''),
+        Notes: pick_(it.Notes, old && old.Notes)
+      };
+      if (!old) { o.ID = id('CLS'); o.Name = clean_(it.Name); o.Created_At = now; }
+      return o;
+    });
+    result.classes = { added: r.added, updated: r.updated };
+  }
+
+  // الطلاب
+  if (students.length) {
+    const classByName = {};
+    readSheet_('Classes').forEach(c => { classByName[nameKey_(c.Name)] = String(c.ID); });
+    const genders = { 'ذكر': 'ذكر', 'ولد': 'ذكر', 'm': 'ذكر', 'male': 'ذكر', 'أنثى': 'أنثى', 'انثى': 'أنثى', 'أنثي': 'أنثى', 'بنت': 'أنثى', 'f': 'أنثى', 'female': 'أنثى' };
+    const items = students.map(it => {
+      if (!clean_(it.Name)) throw rowError_('الطلاب', it, 'اسم الطالب مطلوب');
+      const classId = classByName[nameKey_(it.Class)];
+      if (!classId) throw rowError_('الطلاب', it, clean_(it.Class) ? 'الفصل "' + clean_(it.Class) + '" غير موجود' : 'الفصل مطلوب');
+      if (clean_(it.Gender) && !genders[clean_(it.Gender).toLowerCase()]) throw rowError_('الطلاب', it, 'النوع يجب أن يكون ذكر أو أنثى');
+      if (clean_(it.Status) && ['نشط', 'منقول'].indexOf(clean_(it.Status)) < 0) throw rowError_('الطلاب', it, 'الحالة يجب أن تكون نشط أو منقول');
+      if (clean_(it.Discount) !== '' && (isNaN(Number(it.Discount)) || Number(it.Discount) < 0)) throw rowError_('الطلاب', it, 'الخصم يجب أن يكون رقماً');
+      if (clean_(it.Birth_Date) && !/^\d{4}-\d{2}-\d{2}$/.test(clean_(it.Birth_Date))) throw rowError_('الطلاب', it, 'تاريخ الميلاد يجب أن يكون بالشكل 2015-09-30');
+      return Object.assign({}, it, { Class_ID: classId, Gender: genders[clean_(it.Gender).toLowerCase()] || '' });
+    });
+    let code = nextStudentCode_(readSheet_('Students'));
+    const r = upsert_('Students', items,
+      o => [clean_(o.Code) ? 'c:' + clean_(o.Code) : '', 'n:' + nameKey_(o.Name) + '|' + o.Class_ID],
+      (it, old) => {
+        const o = {
+          Class_ID: it.Class_ID, Gender: it.Gender || (old ? old.Gender : ''), Birth_Date: pick_(it.Birth_Date, old && old.Birth_Date),
+          Guardian_Name: pick_(it.Guardian_Name, old && old.Guardian_Name), Guardian_Phone: pick_(clean_(it.Guardian_Phone).replace(/\s+/g, ''), old && old.Guardian_Phone),
+          Address: pick_(it.Address, old && old.Address), Discount: clean_(it.Discount) !== '' ? num_(it.Discount) : (old ? old.Discount : 0),
+          Status: pick_(it.Status, old ? old.Status : 'نشط'), Notes: pick_(it.Notes, old && old.Notes)
+        };
+        if (old) { o.Name = clean_(it.Name); }
+        else { o.ID = id('STU'); o.Name = clean_(it.Name); o.Code = clean_(it.Code) || String(code++); o.Created_At = now; }
+        return o;
+      });
+    result.students = { added: r.added, updated: r.updated };
+  }
+  return { success: true, result: result };
 }
 
 /* ====================== المالية ====================== */
