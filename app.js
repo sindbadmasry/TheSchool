@@ -39,6 +39,35 @@ function loadXlsx() {
 }
 const EMPTY_DATA = () => ({ Classes: [], Subjects: [], Teachers: [], Students: [], Assignments: [], Timetable: [], Attendance: [], Exams: [], FeePlans: [], FeePayments: [], Expenses: [], Users: [], Settings: [] });
 
+/* ---- ذاكرة محلية على الجهاز (IndexedDB): التطبيق يفتح فوراً بآخر بيانات ثم يحدّث في الخلفية ---- */
+const idb = {
+  open() {
+    if (!this.p) {
+      this.p = new Promise((resolve, reject) => {
+        const r = indexedDB.open('school-cache', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('kv');
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+    }
+    return this.p;
+  },
+  async req(mode, fn) {
+    try {
+      const db = await this.open();
+      return await new Promise(resolve => {
+        const q = fn(db.transaction('kv', mode).objectStore('kv'));
+        q.onsuccess = () => resolve(q.result);
+        q.onerror = () => resolve(undefined);
+      });
+    } catch (e) { return undefined; }
+  },
+  get(k) { return this.req('readonly', st => st.get(k)); },
+  set(k, v) { return this.req('readwrite', st => st.put(v, k)); },
+  del(k) { return this.req('readwrite', st => st.delete(k)); }
+};
+const KEY_COLS = { Users: 'Username', Settings: 'Key' };
+
 function parseJson(v, def) {
   if (v && typeof v === 'object') return v;
   try { return v ? JSON.parse(v) : def; } catch (e) { return def; }
@@ -59,6 +88,7 @@ function schoolApp() {
     confirmBox: { show: false, message: '', fn: null },
     apiModal: false,
     apiForm: { url: '', status: '', ok: false },
+    versions: {}, syncing: false, lastSync: 0, cacheTimer: null,
     ATT_STATUSES, ALL_DAYS, SUBJECT_COLORS, ROLE_NAMES,
 
     // الطلاب
@@ -112,12 +142,16 @@ function schoolApp() {
       this.rep.day = t;
       this.setRange(this.rep, 'month');
       this.setRange(this.finFilter, 'month');
+      // مزامنة خفيفة في الخلفية: عند الرجوع للتطبيق وكل دقيقتين (ترجع فارغة لو لم يتغير شيء)
+      const bg = () => { if (this.isLoggedIn && !this.loading && document.visibilityState === 'visible' && Date.now() - this.lastSync > 30000) this.fetchData(); };
+      document.addEventListener('visibilitychange', bg);
+      setInterval(() => { if (Date.now() - this.lastSync > 120000) bg(); }, 30000);
       const saved = this.storageGet(SESSION_KEY);
       if (saved && this.apiUrl) {
         try {
           const s = JSON.parse(saved);
           this.user = s.user; this.token = s.token; this.isLoggedIn = true;
-          this.fetchData();
+          this.loadCache().then(() => this.fetchData());
         } catch (e) { this.storageRemove(SESSION_KEY); }
       }
     },
@@ -165,7 +199,7 @@ function schoolApp() {
         const res = await fetch(target, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action, data, token: this.token })
+          body: JSON.stringify({ action, data, token: this.token, versions: this.versions })
         });
         const json = await res.json();
         if (json && json.authError) { this.notify(json.error, 'error'); this.logout(); }
@@ -179,8 +213,8 @@ function schoolApp() {
       const res = await this.callApi(action, payload);
       this.loading = false;
       if (res && res.success) {
+        this.applyChanges(res);
         if (okMsg) this.notify(okMsg);
-        await this.fetchData();
         return res;
       }
       if (res && !res.authError && res.error !== 'no url') this.notify(res.error || 'حدث خطأ', 'error');
@@ -218,39 +252,90 @@ function schoolApp() {
         this.user = res.user; this.token = res.token; this.isLoggedIn = true; this.currentTab = 'home';
         this.storageSet(SESSION_KEY, JSON.stringify({ user: res.user, token: res.token }));
         this.loginForm.password = '';
+        await this.loadCache();
         this.fetchData();
       } else {
         this.notify(res && res.error || 'خطأ في تسجيل الدخول', 'error');
       }
     },
     logout() {
+      if (this.user.username) idb.del(this.cacheKey());
       this.storageRemove(SESSION_KEY);
       this.isLoggedIn = false; this.token = ''; this.user = { username: '', role: '', teacherId: '' };
-      this.data = EMPTY_DATA(); this.tt = []; this.ttIndex = { c: {}, t: {} }; this.ttDirty = false;
+      this.data = EMPTY_DATA(); this.versions = {}; this.tt = []; this.ttIndex = { c: {}, t: {} }; this.ttDirty = false;
     },
-    async fetchData() {
-      if (this.ttDirty && !(await this.confirmDiscardTT())) return;
-      this.loading = true;
-      const res = await this.callApi('getAllData');
-      this.loading = false;
+
+    /* ================= المزامنة ================= */
+    cacheKey() { return 'data|' + this.apiUrl + '|' + this.user.username; },
+    async loadCache() {
+      const c = await idb.get(this.cacheKey());
+      if (!c || !c.data || !this.isLoggedIn) return;
+      this.data = Object.assign(EMPTY_DATA(), c.data);
+      this.versions = c.versions || {};
+      this.lastSync = c.savedAt || 0;
+      this.afterData(Object.keys(EMPTY_DATA()), true);
+    },
+    saveCache() {
+      clearTimeout(this.cacheTimer);
+      this.cacheTimer = setTimeout(() => {
+        if (!this.isLoggedIn) return;
+        // الحقول التي تبدأ بـ _ محسوبة محلياً فلا تُحفظ
+        const data = JSON.parse(JSON.stringify(this.data, (k, v) => (k && k.charAt(0) === '_' ? undefined : v)));
+        idb.set(this.cacheKey(), { data, versions: JSON.parse(JSON.stringify(this.versions)), savedAt: Date.now() });
+      }, 400);
+    },
+    /** جلب ما تغيّر فقط منذ آخر مزامنة (force = إعادة تحميل كل البيانات) */
+    async fetchData(force) {
+      if (this.syncing) return;
+      const first = !Object.keys(this.versions).length;
+      this.syncing = true;
+      if (first) this.loading = true;
+      const res = await this.callApi('getData', { versions: force ? {} : this.versions, force: !!force });
+      this.syncing = false; this.loading = false;
       if (res && res.success) {
-        const data = Object.assign(EMPTY_DATA(), res);
-        delete data.success; delete data.me;
         if (res.me) { this.user = res.me; this.storageSet(SESSION_KEY, JSON.stringify({ user: res.me, token: this.token })); }
-        this.data = data;
-        this.buildIndexes();
-        this.loadTT();
-        this.fillDefaults();
-        this.loadAttForm();
+        const names = Object.keys(res.data || {});
+        names.forEach(n => { this.data[n] = res.data[n]; });
+        this.versions = Object.assign({}, res.versions);
+        this.lastSync = Date.now();
+        if (names.length || first) this.afterData(names, first);
+        this.saveCache();
+        if (force) this.notify('تم تحديث كل البيانات');
       } else if (res && !res.authError && res.error !== 'no url') {
-        this.notify(res.error || 'تعذر تحميل البيانات', 'error');
+        this.notify(first ? (res.error || 'تعذر تحميل البيانات') : 'تعذر التحديث — تعرض آخر بيانات محفوظة', 'error');
       }
     },
-    confirmDiscardTT() {
-      return new Promise(resolve => {
-        this.confirmBox = { show: true, message: 'توجد تعديلات غير محفوظة على الجدول. تجاهلها وإعادة التحميل؟', fn: () => { this.ttDirty = false; resolve(true); } };
-        const check = setInterval(() => { if (!this.confirmBox.show) { clearInterval(check); if (this.ttDirty) resolve(false); } }, 200);
+    /** تطبيق ما رجع من السيرفر بعد الحفظ: الصفوف المعدلة/المحذوفة فقط بدل إعادة تحميل كل شيء */
+    applyChanges(res) {
+      const changes = res.changes || {};
+      const names = Object.keys(changes);
+      if (!names.length) return;
+      names.forEach(n => {
+        const c = changes[n];
+        if (c.full) { this.data[n] = c.full; return; }
+        const key = KEY_COLS[n] || 'ID';
+        let arr = (this.data[n] || []).slice();
+        const pos = new Map(arr.map((r, i) => [String(r[key]), i]));
+        (c.rows || []).forEach(r => { const i = pos.get(String(r[key])); if (i !== undefined) arr[i] = r; else { pos.set(String(r[key]), arr.length); arr.push(r); } });
+        if (c.deleted && c.deleted.length) { const del = new Set(c.deleted.map(String)); arr = arr.filter(r => !del.has(String(r[key]))); }
+        this.data[n] = arr;
       });
+      // نعتمد إصدارات الشيتات التي وصلتنا فقط؛ غيرها يُجلب في المزامنة القادمة
+      const v = Object.assign({}, this.versions);
+      names.forEach(n => { if (res.versions && res.versions[n] !== undefined) v[n] = res.versions[n]; });
+      this.versions = v;
+      this.afterData(names, false);
+      this.saveCache();
+    },
+    afterData(names, initial) {
+      const ch = new Set(names);
+      this.buildIndexes();
+      if (initial || ch.has('Timetable')) {
+        if (!this.ttDirty) this.loadTT();
+        else this.notify('تم تعديل الجدول من مستخدم آخر. احفظ تعديلاتك أو تراجع عنها لرؤية آخر نسخة.', 'error');
+      }
+      this.fillDefaults(initial || ch.has('Settings'));
+      if (initial || ch.has('Attendance')) this.loadAttForm();
     },
     buildIndexes() {
       const att = {}, classDays = {}, teacherAtt = {}, paid = {};
@@ -270,7 +355,7 @@ function schoolApp() {
       this.data.Expenses.forEach(p => { p.Date = String(p.Date).slice(0, 10); });
       this.idx = { att, classDays, teacherAtt, paid };
     },
-    fillDefaults() {
+    fillDefaults(resetSettings) {
       const first = this.classes[0] ? this.classes[0].ID : '';
       const has = id => this.classes.some(c => c.ID === id);
       if (!has(this.attForm.classId)) this.attForm.classId = first;
@@ -281,11 +366,18 @@ function schoolApp() {
       if (!this.exTerm) this.exTerm = this.terms[0] || '';
       if (!this.cardForm.classId) this.cardForm.classId = first;
       if (!this.cardForm.term) this.cardForm.term = this.terms[0] || '';
+      if (!resetSettings) return;
       this.settingsForm = {
         School_Name: this.setting('School_Name', ''), School_Phone: this.setting('School_Phone', ''), Academic_Year: this.setting('Academic_Year', ''),
         days: this.days.slice(), Periods_Per_Day: this.periodsPerDay, Period_Times: this.setting('Period_Times', ''),
         Absence_Alert: this.absenceAlert, Terms: this.terms.join(',')
       };
+    },
+
+    get lastSyncText() {
+      if (!this.lastSync) return 'لم تتم المزامنة بعد';
+      const d = new Date(this.lastSync);
+      return 'آخر تحديث: ' + this.dateKey(d) + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
     },
 
     /* ================= مراجع ================= */

@@ -124,4 +124,46 @@ assert(typeof d.Students[0].Created_At === 'string' && d.Students[0].Created_At.
 fail(gas.call({ action: 'bulkImport', token: sl.token, data: { subjects: [{ Name: 'x' }] } }), /للمدير فقط/);
 ok(gas.call({ action: 'bulkImport', token: sl.token, data: { students: [{ _row: 2, Name: 'طالب الموظف', Class: 'رابع أ' }] } }));
 fail(T('bulkImport', { students: [{ Name: 'x', Class: 'رابع أ' }] }), /صلاحية/);
+// المزامنة الجزئية: getData يجلب الشيتات المتغيرة فقط، والكتابة ترجع ما تغيّر
+let g = ok(A('getData', {}));
+assert(Object.keys(g.data).length === 13 && !g.data.Users[0].Password_Hash);
+const known = g.versions;
+const locksBefore = gas.locks;
+g = ok(A('getData', { versions: known }));
+assert.strictEqual(Object.keys(g.data).length, 0, 'nothing changed');
+assert.strictEqual(gas.locks, locksBefore, 'reads take no lock');
+const w = ok(gas.call({ action: 'saveAttendance', token: admin, versions: known, data: { Date: '2026-12-01', Kind: 'طلاب', Class_ID: cls, Records: { [st.ID]: 'غ' } } }));
+assert.deepStrictEqual(Object.keys(w.changes), ['Attendance']);
+assert.strictEqual(w.changes.Attendance.rows.length, 1, 'only the saved row');
+assert.strictEqual(w.changes.Attendance.rows[0].ID, 'ATT-2026-12-01-' + cls);
+assert(w.versions.Attendance > known.Attendance && w.versions.Students === known.Students);
+g = ok(A('getData', { versions: w.versions }));
+assert.strictEqual(Object.keys(g.data).length, 0);
+// مستخدم آخر عدّل نفس الشيت: الرد يرجع الشيت كاملاً
+ok(gas.call({ action: 'saveAttendance', token: sl.token, data: { Date: '2026-12-02', Kind: 'طلاب', Class_ID: cls, Records: {} } }));
+const w2 = ok(gas.call({ action: 'saveAttendance', token: admin, versions: w.versions, data: { Date: '2026-12-03', Kind: 'طلاب', Class_ID: cls, Records: {} } }));
+assert(Array.isArray(w2.changes.Attendance.full), 'stale -> full sheet');
+g = ok(A('getData', { versions: w.versions }));
+assert.deepStrictEqual(Object.keys(g.data), ['Attendance']);
+// الحذف
+const del = ok(gas.call({ action: 'deleteAttendance', token: admin, versions: w2.versions, data: { id: 'ATT-2026-12-03-' + cls } }));
+assert.deepStrictEqual(del.changes.Attendance, { rows: [], deleted: ['ATT-2026-12-03-' + cls] });
+// تعديل يدوي في الشيت يرفع الإصدار
+gas.edit('Students');
+g = ok(A('getData', { versions: del.versions }));
+assert.deepStrictEqual(Object.keys(g.data), ['Students']);
+// المستخدمين: لا كلمات مرور، والمعلم لا يرى المستخدمين
+const u = ok(gas.call({ action: 'addUser', token: admin, versions: del.versions, data: { username: 'x2', password: '1234', role: 'staff' } }));
+assert(u.changes.Users.full.every(x => !('Password_Hash' in x)));
+const tc = ok(gas.call({ action: 'changePassword', token: tl.token, versions: {}, data: { oldPassword: '5678', newPassword: '5678' } }));
+assert.deepStrictEqual(tc.changes.Users.full, []);
+// حذف مستخدم ينهي جلسته فوراً رغم الكاش
+const x2 = ok(gas.call({ action: 'login', data: { username: 'x2', password: '1234' } }));
+ok(gas.call({ action: 'getData', token: x2.token, data: {} }));
+ok(A('deleteUser', { username: 'x2' }));
+fail(gas.call({ action: 'getData', token: x2.token, data: {} }), /انتهت الجلسة/);
+// الكتابة الفاشلة بعد كتابة جزئية ترفع الإصدار أيضاً
+const vb = ok(A('getData', { force: true })).versions;
+fail(A('bulkImport', { subjects: [{ _row: 2, Name: 'مادة جزئية' }], teachers: [{ _row: 2, Name: '' }] }), /اسم المعلم/);
+assert(ok(A('getData', { versions: vb })).data.Subjects, 'partial write bumps version');
 console.log('all backend tests passed');

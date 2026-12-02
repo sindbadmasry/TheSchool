@@ -57,6 +57,7 @@ const TOKEN_DAYS = 30;
  */
 function setup() {
   PropertiesService.getScriptProperties().deleteProperty('SCHEMA_VERSION');
+  SETUP_OK_ = null; READ_ = {}; TOUCH_ = {};
   setup_();
   const ss = ss_();
   removeDefaultSheet_(ss);
@@ -71,6 +72,19 @@ function onOpen() {
     .createMenu('المدرسة')
     .addItem('إنشاء / تحديث الجداول', 'setupFromMenu')
     .addToUi();
+}
+
+/** تعديل يدوي داخل الشيت: نرفع رقم إصدار الشيت حتى تجلبه المتصفحات من جديد */
+function onEdit(e) {
+  try {
+    const name = e && e.range ? e.range.getSheet().getName() : '';
+    if (!SHEETS[name]) return;
+    const props = PropertiesService.getScriptProperties();
+    const stored = parseJson_(props.getProperty('VERSIONS'), {});
+    stored[name] = Date.now();
+    props.setProperty('VERSIONS', JSON.stringify(stored));
+    if (name === 'Users') CacheService.getScriptCache().removeAll(readSheetRaw_('Users').map(u => 'u:' + u.Username));
+  } catch (err) {}
 }
 
 function setupFromMenu() {
@@ -103,27 +117,37 @@ function doPost(e) {
   return json_(handle_(req));
 }
 
+/** عمليات القراءة لا تحتاج قفلاً، فلا يقف المستخدمون في طابور خلف بعضهم */
+const READ_ACTIONS = { ping: 1, login: 1, getData: 1, getAllData: 1 };
+
 function handle_(req) {
   const action = req.action;
   const data = req.data || {};
+  READ_ = {}; TOUCH_ = {}; VERSIONS_ = null; SETUP_OK_ = null;
 
-  const lock = LockService.getScriptLock();
-  try {
-    lock.waitLock(20000);
-  } catch (err) {
-    return { success: false, error: 'الخادم مشغول، حاول مرة أخرى' };
+  let lock = null;
+  if (!READ_ACTIONS[action] || !setupDone_()) {
+    lock = LockService.getScriptLock();
+    try {
+      lock.waitLock(20000);
+    } catch (err) {
+      return { success: false, error: 'الخادم مشغول، حاول مرة أخرى' };
+    }
   }
 
+  let user = null, before = null;
   try {
     setup_();
 
     if (action === 'ping') return { success: true, message: 'تم الاتصال بنجاح', time: new Date().toISOString() };
     if (action === 'login') return login_(data);
 
-    const user = verifyToken_(req.token);
+    user = verifyToken_(req.token);
     if (!user) return { success: false, error: 'انتهت الجلسة، سجّل الدخول مرة أخرى', authError: true };
+    before = Object.assign({}, versions_());
 
     const handlers = {
+      getData:          () => getData_(user, data.versions, data.force),
       getAllData:       () => getAllData_(user),
       // الفصول والمواد والمعلمين
       saveClass:        () => saveClass_(data),
@@ -165,14 +189,22 @@ function handle_(req) {
 
     const fn = handlers[action];
     if (!fn) return { success: false, error: 'إجراء غير معروف: ' + action };
-    if (user.role !== 'admin' && (PERMS[user.role] || []).indexOf(action) < 0 && action !== 'getAllData') {
+    if (user.role !== 'admin' && (PERMS[user.role] || []).indexOf(action) < 0 && !READ_ACTIONS[action]) {
       return { success: false, error: 'ليس لديك صلاحية لهذه العملية' };
     }
-    return fn();
+    const result = fn();
+    // نرجع للمتصفح ما تغيّر فقط بدل إعادة تحميل كل البيانات
+    if (Object.keys(TOUCH_).length) {
+      const versions = bumpVersions_();
+      result.changes = collectChanges_(user, req.versions, before);
+      result.versions = versions;
+    }
+    return result;
   } catch (err) {
+    if (Object.keys(TOUCH_).length) bumpVersions_();
     return { success: false, error: String(err.message || err) };
   } finally {
-    lock.releaseLock();
+    if (lock) lock.releaseLock();
   }
 }
 
@@ -221,7 +253,27 @@ function toCell_(h, v) {
   return v;
 }
 
+/* ---- ذاكرة الطلب الواحد: كل شيت يُقرأ مرة واحدة، وأي كتابة تُلغي نسخته ---- */
+let READ_ = {};
+/** ما تغيّر في هذا الطلب: { شيت: { ids: {}, deleted: {}, full: bool } } */
+let TOUCH_ = {};
+const KEY_COLS = { Users: 'Username', Settings: 'Key' };
+const FULL_SHEETS = { Timetable: 1, Users: 1 };
+
+function touch_(name, ids, deleted) {
+  const t = TOUCH_[name] = TOUCH_[name] || { ids: {}, deleted: {}, full: !!FULL_SHEETS[name] };
+  (ids || []).forEach(id => { if (id !== '' && id !== undefined) t.ids[String(id)] = 1; });
+  (deleted || []).forEach(id => { t.deleted[String(id)] = 1; });
+  if (!ids && !deleted) t.full = true;
+  delete READ_[name];
+}
+
 function readSheet_(name) {
+  if (!READ_[name]) READ_[name] = readSheetRaw_(name);
+  return READ_[name];
+}
+
+function readSheetRaw_(name) {
   const values = sheet_(name).getDataRange().getValues();
   if (values.length < 2) return [];
   const headers = values[0];
@@ -254,13 +306,17 @@ function appendRows_(name, objs) {
   const sh = sheet_(name);
   const start = sh.getLastRow() + 1;
   sh.getRange(start, 1, objs.length, headers.length).setValues(objs.map(o => headers.map(h => toCell_(h, o[h]))));
+  const key = KEY_COLS[name] || 'ID';
+  touch_(name, objs.map(o => o[key]));
 }
 
 function updateRow_(name, rowNum, obj) {
   const headers = headers_(name);
   const range = sheet_(name).getRange(rowNum, 1, 1, headers.length);
   const current = range.getValues()[0];
-  range.setValues([headers.map((h, j) => obj[h] === undefined ? current[j] : toCell_(h, obj[h]))]);
+  range.setValues([headers.map((h, j) => toCell_(h, obj[h] === undefined ? current[j] : obj[h]))]);
+  const k = headers.indexOf(KEY_COLS[name] || 'ID');
+  touch_(name, [k >= 0 ? cellValue_(headers[k], current[k]) : '']);
 }
 
 /** استبدال كل صفوف الشيت (للجدول الدراسي) */
@@ -270,6 +326,12 @@ function writeAll_(name, objs) {
   const last = sh.getLastRow();
   if (last > 1) sh.getRange(2, 1, last - 1, Math.max(sh.getLastColumn(), headers.length)).clearContent();
   if (objs.length) sh.getRange(2, 1, objs.length, headers.length).setValues(objs.map(o => headers.map(h => toCell_(h, o[h]))));
+  touch_(name);
+}
+
+function deleteRow_(name, row) {
+  sheet_(name).deleteRow(row._row);
+  touch_(name, [], [row[KEY_COLS[name] || 'ID']]);
 }
 
 function findById_(name, id, key) {
@@ -280,7 +342,7 @@ function findById_(name, id, key) {
 function deleteById_(name, id) {
   const row = findById_(name, id);
   if (!row) throw new Error('السجل غير موجود');
-  sheet_(name).deleteRow(row._row);
+  deleteRow_(name, row);
   return { success: true };
 }
 
@@ -317,14 +379,22 @@ function requireField_(v, msg) {
 
 /* ====================== التهيئة ====================== */
 
+let SETUP_OK_ = null;
+function setupDone_() {
+  if (SETUP_OK_ === null) {
+    const props = PropertiesService.getScriptProperties();
+    SETUP_OK_ = !!props.getProperty('TOKEN_SECRET') && props.getProperty('SCHEMA_VERSION') === SCHEMA_VERSION && Object.keys(SHEETS).every(n => ss_().getSheetByName(n));
+  }
+  return SETUP_OK_;
+}
+
 function setup_() {
+  if (setupDone_()) return;
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty('TOKEN_SECRET')) {
     props.setProperty('TOKEN_SECRET', Utilities.getUuid() + Utilities.getUuid());
   }
   const ss = ss_();
-  const allExist = Object.keys(SHEETS).every(n => ss.getSheetByName(n));
-  if (allExist && props.getProperty('SCHEMA_VERSION') === SCHEMA_VERSION) return;
 
   Object.keys(SHEETS).forEach(name => {
     let sh = ss.getSheetByName(name);
@@ -355,6 +425,79 @@ function setup_() {
   }
 
   props.setProperty('SCHEMA_VERSION', SCHEMA_VERSION);
+  SETUP_OK_ = true;
+  bumpAll_();
+}
+
+/* ---- أرقام الإصدارات: كل شيت له رقم يزيد مع كل تعديل، فيجلب المتصفح الشيتات المتغيرة فقط ---- */
+let VERSIONS_ = null;
+function versions_() {
+  if (!VERSIONS_) {
+    const props = PropertiesService.getScriptProperties();
+    let epoch = props.getProperty('VERSION_EPOCH');
+    if (!epoch) { epoch = String(Date.now()); props.setProperty('VERSION_EPOCH', epoch); }
+    const stored = parseJson_(props.getProperty('VERSIONS'), {});
+    VERSIONS_ = {};
+    Object.keys(SHEETS).forEach(n => { VERSIONS_[n] = Number(stored[n]) || Number(epoch); });
+  }
+  return VERSIONS_;
+}
+
+function bumpVersions_() {
+  const props = PropertiesService.getScriptProperties();
+  const stored = parseJson_(props.getProperty('VERSIONS'), {});
+  const v = versions_();
+  const now = Date.now();
+  Object.keys(TOUCH_).forEach(n => { v[n] = Math.max(now, (Number(stored[n]) || v[n]) + 1); stored[n] = v[n]; });
+  props.setProperty('VERSIONS', JSON.stringify(stored));
+  return v;
+}
+
+/** بعد إعادة الإنشاء أو التعديل اليدوي في الشيت: كل المتصفحات تعيد التحميل الكامل */
+function bumpAll_() {
+  PropertiesService.getScriptProperties().setProperty('VERSION_EPOCH', String(Date.now()));
+  PropertiesService.getScriptProperties().deleteProperty('VERSIONS');
+  VERSIONS_ = null;
+}
+
+/** بيانات شيت كما يراها المستخدم (المعلم لا يرى المالية، وكلمات المرور لا تُرسل أبداً) */
+function sheetForUser_(name, user) {
+  if (user.role === 'teacher' && (name === 'FeePlans' || name === 'FeePayments' || name === 'Expenses')) return [];
+  if (name === 'Users') {
+    return user.role === 'admin' ? readSheet_('Users').map(u => ({ Username: String(u.Username), Role: u.Role, Teacher_ID: String(u.Teacher_ID || '') })) : [];
+  }
+  return strip_(readSheet_(name));
+}
+
+/** جلب الشيتات التي تغيّرت فقط عن النسخة الموجودة عند المتصفح */
+function getData_(user, known, force) {
+  const versions = versions_();
+  const data = {};
+  Object.keys(SHEETS).forEach(name => {
+    if (!force && known && String(known[name]) === String(versions[name])) return;
+    data[name] = sheetForUser_(name, user);
+  });
+  return { success: true, me: user, versions: versions, data: data };
+}
+
+/**
+ * ما تغيّر بسبب هذا الطلب: الصفوف المعدلة/المحذوفة فقط،
+ * أو الشيت كاملاً لو كانت نسخة المتصفح قديمة (عدّله مستخدم آخر).
+ */
+function collectChanges_(user, known, before) {
+  const out = {};
+  Object.keys(TOUCH_).forEach(name => {
+    const t = TOUCH_[name];
+    const upToDate = known && before && String(known[name]) === String(before[name]);
+    if (t.full || !upToDate || name === 'Users') { out[name] = { full: sheetForUser_(name, user) }; return; }
+    if (user.role === 'teacher' && (name === 'FeePlans' || name === 'FeePayments' || name === 'Expenses')) return;
+    const key = KEY_COLS[name] || 'ID';
+    const rows = strip_(readSheet_(name).filter(r => t.ids[String(r[key])]));
+    const present = {};
+    rows.forEach(r => { present[String(r[key])] = 1; });
+    out[name] = { rows: rows, deleted: Object.keys(t.deleted).filter(id => !present[id]) };
+  });
+  return out;
 }
 
 /* ====================== المصادقة ====================== */
@@ -384,9 +527,19 @@ function verifyToken_(token) {
     data = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString('UTF-8'));
   } catch (e) { return null; }
   if (!data.e || data.e < Date.now()) return null;
+  // بيانات المستخدم في الكاش 10 دقائق بدل قراءة شيت المستخدمين مع كل طلب
+  const cache = CacheService.getScriptCache();
+  const cached = cache.get('u:' + data.u);
+  if (cached) return JSON.parse(cached);
   const u = findById_('Users', data.u, 'Username');
   if (!u) return null;
-  return publicUser_(u);
+  const pu = publicUser_(u);
+  cache.put('u:' + data.u, JSON.stringify(pu), 600);
+  return pu;
+}
+
+function uncacheUser_(username) {
+  CacheService.getScriptCache().remove('u:' + String(username));
 }
 
 function publicUser_(u) {
@@ -418,7 +571,8 @@ function deleteUser_(data, user) {
   if (clean_(data.username) === user.username) throw new Error('لا يمكنك حذف حسابك الحالي');
   const u = findById_('Users', data.username, 'Username');
   if (!u) throw new Error('المستخدم غير موجود');
-  sheet_('Users').deleteRow(u._row);
+  deleteRow_('Users', u);
+  uncacheUser_(u.Username);
   return { success: true };
 }
 
@@ -745,7 +899,10 @@ function upsert_(name, items, keys, build) {
       added++;
     }
   });
-  if (updated) sh.getRange(2, 1, existingCount, headers.length).setValues(all.slice(0, existingCount).map(o => headers.map(h => toCell_(h, o[h]))));
+  if (updated) {
+    sh.getRange(2, 1, existingCount, headers.length).setValues(all.slice(0, existingCount).map(o => headers.map(h => toCell_(h, o[h]))));
+    touch_(name, Object.keys(changed).map(i => all[i][KEY_COLS[name] || 'ID']));
+  }
   appendRows_(name, all.slice(existingCount));
   return { added: added, updated: updated, all: all };
 }

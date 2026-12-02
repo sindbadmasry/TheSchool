@@ -77,11 +77,14 @@ const toBuf = v => Array.isArray(v) ? Buffer.from(v.map(b => b & 0xff)) : Buffer
 function createGas() {
   const ss = new Spreadsheet();
   const props = {};
+  const cache = {};
+  let locks = 0;
   const ctx = {
     console,
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss, create: () => ss, getUi: () => ({}) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: k => { delete props[k]; } }) },
-    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    CacheService: { getScriptCache: () => ({ get: k => (k in cache ? cache[k] : null), put: (k, v) => { cache[k] = String(v); }, remove: k => { delete cache[k]; }, removeAll: ks => ks.forEach(k => delete cache[k]) }) },
+    LockService: { getScriptLock: () => ({ waitLock() { locks++; }, releaseLock() {} }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: s => ({ content: s, setMimeType() { return this; }, getContent() { return this.content; } }) },
     Session: { getScriptTimeZone: () => 'Africa/Cairo' },
     Logger: { log() {} },
@@ -105,6 +108,8 @@ function createGas() {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8'), ctx, { filename: 'Code.gs' });
   return {
     ss,
+    get locks() { return locks; },
+    edit(sheetName) { ctx.onEdit({ range: { getSheet: () => ({ getName: () => sheetName }) } }); },
     call(body) {
       const out = ctx.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } });
       return JSON.parse(out.getContent());

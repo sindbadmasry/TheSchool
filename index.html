@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
-<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="styles.css">
 <script src="scheduler.js"></script>
 <script src="app.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
@@ -87,7 +87,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
     </div>
     <div class="flex gap-2">
-      <button @click="fetchData()" class="p-2 bg-indigo-50 text-indigo-600 rounded-xl" title="تحديث"><i class="fa-solid fa-sync" :class="loading ? 'animate-spin' : ''"></i></button>
+      <button @click="fetchData()" class="p-2 bg-indigo-50 text-indigo-600 rounded-xl" :title="lastSyncText"><i class="fa-solid fa-sync" :class="loading || syncing ? 'animate-spin' : ''"></i></button>
       <button @click="logout()" class="p-2 bg-rose-50 text-rose-600 rounded-xl" title="خروج"><i class="fa-solid fa-power-off"></i></button>
     </div>
   </header>
@@ -765,6 +765,9 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <p class="font-black text-sm">الاتصال بالخادم</p>
           <p class="text-[11px] text-slate-500 font-bold break-all" dir="ltr" x-text="apiUrl"></p>
           <button @click="openApiModal()" class="w-full btn btn-s"><i class="fa-solid fa-link ml-1"></i> إعدادات الاتصال</button>
+          <p class="text-[11px] text-slate-500 font-bold" x-text="lastSyncText"></p>
+          <button @click="fetchData(true)" class="w-full btn btn-s"><i class="fa-solid fa-cloud-arrow-down ml-1"></i> إعادة تحميل كل البيانات</button>
+          <p class="text-[10px] text-slate-400 font-bold">التطبيق يحفظ البيانات على الجهاز ويجلب التغييرات فقط. استخدم هذا الزر لو عدّلت في الشيت مباشرة ولم يظهر التعديل.</p>
         </div>
         <div x-show="isAdmin && !data.Classes.length && !data.Teachers.length" class="card p-4">
           <button @click="loadDemo()" class="w-full btn btn-s"><i class="fa-solid fa-flask ml-1"></i> تحميل بيانات تجريبية</button>

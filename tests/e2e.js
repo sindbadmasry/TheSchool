@@ -18,7 +18,7 @@ const API = 'https://script.google.com/macros/s/TEST/exec';
 const server = http.createServer((req, res) => {
   const p = path.join(ROOT, decodeURIComponent(req.url.split('?')[0]).replace(/^\/$/, '/index.html'));
   if (!p.startsWith(ROOT) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); }
-  const type = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(p)] || 'text/plain';
+  const type = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.css': 'text/css' }[path.extname(p)] || 'text/plain';
   res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
   fs.createReadStream(p).pipe(res);
 });
@@ -35,9 +35,14 @@ const server = http.createServer((req, res) => {
   page.on('console', m => { if (m.type() === 'error' || /Alpine Expression Error/.test(m.text())) errors.push(m.type() + ': ' + m.text()); });
   page.on('dialog', d => d.dismiss());
 
+  const calls = [];
+  let apiDelay = 0;
   await ctx.route(API, async route => {
     const body = route.request().postData();
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(gas.call(body)) });
+    const out = JSON.stringify(gas.call(body));
+    calls.push({ action: JSON.parse(body).action, bytes: out.length, data: JSON.parse(out).data });
+    if (apiDelay) await new Promise(r => setTimeout(r, apiDelay));
+    await route.fulfill({ status: 200, contentType: 'application/json', body: out });
   });
   if (LIBS) {
     const nm = path.join(LIBS, 'node_modules');
@@ -121,13 +126,39 @@ const server = http.createServer((req, res) => {
     await cards.nth(1).locator('button:has-text("متأخر")').click();
     await cards.nth(2).locator('button:has-text("بعذر")').click();
     await shot('05-attendance');
+    const n0 = calls.length;
     await page.click('button:has-text("حفظ الحضور")');
     await idle();
+    await page.waitForTimeout(300);
+    const after = calls.slice(n0).map(c => c.action);
+    assert(JSON.stringify(after) === '["saveAttendance"]', 'one request per save, got ' + after);
     const r = await page.evaluate(() => { const a = document.body._x_dataStack[0]; return a.data.Attendance.map(x => [x.Absent, x.Late, x.Excused, x.Present]); });
     assert(JSON.stringify(r) === '[[1,1,1,10]]', JSON.stringify(r));
     await page.click('button:has-text("التقارير")');
     await page.waitForTimeout(100);
     await shot('06-attendance-report');
+  });
+
+  await step('الفتح من الذاكرة المحلية + جلب التغييرات فقط', async () => {
+    await page.waitForTimeout(600); // حفظ الكاش يتم بعد 400ms
+    apiDelay = 2500;
+    const n0 = calls.length;
+    await page.reload();
+    await page.waitForFunction(() => document.body._x_dataStack && document.body._x_dataStack[0].data.Students.length === 72, null, { timeout: 1500 });
+    const att = await page.evaluate(() => document.body._x_dataStack[0].data.Attendance.length);
+    assert(att === 1, 'cached attendance ' + att);
+    apiDelay = 0;
+    await page.waitForFunction(() => !document.body._x_dataStack[0].syncing && document.body._x_dataStack[0].lastSync > Date.now() - 10000);
+    const sync = calls.slice(n0);
+    assert(sync.length === 1 && sync[0].action === 'getData' && Object.keys(sync[0].data).length === 0, 'delta sync should return nothing: ' + JSON.stringify(sync.map(c => [c.action, Object.keys(c.data || {})])));
+    // تعديل من مستخدم آخر يظهر في المزامنة التالية، ويجلب الشيت المتغير فقط
+    const other = gas.call({ action: 'login', data: { username: 'admin', password: 'admin' } }).token;
+    const cls = await page.evaluate(() => document.body._x_dataStack[0].data.Classes[1].ID);
+    gas.call({ action: 'saveAttendance', token: other, data: { Date: '2026-01-05', Kind: 'طلاب', Class_ID: cls, Records: {} } });
+    await page.click('header button[title^="آخر تحديث"]');
+    await page.waitForFunction(() => document.body._x_dataStack[0].data.Attendance.length === 2);
+    assert(JSON.stringify(Object.keys(calls[calls.length - 1].data)) === '["Attendance"]', 'only Attendance fetched');
+    await tab('الحضور');
   });
 
   await step('إضافة طالب', async () => {

@@ -1,0 +1,14 @@
+{
+  "name": "school-manager",
+  "private": true,
+  "description": "نظام إدارة المدرسة — أدوات التطوير فقط (التطبيق نفسه لا يحتاج بناء)",
+  "scripts": {
+    "build:css": "tailwindcss -c tailwind.config.js -i tailwind.src.css -o styles.css --minify",
+    "test": "node tests/scheduler.test.js && node tests/backend.test.js",
+    "test:e2e": "node tests/e2e.js"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.17",
+    "xlsx": "0.18.5"
+  }
+}
