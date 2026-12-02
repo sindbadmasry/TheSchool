@@ -67,6 +67,10 @@ const idb = {
   del(k) { return this.req('readwrite', st => st.delete(k)); }
 };
 const KEY_COLS = { Users: 'Username', Settings: 'Key' };
+/** عمليات تُحفظ فوراً على الجهاز وتُرسل في الخلفية (تنتظر في طابور لو النت مقطوع) */
+const QUEUED = { saveAttendance: 'Attendance', saveExam: 'Exams', saveFeePayment: 'FeePayments', saveExpense: 'Expenses' };
+const DATED_SHEETS = ['Attendance', 'Exams', 'FeePayments', 'Expenses'];
+const rid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9]/g, '').slice(0, 24);
 
 function parseJson(v, def) {
   if (v && typeof v === 'object') return v;
@@ -89,6 +93,7 @@ function schoolApp() {
     apiModal: false,
     apiForm: { url: '', status: '', ok: false },
     versions: {}, syncing: false, lastSync: 0, cacheTimer: null,
+    outbox: [], flushing: false, online: navigator.onLine !== false, since: '',
     ATT_STATUSES, ALL_DAYS, SUBJECT_COLORS, ROLE_NAMES,
 
     // الطلاب
@@ -145,7 +150,12 @@ function schoolApp() {
       // مزامنة خفيفة في الخلفية: عند الرجوع للتطبيق وكل دقيقتين (ترجع فارغة لو لم يتغير شيء)
       const bg = () => { if (this.isLoggedIn && !this.loading && document.visibilityState === 'visible' && Date.now() - this.lastSync > 30000) this.fetchData(); };
       document.addEventListener('visibilitychange', bg);
-      setInterval(() => { if (Date.now() - this.lastSync > 120000) bg(); }, 30000);
+      setInterval(() => { if (this.outbox.length) this.flush(); if (Date.now() - this.lastSync > 120000) bg(); }, 30000);
+      window.addEventListener('online', () => { this.online = true; this.flush(); });
+      window.addEventListener('offline', () => { this.online = false; });
+      // تقرير أو فلتر بتاريخ أقدم من المحمّل على الجهاز ← نجلب الأقدم تلقائياً
+      this.$watch('rep.from', v => this.ensureSince(v));
+      this.$watch('finFilter.from', v => this.ensureSince(v));
       const saved = this.storageGet(SESSION_KEY);
       if (saved && this.apiUrl) {
         try {
@@ -192,23 +202,24 @@ function schoolApp() {
     },
 
     /* ================= الاتصال بالسكريبت ================= */
-    async callApi(action, data = {}, url) {
+    async callApi(action, data = {}, url, requestId) {
       const target = url || this.apiUrl;
       if (!target) { this.notify('اضبط رابط Google Apps Script من إعدادات الاتصال أولاً', 'error'); return { success: false, error: 'no url' }; }
       try {
         const res = await fetch(target, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action, data, token: this.token, versions: this.versions })
+          body: JSON.stringify({ action, data, token: this.token, versions: this.versions, since: this.since, requestId })
         });
         const json = await res.json();
-        if (json && json.authError) { this.notify(json.error, 'error'); this.logout(); }
+        if (json && json.authError) { this.notify(json.error, 'error'); this.logout(true); }
         return json;
       } catch (e) {
-        return { success: false, error: 'فشل الاتصال بالخادم. تأكد من الرابط والإنترنت.' };
+        return { success: false, network: true, error: 'فشل الاتصال بالخادم. تأكد من الرابط والإنترنت.' };
       }
     },
     async run(action, payload, okMsg) {
+      if (QUEUED[action] && (action !== 'saveExam' || payload.ID)) return this.enqueue(action, payload, okMsg);
       this.loading = true;
       const res = await this.callApi(action, payload);
       this.loading = false;
@@ -258,8 +269,13 @@ function schoolApp() {
         this.notify(res && res.error || 'خطأ في تسجيل الدخول', 'error');
       }
     },
-    logout() {
-      if (this.user.username) idb.del(this.cacheKey());
+    logout(force) {
+      if (this.outbox.length && !force) {
+        this.confirmAction('توجد ' + this.outbox.length + ' عمليات لم تُرسل بعد للخادم وستُحذف عند الخروج. خروج على أي حال؟', () => this.logout(true));
+        return;
+      }
+      if (this.user.username) { idb.del(this.cacheKey()); idb.del(this.outboxKey()); }
+      this.outbox = []; this.since = '';
       this.storageRemove(SESSION_KEY);
       this.isLoggedIn = false; this.token = ''; this.user = { username: '', role: '', teacherId: '' };
       this.data = EMPTY_DATA(); this.versions = {}; this.tt = []; this.ttIndex = { c: {}, t: {} }; this.ttDirty = false;
@@ -267,12 +283,17 @@ function schoolApp() {
 
     /* ================= المزامنة ================= */
     cacheKey() { return 'data|' + this.apiUrl + '|' + this.user.username; },
+    outboxKey() { return 'outbox|' + this.apiUrl + '|' + this.user.username; },
     async loadCache() {
-      const c = await idb.get(this.cacheKey());
-      if (!c || !c.data || !this.isLoggedIn) return;
+      const [c, ob] = await Promise.all([idb.get(this.cacheKey()), idb.get(this.outboxKey())]);
+      if (!this.isLoggedIn) return;
+      this.outbox = Array.isArray(ob) ? ob : [];
+      this.since = (c && c.since !== undefined) ? c.since : this.defaultSince();
+      if (!c || !c.data) return;
       this.data = Object.assign(EMPTY_DATA(), c.data);
       this.versions = c.versions || {};
       this.lastSync = c.savedAt || 0;
+      this.reapplyPending();
       this.afterData(Object.keys(EMPTY_DATA()), true);
     },
     saveCache() {
@@ -281,12 +302,13 @@ function schoolApp() {
         if (!this.isLoggedIn) return;
         // الحقول التي تبدأ بـ _ محسوبة محلياً فلا تُحفظ
         const data = JSON.parse(JSON.stringify(this.data, (k, v) => (k && k.charAt(0) === '_' ? undefined : v)));
-        idb.set(this.cacheKey(), { data, versions: JSON.parse(JSON.stringify(this.versions)), savedAt: Date.now() });
+        idb.set(this.cacheKey(), { data, versions: JSON.parse(JSON.stringify(this.versions)), since: this.since, savedAt: Date.now() });
       }, 400);
     },
     /** جلب ما تغيّر فقط منذ آخر مزامنة (force = إعادة تحميل كل البيانات) */
     async fetchData(force) {
       if (this.syncing) return;
+      if (this.outbox.length) await this.flush();
       const first = !Object.keys(this.versions).length;
       this.syncing = true;
       if (first) this.loading = true;
@@ -297,10 +319,13 @@ function schoolApp() {
         const names = Object.keys(res.data || {});
         names.forEach(n => { this.data[n] = res.data[n]; });
         this.versions = Object.assign({}, res.versions);
+        if (this.outbox.length && names.length) this.reapplyPending();
         this.lastSync = Date.now();
         if (names.length || first) this.afterData(names, first);
         this.saveCache();
         if (force) this.notify('تم تحديث كل البيانات');
+      } else if (res && res.network && !first) {
+        this.online = false;
       } else if (res && !res.authError && res.error !== 'no url') {
         this.notify(first ? (res.error || 'تعذر تحميل البيانات') : 'تعذر التحديث — تعرض آخر بيانات محفوظة', 'error');
       }
@@ -324,9 +349,114 @@ function schoolApp() {
       const v = Object.assign({}, this.versions);
       names.forEach(n => { if (res.versions && res.versions[n] !== undefined) v[n] = res.versions[n]; });
       this.versions = v;
+      if (this.outbox.length) this.reapplyPending();
       this.afterData(names, false);
       this.saveCache();
     },
+    /* ---- الحفظ الفوري + طابور الإرسال ---- */
+    /** يحفظ على الجهاز فوراً ويضيف العملية للطابور، ثم يرسلها في الخلفية */
+    enqueue(action, payload, okMsg) {
+      const data = JSON.parse(JSON.stringify(payload));
+      delete data.search;
+      if ((action === 'saveFeePayment' || action === 'saveExpense') && !data.ID) data.ID = (action === 'saveFeePayment' ? 'RCP-' : 'EXP-') + rid().slice(0, 12).toUpperCase();
+      const item = { requestId: rid(), action, data, sheet: QUEUED[action], at: Date.now() };
+      const id = this.optimistic(item);
+      if (!id) return false;
+      item.id = id;
+      // عملية أحدث لنفس السجل (مثل إعادة حفظ حضور نفس اليوم) تحل محل القديمة التي لم تُرسل
+      this.outbox = this.outbox.filter(o => !(o.id === id && o.action === action)).concat([item]);
+      this.saveOutbox();
+      this.afterData([item.sheet], false);
+      this.saveCache();
+      if (okMsg) this.notify(this.online ? okMsg : okMsg + ' على الجهاز — سيُرسل عند عودة الاتصال');
+      this.flush();
+      return { success: true, id, pending: true };
+    },
+    saveOutbox() { idb.set(this.outboxKey(), JSON.parse(JSON.stringify(this.outbox))); },
+    /** نفس ما يكتبه الخادم، لعرضه فوراً قبل وصول الرد */
+    optimistic(item) {
+      const d = item.data, me = this.user.username;
+      let row;
+      if (item.action === 'saveAttendance') {
+        const kind = d.Kind === 'معلمين' ? 'معلمين' : 'طلاب';
+        const recs = {};
+        Object.keys(d.Records || {}).forEach(k => { if (ATT_NAMES[d.Records[k]] && d.Records[k]) recs[k] = d.Records[k]; });
+        const total = kind === 'طلاب' ? this.data.Students.filter(x => String(x.Class_ID) === String(d.Class_ID) && x.Status !== 'منقول').length : this.data.Teachers.length;
+        const cnt = c => Object.keys(recs).filter(k => recs[k] === c).length;
+        row = { ID: 'ATT-' + d.Date + '-' + (kind === 'طلاب' ? d.Class_ID : 'TEACHERS'), Date: d.Date, Kind: kind, Class_ID: kind === 'طلاب' ? d.Class_ID : '', Records: JSON.stringify(recs),
+          Present: Math.max(0, total - cnt('غ') - cnt('ع')), Absent: cnt('غ'), Late: cnt('ت'), Excused: cnt('ع'), User: me, Updated_At: new Date().toISOString() };
+      } else if (item.action === 'saveExam') {
+        const old = this.data.Exams.find(x => x.ID === d.ID);
+        if (!old) return false;
+        row = Object.assign({}, old, { Name: d.Name, Term: d.Term, Class_ID: d.Class_ID, Subject_ID: d.Subject_ID, Date: d.Date, Max_Score: d.Max_Score, Pass_Score: d.Pass_Score, User: me });
+        if (d.Scores !== undefined) row.Scores = JSON.stringify(d.Scores);
+      } else if (item.action === 'saveFeePayment') {
+        row = { ID: d.ID, Date: d.Date, Student_ID: d.Student_ID, Amount: this.num(d.Amount), Notes: d.Notes || '', User: me };
+      } else if (item.action === 'saveExpense') {
+        row = { ID: d.ID, Date: d.Date, Description: d.Description, Category: d.Category || '', Amount: this.num(d.Amount), Notes: d.Notes || '', User: me };
+      }
+      row._pending = true;
+      const arr = this.data[item.sheet].slice();
+      const i = arr.findIndex(r => r.ID === row.ID);
+      if (i >= 0) arr[i] = row; else arr.push(row);
+      this.data[item.sheet] = arr;
+      return row.ID;
+    },
+    /** بعد استبدال بيانات من الخادم: نعيد إظهار ما لم يُرسل بعد */
+    reapplyPending() { this.outbox.forEach(o => this.optimistic(o)); },
+    /** إرسال الطابور بالترتيب؛ يتوقف عند انقطاع النت ويكمل لاحقاً */
+    async flush() {
+      if (this.flushing || !this.outbox.length || !this.isLoggedIn) return;
+      this.flushing = true;
+      try {
+        while (this.outbox.length) {
+          const item = this.outbox[0];
+          const res = await this.callApi(item.action, item.data, null, item.requestId);
+          if (!res || res.network) { this.online = false; break; }
+          this.online = true;
+          if (res.authError) break;
+          this.outbox = this.outbox.filter(o => o !== item);
+          this.saveOutbox();
+          if (res.success) {
+            if (res.changes && Object.keys(res.changes).length) this.applyChanges(res);
+            else { const v = Object.assign({}, this.versions); delete v[item.sheet]; this.versions = v; this.reapplyPending(); this.afterData([item.sheet], false); this.saveCache(); }
+          } else {
+            // رفضها الخادم (بيانات غير صحيحة): نلغي الأثر المحلي ونجلب النسخة الصحيحة
+            this.notify('لم يُحفظ: ' + (res.error || 'خطأ') , 'error');
+            const v = Object.assign({}, this.versions); delete v[item.sheet]; this.versions = v;
+            this.data[item.sheet] = this.data[item.sheet].filter(r => !(r._pending && r.ID === item.id));
+            this.reapplyPending(); this.afterData([item.sheet], false); this.saveCache();
+          }
+        }
+      } finally { this.flushing = false; }
+      if (this.outbox.length === 0 && DATED_SHEETS.some(n => this.versions[n] === undefined) && Object.keys(this.versions).length) this.fetchData();
+    },
+    get pendingText() {
+      const n = this.outbox.length;
+      return n ? (this.online ? 'جاري إرسال ' + n : n + ' في انتظار الاتصال') : '';
+    },
+    isPending(r) { return !!(r && r._pending); },
+
+    /* ---- أرشفة البيانات القديمة: العام الدراسي الحالي فقط، والأقدم عند الطلب ---- */
+    defaultSince() {
+      const m = String(this.setting ? this.setting('Academic_Year', '') : '').match(/(20\d{2})/);
+      const now = new Date();
+      let y = now.getMonth() >= 7 ? now.getFullYear() : now.getFullYear() - 1;
+      if (m && Number(m[1]) <= y && Number(m[1]) >= y - 1) y = Number(m[1]);
+      return y + '-08-01';
+    },
+    /** يوسّع نطاق البيانات المحمّلة لتشمل تاريخاً أقدم ('' = كل البيانات) */
+    ensureSince(date) {
+      if (!this.isLoggedIn || !this.since) return;
+      if (date !== '' && (!/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || date >= this.since)) return;
+      this.since = date;
+      const v = Object.assign({}, this.versions);
+      DATED_SHEETS.forEach(n => delete v[n]);
+      this.versions = v;
+      this.notify('جاري تحميل البيانات الأقدم...');
+      this.fetchData();
+    },
+    get sinceText() { return this.since ? 'الحضور والدرجات والمالية محمّلة من ' + this.since : 'كل البيانات محمّلة'; },
     afterData(names, initial) {
       const ch = new Set(names);
       this.buildIndexes();
@@ -819,13 +949,13 @@ function schoolApp() {
         if (p) this.confirmBox = { show: true, message: 'طباعة إيصال الاستلام؟', fn: () => this.printReceipt(p), ok: true };
       }
     },
-    deletePayment(p) { this.confirmAction('حذف إيصال ' + this.fmt(p.Amount) + ' ج؟', () => this.run('deleteFeePayment', { id: p.ID }, 'تم الحذف')); },
+    deletePayment(p) { if (p._pending) return this.notify('انتظر حتى يُرسل الإيصال للخادم', 'error'); this.confirmAction('حذف إيصال ' + this.fmt(p.Amount) + ' ج؟', () => this.run('deleteFeePayment', { id: p.ID }, 'تم الحذف')); },
     openPlanModal(f) { this.planForm = f ? Object.assign({}, f) : { Name: '', Grade: '', Amount: '', Notes: '' }; this.planModal.show = true; },
     async savePlan() { if (await this.run('saveFeePlan', this.planForm, 'تم الحفظ')) this.planModal.show = false; },
     deletePlan(f) { this.confirmAction('حذف بند "' + f.Name + '"؟', () => this.run('deleteFeePlan', { id: f.ID }, 'تم الحذف')); },
     openExpModal() { this.expForm = { Date: this.today(), Description: '', Category: '', Amount: '', Notes: '' }; this.expModal.show = true; },
     async saveExpense() { if (await this.run('saveExpense', this.expForm, 'تم تسجيل المصروف')) this.expModal.show = false; },
-    deleteExpense(p) { this.confirmAction('حذف المصروف "' + p.Description + '"؟', () => this.run('deleteExpense', { id: p.ID }, 'تم الحذف')); },
+    deleteExpense(p) { if (p._pending) return this.notify('انتظر حتى يُرسل المصروف للخادم', 'error'); this.confirmAction('حذف المصروف "' + p.Description + '"؟', () => this.run('deleteExpense', { id: p.ID }, 'تم الحذف')); },
 
     /* ================= الإدارة ================= */
     openClassModal(c) { this.clsForm = c ? Object.assign({}, c) : { Name: '', Grade: '', Section: '', Room: '', Homeroom_Teacher_ID: '', Notes: '' }; this.clsModal.show = true; },

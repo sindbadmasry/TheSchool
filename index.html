@@ -86,7 +86,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <p class="text-[10px] font-bold text-indigo-600" x-text="user.username + ' (' + roleName + ')' + (user.teacherId ? ' - ' + teacherName(user.teacherId) : '')"></p>
       </div>
     </div>
-    <div class="flex gap-2">
+    <div class="flex gap-2 items-center">
+      <button x-show="outbox.length || !online" x-cloak @click="flush()" class="p-2 rounded-xl text-xs font-black flex items-center gap-1 shrink-0" :class="outbox.length ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500'" :title="outbox.length ? pendingText : 'لا يوجد اتصال بالإنترنت'">
+        <i class="fa-solid" :class="online ? 'fa-cloud-arrow-up animate-pulse' : 'fa-wifi opacity-50'"></i>
+        <span x-show="outbox.length" x-text="outbox.length" class="tabular-nums"></span>
+      </button>
       <button @click="fetchData()" class="p-2 bg-indigo-50 text-indigo-600 rounded-xl" :title="lastSyncText"><i class="fa-solid fa-sync" :class="loading || syncing ? 'animate-spin' : ''"></i></button>
       <button @click="logout()" class="p-2 bg-rose-50 text-rose-600 rounded-xl" title="خروج"><i class="fa-solid fa-power-off"></i></button>
     </div>
@@ -602,7 +606,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <div class="divide-y">
             <template x-for="p in recentPayments" :key="p.ID">
               <div class="flex justify-between items-center py-2 text-sm">
-                <div><p class="font-black" x-text="(studentById(p.Student_ID) || {}).Name || '؟'"></p><p class="text-[10px] text-slate-400 font-bold" x-text="p.Date + ' — ' + p.User + (p.Notes ? ' — ' + p.Notes : '')"></p></div>
+                <div><p class="font-black" x-text="(studentById(p.Student_ID) || {}).Name || '؟'"></p><p class="text-[10px] text-slate-400 font-bold"><i x-show="p._pending" class="fa-regular fa-clock text-amber-500 ml-1" title="في انتظار الإرسال"></i><span x-text="p.Date + ' — ' + p.User + (p.Notes ? ' — ' + p.Notes : '')"></span></p></div>
                 <div class="flex items-center gap-1">
                   <span class="font-black text-emerald-600 tabular-nums" x-text="fmt(p.Amount)"></span>
                   <button @click="printReceipt(p)" class="p-2 text-slate-400"><i class="fa-solid fa-print"></i></button>
@@ -621,7 +625,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="card p-4 divide-y">
           <template x-for="p in filteredExpenses" :key="p.ID">
             <div class="flex justify-between items-center py-2 text-sm">
-              <div><p class="font-black" x-text="p.Description"></p><p class="text-[10px] text-slate-400 font-bold" x-text="p.Date + (p.Category ? ' — ' + p.Category : '') + ' — ' + p.User"></p></div>
+              <div><p class="font-black" x-text="p.Description"></p><p class="text-[10px] text-slate-400 font-bold"><i x-show="p._pending" class="fa-regular fa-clock text-amber-500 ml-1" title="في انتظار الإرسال"></i><span x-text="p.Date + (p.Category ? ' — ' + p.Category : '') + ' — ' + p.User"></span></p></div>
               <div class="flex items-center gap-1"><span class="font-black text-rose-600 tabular-nums" x-text="fmt(p.Amount)"></span><button x-show="isAdmin" @click="deleteExpense(p)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button></div>
             </div>
           </template>
@@ -768,6 +772,9 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <p class="text-[11px] text-slate-500 font-bold" x-text="lastSyncText"></p>
           <button @click="fetchData(true)" class="w-full btn btn-s"><i class="fa-solid fa-cloud-arrow-down ml-1"></i> إعادة تحميل كل البيانات</button>
           <p class="text-[10px] text-slate-400 font-bold">التطبيق يحفظ البيانات على الجهاز ويجلب التغييرات فقط. استخدم هذا الزر لو عدّلت في الشيت مباشرة ولم يظهر التعديل.</p>
+          <p class="text-[11px] text-slate-500 font-bold pt-2 border-t" x-text="sinceText"></p>
+          <button x-show="since" @click="ensureSince('')" class="w-full btn btn-s"><i class="fa-solid fa-box-archive ml-1"></i> تحميل البيانات الأقدم أيضاً</button>
+          <p class="text-[10px] text-slate-400 font-bold">لتسريع التطبيق يُحمَّل العام الدراسي الحالي فقط. التقارير بتاريخ أقدم تجلب البيانات القديمة تلقائياً.</p>
         </div>
         <div x-show="isAdmin && !data.Classes.length && !data.Teachers.length" class="card p-4">
           <button @click="loadDemo()" class="w-full btn btn-s"><i class="fa-solid fa-flask ml-1"></i> تحميل بيانات تجريبية</button>

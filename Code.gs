@@ -124,6 +124,7 @@ function handle_(req) {
   const action = req.action;
   const data = req.data || {};
   READ_ = {}; TOUCH_ = {}; VERSIONS_ = null; SETUP_OK_ = null;
+  SINCE_ = /^\d{4}-\d{2}-\d{2}$/.test(String(req.since || '')) ? String(req.since) : '';
 
   let lock = null;
   if (!READ_ACTIONS[action] || !setupDone_()) {
@@ -192,7 +193,14 @@ function handle_(req) {
     if (user.role !== 'admin' && (PERMS[user.role] || []).indexOf(action) < 0 && !READ_ACTIONS[action]) {
       return { success: false, error: 'ليس لديك صلاحية لهذه العملية' };
     }
+    // منع تكرار نفس العملية (إعادة الإرسال من طابور الجهاز بعد انقطاع النت)
+    const rid = /^[A-Za-z0-9_-]{8,64}$/.test(String(req.requestId || '')) && !READ_ACTIONS[action] ? 'rq:' + user.username + ':' + req.requestId : '';
+    if (rid && CacheService.getScriptCache().get(rid)) {
+      const prev = parseJson_(CacheService.getScriptCache().get(rid), {});
+      return Object.assign({ success: true, duplicate: true }, prev, { changes: {}, versions: versions_() });
+    }
     const result = fn();
+    if (rid && result && result.success) CacheService.getScriptCache().put(rid, JSON.stringify({ id: result.id }), 21600);
     // نرجع للمتصفح ما تغيّر فقط بدل إعادة تحميل كل البيانات
     if (Object.keys(TOUCH_).length) {
       const versions = bumpVersions_();
@@ -259,6 +267,9 @@ let READ_ = {};
 let TOUCH_ = {};
 const KEY_COLS = { Users: 'Username', Settings: 'Key' };
 const FULL_SHEETS = { Timetable: 1, Users: 1 };
+/** شيتات بتاريخ: المتصفح يحمّل منها العام الحالي فقط (من تاريخ since)، والأقدم عند الطلب */
+const DATED_SHEETS = { Attendance: 1, Exams: 1, FeePayments: 1, Expenses: 1 };
+let SINCE_ = '';
 
 function touch_(name, ids, deleted) {
   const t = TOUCH_[name] = TOUCH_[name] || { ids: {}, deleted: {}, full: !!FULL_SHEETS[name] };
@@ -466,7 +477,12 @@ function sheetForUser_(name, user) {
   if (name === 'Users') {
     return user.role === 'admin' ? readSheet_('Users').map(u => ({ Username: String(u.Username), Role: u.Role, Teacher_ID: String(u.Teacher_ID || '') })) : [];
   }
-  return strip_(readSheet_(name));
+  return sinceFilter_(name, strip_(readSheet_(name)));
+}
+
+function sinceFilter_(name, rows) {
+  if (!SINCE_ || !DATED_SHEETS[name]) return rows;
+  return rows.filter(r => { const d = String(r.Date || '').slice(0, 10); return !d || d >= SINCE_; });
 }
 
 /** جلب الشيتات التي تغيّرت فقط عن النسخة الموجودة عند المتصفح */
@@ -1027,12 +1043,22 @@ function saveFeePlan_(data) {
   return { success: true };
 }
 
+/** رقم يولّده الجهاز (للحفظ بدون انتظار)؛ لو سبق حفظه نرجع نجاحاً بدل التكرار */
+function clientId_(name, prefix, id) {
+  id = clean_(id);
+  if (!id) return { id: newId_(prefix) };
+  if (!new RegExp('^' + prefix + '-[A-Za-z0-9-]{4,40}$').test(id)) throw new Error('رقم غير صالح');
+  return { id: id, exists: !!findById_(name, id) };
+}
+
 function saveFeePayment_(data, user) {
   const amount = num_(data.Amount);
   if (amount <= 0) throw new Error('أدخل المبلغ');
   const st = findById_('Students', data.Student_ID);
   if (!st) throw new Error('الطالب غير موجود');
-  const id = newId_('RCP');
+  const cid = clientId_('FeePayments', 'RCP', data.ID);
+  if (cid.exists) return { success: true, id: cid.id, duplicate: true };
+  const id = cid.id;
   appendObj_('FeePayments', { ID: id, Date: dateKey_(data.Date), Student_ID: st.ID, Amount: amount, Notes: clean_(data.Notes), User: user.username });
   return { success: true, id: id };
 }
@@ -1040,11 +1066,13 @@ function saveFeePayment_(data, user) {
 function saveExpense_(data, user) {
   const amount = num_(data.Amount);
   if (amount <= 0) throw new Error('أدخل المبلغ');
+  const cid = clientId_('Expenses', 'EXP', data.ID);
+  if (cid.exists) return { success: true, id: cid.id, duplicate: true };
   appendObj_('Expenses', {
-    ID: newId_('EXP'), Date: dateKey_(data.Date), Description: requireField_(data.Description, 'أدخل البيان'),
+    ID: cid.id, Date: dateKey_(data.Date), Description: requireField_(data.Description, 'أدخل البيان'),
     Category: clean_(data.Category), Amount: amount, Notes: clean_(data.Notes), User: user.username
   });
-  return { success: true };
+  return { success: true, id: cid.id };
 }
 
 /* ====================== الإعدادات ====================== */

@@ -166,4 +166,29 @@ fail(gas.call({ action: 'getData', token: x2.token, data: {} }), /انتهت ا�
 const vb = ok(A('getData', { force: true })).versions;
 fail(A('bulkImport', { subjects: [{ _row: 2, Name: 'مادة جزئية' }], teachers: [{ _row: 2, Name: '' }] }), /اسم المعلم/);
 assert(ok(A('getData', { versions: vb })).data.Subjects, 'partial write bumps version');
+// الحفظ من طابور الجهاز: رقم الإيصال من الجهاز، وإعادة الإرسال لا تكرر الدفعة
+const pay = { ID: 'RCP-ABC123XYZ', Date: '2026-12-02', Student_ID: st.ID, Amount: 150 };
+const nPay = () => ok(A('getData', { force: true })).data.FeePayments.length;
+const before0 = nPay();
+let r1 = ok(gas.call({ action: 'saveFeePayment', token: admin, requestId: 'req12345abc', data: pay }));
+assert.strictEqual(r1.id, 'RCP-ABC123XYZ');
+let r2 = ok(gas.call({ action: 'saveFeePayment', token: admin, requestId: 'req12345abc', data: pay }));
+assert(r2.duplicate && r2.id === 'RCP-ABC123XYZ', 'same requestId -> duplicate');
+r2 = ok(gas.call({ action: 'saveFeePayment', token: admin, requestId: 'other999999', data: pay }));
+assert(r2.duplicate, 'same receipt id -> duplicate');
+assert.strictEqual(nPay(), before0 + 1, 'payment saved once');
+fail(A('saveFeePayment', Object.assign({}, pay, { ID: 'BAD id' })), /رقم غير صالح/);
+const exq = ok(A('saveExpense', { ID: 'EXP-QQ1234', Date: '2026-12-02', Description: 'كهرباء', Amount: 50 }));
+assert.strictEqual(exq.id, 'EXP-QQ1234');
+assert(ok(A('saveExpense', { ID: 'EXP-QQ1234', Date: '2026-12-02', Description: 'كهرباء', Amount: 50 })).duplicate);
+// الأرشفة: since يحمّل الحضور والمالية من تاريخ معين فقط
+ok(A('saveAttendance', { Date: '2024-10-01', Kind: 'طلاب', Class_ID: cls, Records: {} }));
+ok(A('saveFeePayment', { Date: '2024-10-01', Student_ID: st.ID, Amount: 10 }));
+let all = ok(A('getData', { force: true })).data;
+let cur = ok(gas.call({ action: 'getData', token: admin, since: '2026-08-01', data: { force: true } })).data;
+assert(all.Attendance.some(r => r.Date === '2024-10-01') && !cur.Attendance.some(r => r.Date < '2026-08-01'));
+assert(all.FeePayments.length > cur.FeePayments.length && cur.FeePayments.every(r => r.Date >= '2026-08-01'));
+assert.strictEqual(cur.Students.length, all.Students.length, 'undated sheets not filtered');
+const ws = ok(gas.call({ action: 'saveAttendance', token: admin, since: '2026-08-01', versions: {}, data: { Date: '2026-12-05', Kind: 'طلاب', Class_ID: cls, Records: {} } }));
+assert(ws.changes.Attendance.full.every(r => r.Date >= '2026-08-01'), 'full change respects since');
 console.log('all backend tests passed');

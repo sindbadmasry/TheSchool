@@ -32,12 +32,13 @@ const server = http.createServer((req, res) => {
   const errors = [];
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
-  page.on('console', m => { if (m.type() === 'error' || /Alpine Expression Error/.test(m.text())) errors.push(m.type() + ': ' + m.text()); });
+  page.on('console', m => { if (/ERR_INTERNET_DISCONNECTED/.test(m.text())) return; if (m.type() === 'error' || /Alpine Expression Error/.test(m.text())) errors.push(m.type() + ': ' + m.text()); });
   page.on('dialog', d => d.dismiss());
 
   const calls = [];
-  let apiDelay = 0;
+  let apiDelay = 0, offline = false;
   await ctx.route(API, async route => {
+    if (offline) return route.abort('internetdisconnected');
     const body = route.request().postData();
     const out = JSON.stringify(gas.call(body));
     calls.push({ action: JSON.parse(body).action, bytes: out.length, data: JSON.parse(out).data });
@@ -60,6 +61,7 @@ const server = http.createServer((req, res) => {
   const tab = async name => { await page.locator('nav button', { hasText: name }).click(); await page.waitForTimeout(150); };
   const idle = () => page.waitForFunction(() => !document.body._x_dataStack[0].loading);
   const assert = (c, m) => { if (!c) throw new Error(m); };
+  const sent = () => page.waitForFunction(() => { const a = document.body._x_dataStack[0]; return !a.outbox.length && !a.flushing; });
 
   await page.goto(base);
   await page.waitForFunction(() => window.Alpine && document.body._x_dataStack);
@@ -128,7 +130,7 @@ const server = http.createServer((req, res) => {
     await shot('05-attendance');
     const n0 = calls.length;
     await page.click('button:has-text("حفظ الحضور")');
-    await idle();
+    await sent();
     await page.waitForTimeout(300);
     const after = calls.slice(n0).map(c => c.action);
     assert(JSON.stringify(after) === '["saveAttendance"]', 'one request per save, got ' + after);
@@ -154,7 +156,8 @@ const server = http.createServer((req, res) => {
     // تعديل من مستخدم آخر يظهر في المزامنة التالية، ويجلب الشيت المتغير فقط
     const other = gas.call({ action: 'login', data: { username: 'admin', password: 'admin' } }).token;
     const cls = await page.evaluate(() => document.body._x_dataStack[0].data.Classes[1].ID);
-    gas.call({ action: 'saveAttendance', token: other, data: { Date: '2026-01-05', Kind: 'طلاب', Class_ID: cls, Records: {} } });
+    const recent = await page.evaluate(() => document.body._x_dataStack[0].since);
+    gas.call({ action: 'saveAttendance', token: other, data: { Date: recent, Kind: 'طلاب', Class_ID: cls, Records: {} } });
     await page.click('header button[title^="آخر تحديث"]');
     await page.waitForFunction(() => document.body._x_dataStack[0].data.Attendance.length === 2);
     assert(JSON.stringify(Object.keys(calls[calls.length - 1].data)) === '["Attendance"]', 'only Attendance fetched');
@@ -187,7 +190,7 @@ const server = http.createServer((req, res) => {
     await page.locator('.fixed:visible button', { hasText: /^غ$/ }).nth(2).click();
     await shot('08-scores');
     await page.click('button:has-text("حفظ الدرجات")');
-    await idle();
+    await sent();
     const sc = await page.evaluate(() => Object.values(document.body._x_dataStack[0].data.Exams[0]._scores));
     assert(JSON.stringify(sc.sort()) === JSON.stringify([18, 7, 'غ'].sort()), JSON.stringify(sc));
     await shot('09-grades');
@@ -198,11 +201,62 @@ const server = http.createServer((req, res) => {
     await page.locator('table button:has-text("تحصيل")').first().click();
     await page.locator('.fixed:visible input[type=number]').fill('1500');
     await page.click('button:has-text("تسجيل الدفعة")');
-    await idle();
+    await sent();
     await page.locator('.fixed:visible button', { hasText: /^\s*لا\s*$/ }).click();
     const paid = await page.evaluate(() => document.body._x_dataStack[0].finStats.collected);
     assert(paid === 1500, 'paid ' + paid);
     await shot('10-finance');
+  });
+
+  await step('الحفظ بدون إنترنت ثم الإرسال عند عودة الاتصال', async () => {
+    const app0 = () => page.evaluate(() => { const a = document.body._x_dataStack[0]; return { n: a.outbox.length, online: a.online, pend: a.data.Attendance.filter(r => r._pending).length }; });
+    offline = true;
+    await tab('الحضور');
+    const cards = page.locator('div.card:has(button:has-text("غائب"))');
+    await cards.nth(4).locator('button:has-text("غائب")').click();
+    const n0 = calls.length;
+    await page.click('button:has-text("حفظ الحضور")');
+    await page.waitForFunction(() => !document.body._x_dataStack[0].flushing);
+    let st = await app0();
+    assert(st.n === 1 && !st.online && st.pend === 1, 'queued ' + JSON.stringify(st));
+    await page.waitForSelector('header button[title="1 في انتظار الاتصال"]');
+    await shot('14-offline-pending');
+    // إعادة فتح التطبيق بدون نت: العملية ما زالت في الطابور وظاهرة
+    await page.waitForTimeout(600);
+    await page.reload();
+    await page.waitForFunction(() => document.body._x_dataStack && document.body._x_dataStack[0].outbox.length === 1);
+    await page.waitForFunction(() => !document.body._x_dataStack[0].syncing);
+    st = await app0();
+    assert(st.n === 1 && st.pend === 1, 'after reload ' + JSON.stringify(st));
+    assert(calls.length === n0, 'nothing reached the server');
+    // عودة الاتصال
+    offline = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await sent();
+    await page.waitForFunction(() => !document.body._x_dataStack[0].syncing);
+    const saves = calls.slice(n0).filter(c => c.action === 'saveAttendance').length;
+    assert(saves === 1, 'sent once, got ' + saves);
+    const tok = gas.call({ action: 'login', data: { username: 'admin', password: 'admin' } }).token;
+    const today = await page.evaluate(() => document.body._x_dataStack[0].attForm.date);
+    const row = gas.call({ action: 'getData', token: tok, data: { force: true } }).data.Attendance.find(r => r.Date === today && r.Absent === 2);
+    assert(row, 'server has the offline record');
+    st = await app0();
+    assert(st.n === 0 && st.online && st.pend === 0, 'synced ' + JSON.stringify(st));
+  });
+
+  await step('أرشفة: العام الحالي فقط والأقدم عند الطلب', async () => {
+    const tok = gas.call({ action: 'login', data: { username: 'admin', password: 'admin' } }).token;
+    const cls = await page.evaluate(() => document.body._x_dataStack[0].data.Classes[2].ID);
+    gas.call({ action: 'saveAttendance', token: tok, data: { Date: '2023-03-01', Kind: 'طلاب', Class_ID: cls, Records: {} } });
+    await page.evaluate(() => document.body._x_dataStack[0].fetchData());
+    await page.waitForFunction(() => !document.body._x_dataStack[0].syncing);
+    let has = await page.evaluate(() => document.body._x_dataStack[0].data.Attendance.some(r => r.Date === '2023-03-01'));
+    assert(!has, 'old record not loaded');
+    const n0 = calls.length;
+    await page.evaluate(() => { document.body._x_dataStack[0].rep.from = '2023-01-01'; });
+    await page.waitForFunction(() => document.body._x_dataStack[0].data.Attendance.some(r => r.Date === '2023-03-01'));
+    const got = calls.slice(n0).filter(c => c.action === 'getData').map(c => Object.keys(c.data).sort().join(','));
+    assert(got.length === 1 && got[0] === 'Attendance,Exams,Expenses,FeePayments', 'only dated sheets refetched: ' + got);
   });
 
   let XLSX = null;
