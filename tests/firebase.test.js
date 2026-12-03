@@ -196,6 +196,20 @@ async function main() {
     ok(await teacher.run('saveAttendance', { Date: '2026-12-05', Kind: 'طلاب', Class_ID: cls, Records: {} }));
     fail(await teacher.call('saveAttendance', { Date: '2026-12-05', Kind: 'معلمين', Records: {} }), /للإدارة فقط/);
     fail(await teacher.call('saveStudent', { Name: 'x', Class_ID: cls }), /صلاحية/);
+    // المعلم يستورد الدرجات والحضور من Excel (قواعد الأمان تسمح بالامتحانات وحضور الطلاب فقط)
+    const cName = A.data.Classes.find(c => c.ID === cls).Name, sName = A.data.Subjects[0].Name;
+    const im = ok(await teacher.run('bulkImport', {
+      exams: [{ _row: 2, Exam: 'من Excel', Class: cName, Subject: sName, Max_Score: 10, Code: st.Code, Score: 8 }],
+      attendance: [{ _row: 2, Date: '2026-12-06', Class: cName, Code: st.Code, Status: 'خروج بإذن' }]
+    }));
+    assert.deepStrictEqual(Object.keys(im.changes).sort(), ['Attendance', 'Exams']);
+    await A.sync();
+    assert.deepStrictEqual(JSON.parse(A.data.Exams.find(e => e.Name === 'من Excel').Scores), { [st.ID]: 8 });
+    assert.strictEqual(A.data.Attendance.find(r => r.ID === 'ATT-2026-12-06-' + cls).Permitted, 1);
+    fail(await teacher.call('bulkImport', { students: [{ _row: 2, Name: 'x', Class: cName }] }), /صلاحية استيراد الطلاب/);
+    // ملف ضخم يتجاوز حد مستندات المعاملة: رسالة واضحة بدل فشل غامض
+    const many = Array.from({ length: 460 }, (_, i) => ({ _row: i + 2, Date: (1990 + Math.floor(i / 12)) + '-' + String(i % 12 + 1).padStart(2, '0') + '-01', Class: cName, Code: st.Code, Status: 'غائب' }));
+    fail(await A.call('bulkImport', { attendance: many }), /قسّم الملف/);
     // حتى لو تجاوز التطبيق: قواعد الأمان تمنع الكتابة المباشرة
     const tdb = teacher.app.firestore();
     await denied(tdb.collection('data').doc('Students').collection('buckets').doc('h0').set({ v: 1, rows: {} }));

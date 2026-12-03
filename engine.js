@@ -32,7 +32,7 @@ const ROLES = ['admin', 'staff', 'teacher'];
 /** العمليات المسموحة لغير المدير (المدير مسموح له بكل شيء) */
 const PERMS = {
   staff:   ['saveStudent', 'importStudents', 'bulkImport', 'saveAttendance', 'saveExam', 'saveFeePayment', 'saveExpense', 'changePassword'],
-  teacher: ['saveAttendance', 'saveExam', 'changePassword']
+  teacher: ['saveAttendance', 'saveExam', 'bulkImport', 'changePassword']
 };
 
 /** حالات الحضور (الحاضر بدون رمز): هروب = خرج دون إذن أثناء اليوم، إ = خروج بإذن */
@@ -480,38 +480,101 @@ function rowError_(sheetName, it, msg) {
   return new Error(sheetName + ' - صف ' + (it._row || '?') + ': ' + msg);
 }
 
+/** أقسام الاستيراد من Excel بترتيب التنفيذ (كل قسم يمكنه الاعتماد على ما قبله في نفس الملف) */
+const IMPORT_SECTIONS_ = ['subjects', 'teachers', 'classes', 'students', 'assignments', 'feePlans', 'exams', 'attendance', 'payments', 'expenses'];
+const IMPORT_NAMES_ = { subjects: 'المواد', teachers: 'المعلمين', classes: 'الفصول', students: 'الطلاب', assignments: 'خطة الحصص', feePlans: 'بنود الرسوم', exams: 'الدرجات', attendance: 'الحضور', payments: 'المدفوعات', expenses: 'المصروفات' };
+/** ما يستورده غير المدير (نفس ما يستطيع حفظه يدوياً) */
+const IMPORT_ROLES_ = { staff: ['students', 'exams', 'attendance', 'payments', 'expenses'], teacher: ['exams', 'attendance'] };
+const IMPORT_MAX_ROWS_ = 20000;
+/** حالة الحضور كما تُكتب في Excel ← الرمز ('' = حاضر) */
+const ATT_IMPORT_ = { 'حاضر': '', 'غائب': 'غ', 'غياب': 'غ', 'غ': 'غ', 'متأخر': 'ت', 'تأخير': 'ت', 'ت': 'ت', 'بعذر': 'ع', 'غياب بعذر': 'ع', 'ع': 'ع', 'هروب': 'ه', 'ه': 'ه', 'خروج بإذن': 'إ', 'خروج باذن': 'إ', 'إذن': 'إ', 'اذن': 'إ', 'إ': 'إ' };
+const TEACHERS_CLASS_ = { 'المعلمين': 1, 'معلمين': 1 };
+const isDate_ = v => /^\d{4}-\d{2}-\d{2}$/.test(clean_(v));
+const isNum_ = v => clean_(v) !== '' && !isNaN(Number(v));
+
+/** البحث عن طالب بالكود أو بالاسم (داخل الفصل إن حُدد) — يرجع الطالب أو رسالة خطأ */
+function studentFinder_() {
+  const byCode = {}, byName = {};
+  readSheet_('Students').forEach(s => {
+    byCode[String(s.Code)] = s;
+    const k = nameKey_(s.Name);
+    (byName[k] = byName[k] || []).push(s);
+  });
+  return (code, name, classId) => {
+    if (clean_(code)) {
+      const s = byCode[clean_(code)];
+      if (!s) return 'كود الطالب "' + clean_(code) + '" غير موجود';
+      if (classId && String(s.Class_ID) !== classId) return 'الطالب "' + s.Name + '" (كود ' + s.Code + ') ليس في هذا الفصل';
+      return s;
+    }
+    if (!clean_(name)) return 'اكتب كود الطالب أو اسمه';
+    let list = byName[nameKey_(name)] || [];
+    if (classId) list = list.filter(s => String(s.Class_ID) === classId);
+    if (!list.length) return 'الطالب "' + clean_(name) + '" غير موجود' + (classId ? ' في هذا الفصل' : '');
+    if (list.length > 1) return 'يوجد أكثر من طالب بالاسم "' + clean_(name) + '" — اكتب كود الطالب';
+    return list[0];
+  };
+}
+function nameIndex_(sheet) {
+  const o = {};
+  readSheet_(sheet).forEach(r => { o[nameKey_(r.Name)] = String(r.ID); });
+  return o;
+}
+
+/**
+ * الاستيراد من Excel لكل البيانات.
+ * data.preview = true: معاينة فقط — يتجاهل الصفوف الخاطئة ويرجع أخطاءها (errors) بدلاً من إيقاف العملية.
+ * بدون preview: أي صف خاطئ يوقف العملية كلها (الواجهة ترسل الصفوف السليمة فقط بعد المعاينة).
+ */
 function bulkImport_(data, user) {
-  const subjects = Array.isArray(data.subjects) ? data.subjects : [];
-  const teachers = Array.isArray(data.teachers) ? data.teachers : [];
-  const classes = Array.isArray(data.classes) ? data.classes : [];
-  const students = Array.isArray(data.students) ? data.students : [];
-  if (user.role !== 'admin' && (subjects.length || teachers.length || classes.length)) throw new Error('استيراد المواد والمعلمين والفصول متاح للمدير فقط');
-  if (subjects.length + teachers.length + classes.length + students.length === 0) throw new Error('الملف لا يحتوي على بيانات للاستيراد');
-  if (students.length > 3000) throw new Error('الحد الأقصى 3000 طالب في المرة الواحدة');
+  const preview = !!data.preview;
+  const lists = {};
+  IMPORT_SECTIONS_.forEach(k => { lists[k] = Array.isArray(data[k]) ? data[k] : []; });
+  const allowed = user.role === 'admin' ? IMPORT_SECTIONS_ : (IMPORT_ROLES_[user.role] || []);
+  const denied = IMPORT_SECTIONS_.filter(k => lists[k].length && allowed.indexOf(k) < 0);
+  if (denied.length) {
+    const adminOnly = denied.every(k => !IMPORT_ROLES_.staff.includes(k));
+    throw new Error('ليس لديك صلاحية استيراد ' + denied.map(k => IMPORT_NAMES_[k]).join('، ') + (adminOnly ? ' — متاح للمدير فقط' : ''));
+  }
+  if (IMPORT_SECTIONS_.every(k => !lists[k].length)) throw new Error('الملف لا يحتوي على بيانات للاستيراد');
+  if (lists.students.length > 3000) throw new Error('الحد الأقصى 3000 طالب في المرة الواحدة');
+  IMPORT_SECTIONS_.forEach(k => { if (lists[k].length > IMPORT_MAX_ROWS_) throw new Error(IMPORT_NAMES_[k] + ': الحد الأقصى ' + IMPORT_MAX_ROWS_ + ' صف في المرة الواحدة'); });
   const now = new Date();
-  const result = {};
+  const result = {}, errors = {};
   let seq = 0;
   const id = p => newId_(p) + '-' + (seq++);
+  /** يفحص صفوف قسم: check يرجع رسالة خطأ أو الصف بعد تجهيزه */
+  const valid = (key, check) => {
+    const out = [];
+    lists[key].forEach(it => {
+      const r = check(it);
+      if (typeof r !== 'string') { out.push(r || it); return; }
+      if (!preview) throw rowError_(IMPORT_NAMES_[key], it, r);
+      (errors[key] = errors[key] || []).push({ _row: it._row, name: clean_(it.Name || it.Student || it.Exam || it.Description || it.Code), msg: r });
+    });
+    return out;
+  };
+  const done = (key, added, updated, extra) => { result[key] = Object.assign({ added: added, updated: updated }, extra || {}); };
 
   // المواد
-  subjects.forEach(it => { if (!clean_(it.Name)) throw rowError_('المواد', it, 'اسم المادة مطلوب'); });
-  if (subjects.length) {
-    const colorsUsed = readSheet_('Subjects').length;
+  if (lists.subjects.length) {
+    const items = valid('subjects', it => (clean_(it.Name) ? it : 'اسم المادة مطلوب'));
     const palette = ['#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', '#14b8a6', '#06b6d4', '#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#64748b'];
-    let n = colorsUsed;
-    const r = upsert_('Subjects', subjects, o => ['n:' + nameKey_(o.Name)], (it, old) => old
+    let n = readSheet_('Subjects').length;
+    const r = upsert_('Subjects', items, o => ['n:' + nameKey_(o.Name)], (it, old) => old
       ? { Notes: pick_(it.Notes, old.Notes) }
       : { ID: id('SUB'), Name: clean_(it.Name), Color: palette[(n++) % palette.length], Notes: clean_(it.Notes), Created_At: now });
-    result.subjects = { added: r.added, updated: r.updated };
+    done('subjects', r.added, r.updated);
   }
 
   // المعلمين
-  teachers.forEach(it => {
-    if (!clean_(it.Name)) throw rowError_('المعلمين', it, 'اسم المعلم مطلوب');
-    if (clean_(it.Max_Per_Day) !== '' && (isNaN(Number(it.Max_Per_Day)) || Number(it.Max_Per_Day) < 0)) throw rowError_('المعلمين', it, 'أقصى حصص في اليوم يجب أن يكون رقماً');
-  });
-  if (teachers.length) {
-    const r = upsert_('Teachers', teachers, o => ['n:' + nameKey_(o.Name)], (it, old) => {
+  if (lists.teachers.length) {
+    const items = valid('teachers', it => {
+      if (!clean_(it.Name)) return 'اسم المعلم مطلوب';
+      if (clean_(it.Max_Per_Day) !== '' && !(Number(it.Max_Per_Day) >= 0)) return 'أقصى حصص في اليوم يجب أن يكون رقماً';
+      return it;
+    });
+    const r = upsert_('Teachers', items, o => ['n:' + nameKey_(o.Name)], (it, old) => {
       const o = {
         Specialty: pick_(it.Specialty, old && old.Specialty), Phone: pick_(it.Phone, old && old.Phone),
         Max_Per_Day: clean_(it.Max_Per_Day) !== '' ? Math.floor(num_(it.Max_Per_Day)) : (old ? old.Max_Per_Day : 0),
@@ -520,18 +583,18 @@ function bulkImport_(data, user) {
       if (!old) { o.ID = id('TCH'); o.Name = clean_(it.Name); o.Unavailable = '[]'; o.Created_At = now; }
       return o;
     });
-    result.teachers = { added: r.added, updated: r.updated };
+    done('teachers', r.added, r.updated);
   }
 
   // الفصول
-  const teacherByName = {};
-  readSheet_('Teachers').forEach(t => { teacherByName[nameKey_(t.Name)] = String(t.ID); });
-  classes.forEach(it => {
-    if (!clean_(it.Name)) throw rowError_('الفصول', it, 'اسم الفصل مطلوب');
-    if (clean_(it.Homeroom) && !teacherByName[nameKey_(it.Homeroom)]) throw rowError_('الفصول', it, 'رائد الفصل "' + clean_(it.Homeroom) + '" غير موجود في المعلمين');
-  });
-  if (classes.length) {
-    const r = upsert_('Classes', classes, o => ['n:' + nameKey_(o.Name)], (it, old) => {
+  const teacherByName = nameIndex_('Teachers');
+  if (lists.classes.length) {
+    const items = valid('classes', it => {
+      if (!clean_(it.Name)) return 'اسم الفصل مطلوب';
+      if (clean_(it.Homeroom) && !teacherByName[nameKey_(it.Homeroom)]) return 'رائد الفصل "' + clean_(it.Homeroom) + '" غير موجود في المعلمين';
+      return it;
+    });
+    const r = upsert_('Classes', items, o => ['n:' + nameKey_(o.Name)], (it, old) => {
       const o = {
         Grade: pick_(it.Grade, old && old.Grade), Section: pick_(it.Section, old && old.Section), Room: pick_(it.Room, old && old.Room),
         Homeroom_Teacher_ID: clean_(it.Homeroom) ? teacherByName[nameKey_(it.Homeroom)] : (old ? old.Homeroom_Teacher_ID : ''),
@@ -540,22 +603,22 @@ function bulkImport_(data, user) {
       if (!old) { o.ID = id('CLS'); o.Name = clean_(it.Name); o.Created_At = now; }
       return o;
     });
-    result.classes = { added: r.added, updated: r.updated };
+    done('classes', r.added, r.updated);
   }
+  const classByName = nameIndex_('Classes');
+  const subjectByName = nameIndex_('Subjects');
 
   // الطلاب
-  if (students.length) {
-    const classByName = {};
-    readSheet_('Classes').forEach(c => { classByName[nameKey_(c.Name)] = String(c.ID); });
+  if (lists.students.length) {
     const genders = { 'ذكر': 'ذكر', 'ولد': 'ذكر', 'm': 'ذكر', 'male': 'ذكر', 'أنثى': 'أنثى', 'انثى': 'أنثى', 'أنثي': 'أنثى', 'بنت': 'أنثى', 'f': 'أنثى', 'female': 'أنثى' };
-    const items = students.map(it => {
-      if (!clean_(it.Name)) throw rowError_('الطلاب', it, 'اسم الطالب مطلوب');
+    const items = valid('students', it => {
+      if (!clean_(it.Name)) return 'اسم الطالب مطلوب';
       const classId = classByName[nameKey_(it.Class)];
-      if (!classId) throw rowError_('الطلاب', it, clean_(it.Class) ? 'الفصل "' + clean_(it.Class) + '" غير موجود' : 'الفصل مطلوب');
-      if (clean_(it.Gender) && !genders[clean_(it.Gender).toLowerCase()]) throw rowError_('الطلاب', it, 'النوع يجب أن يكون ذكر أو أنثى');
-      if (clean_(it.Status) && ['نشط', 'منقول'].indexOf(clean_(it.Status)) < 0) throw rowError_('الطلاب', it, 'الحالة يجب أن تكون نشط أو منقول');
-      if (clean_(it.Discount) !== '' && (isNaN(Number(it.Discount)) || Number(it.Discount) < 0)) throw rowError_('الطلاب', it, 'الخصم يجب أن يكون رقماً');
-      if (clean_(it.Birth_Date) && !/^\d{4}-\d{2}-\d{2}$/.test(clean_(it.Birth_Date))) throw rowError_('الطلاب', it, 'تاريخ الميلاد يجب أن يكون بالشكل 2015-09-30');
+      if (!classId) return clean_(it.Class) ? 'الفصل "' + clean_(it.Class) + '" غير موجود' : 'الفصل مطلوب';
+      if (clean_(it.Gender) && !genders[clean_(it.Gender).toLowerCase()]) return 'النوع يجب أن يكون ذكر أو أنثى';
+      if (clean_(it.Status) && ['نشط', 'منقول'].indexOf(clean_(it.Status)) < 0) return 'الحالة يجب أن تكون نشط أو منقول';
+      if (clean_(it.Discount) !== '' && !(Number(it.Discount) >= 0)) return 'الخصم يجب أن يكون رقماً';
+      if (clean_(it.Birth_Date) && !isDate_(it.Birth_Date)) return 'تاريخ الميلاد يجب أن يكون بالشكل 2015-09-30';
       return Object.assign({}, it, { Class_ID: classId, Gender: genders[clean_(it.Gender).toLowerCase()] || '' });
     });
     let code = nextStudentCode_(readSheet_('Students'));
@@ -572,9 +635,207 @@ function bulkImport_(data, user) {
         else { o.ID = id('STU'); o.Name = clean_(it.Name); o.Code = clean_(it.Code) || String(code++); o.Created_At = now; }
         return o;
       });
-    result.students = { added: r.added, updated: r.updated };
+    done('students', r.added, r.updated);
   }
-  return { success: true, result: result };
+
+  // خطة الحصص: فصل + مادة = سطر واحد
+  if (lists.assignments.length) {
+    const items = valid('assignments', it => {
+      const c = classByName[nameKey_(it.Class)], sb = subjectByName[nameKey_(it.Subject)], t = teacherByName[nameKey_(it.Teacher)];
+      if (!c) return clean_(it.Class) ? 'الفصل "' + clean_(it.Class) + '" غير موجود' : 'الفصل مطلوب';
+      if (!sb) return clean_(it.Subject) ? 'المادة "' + clean_(it.Subject) + '" غير موجودة' : 'المادة مطلوبة';
+      if (!t) return clean_(it.Teacher) ? 'المعلم "' + clean_(it.Teacher) + '" غير موجود' : 'المعلم مطلوب';
+      const p = Math.floor(num_(it.Periods));
+      if (!isNum_(it.Periods) || p < 1 || p > 30) return 'عدد الحصص في الأسبوع يجب أن يكون من 1 إلى 30';
+      if (clean_(it.Max_Per_Day) !== '' && !(Number(it.Max_Per_Day) >= 0)) return 'أقصى حصص في اليوم يجب أن يكون رقماً';
+      return Object.assign({}, it, { Class_ID: c, Subject_ID: sb, Teacher_ID: t, Periods: p });
+    });
+    const r = upsert_('Assignments', items, o => ['a:' + o.Class_ID + '|' + o.Subject_ID], (it, old) => {
+      const o = { Teacher_ID: it.Teacher_ID, Periods: it.Periods, Max_Per_Day: clean_(it.Max_Per_Day) !== '' ? Math.floor(num_(it.Max_Per_Day)) : (old ? old.Max_Per_Day : 0), Notes: pick_(it.Notes, old && old.Notes) };
+      if (!old) { o.ID = id('ASG'); o.Class_ID = it.Class_ID; o.Subject_ID = it.Subject_ID; }
+      return o;
+    });
+    done('assignments', r.added, r.updated);
+  }
+
+  // بنود الرسوم: الاسم + الصف
+  if (lists.feePlans.length) {
+    const items = valid('feePlans', it => {
+      if (!clean_(it.Name)) return 'اسم البند مطلوب';
+      if (!isNum_(it.Amount) || Number(it.Amount) <= 0) return 'المبلغ يجب أن يكون رقماً أكبر من صفر';
+      return it;
+    });
+    const r = upsert_('FeePlans', items, o => ['f:' + nameKey_(o.Name) + '|' + nameKey_(o.Grade)], (it, old) => {
+      const o = { Amount: num_(it.Amount), Notes: pick_(it.Notes, old && old.Notes) };
+      if (!old) { o.ID = id('FEE'); o.Name = clean_(it.Name); o.Grade = clean_(it.Grade); o.Created_At = now; }
+      return o;
+    });
+    done('feePlans', r.added, r.updated);
+  }
+
+  const findStudent = studentFinder_();
+
+  // الدرجات: كل صف = درجة طالب في امتحان (الامتحان = الاسم + الفصل + المادة + الترم)
+  if (lists.exams.length) {
+    const exKey = (name, c, sb, term) => nameKey_(name) + '|' + c + '|' + sb + '|' + nameKey_(term);
+    const existing = {};
+    readSheet_('Exams').forEach(x => { existing[exKey(x.Name, String(x.Class_ID), String(x.Subject_ID), x.Term)] = x; });
+    const groups = {}, order = [];
+    // أولاً: بيانات كل امتحان (الدرجة النهائية من الموجود أو من أول صف فيه قيمة)
+    lists.exams.forEach(it => {
+      const c = classByName[nameKey_(it.Class)], sb = subjectByName[nameKey_(it.Subject)];
+      if (!clean_(it.Exam) || !c || !sb) return;
+      const k = exKey(it.Exam, c, sb, it.Term);
+      if (!groups[k]) { groups[k] = { old: existing[k], name: clean_(it.Exam), c: c, sb: sb, term: clean_(it.Term), scores: {}, n: 0 }; order.push(k); }
+      const g = groups[k];
+      if (g.max === undefined && isNum_(it.Max_Score) && Number(it.Max_Score) > 0) g.max = Number(it.Max_Score);
+      if (g.pass === undefined && isNum_(it.Pass_Score)) g.pass = Number(it.Pass_Score);
+      if (!g.date && isDate_(it.Date)) g.date = clean_(it.Date);
+    });
+    order.forEach(k => { const g = groups[k]; g.maxEff = g.max !== undefined ? g.max : (g.old ? num_(g.old.Max_Score) : undefined); });
+    valid('exams', it => {
+      if (!clean_(it.Exam)) return 'اسم الامتحان مطلوب';
+      const c = classByName[nameKey_(it.Class)];
+      if (!c) return clean_(it.Class) ? 'الفصل "' + clean_(it.Class) + '" غير موجود' : 'الفصل مطلوب';
+      const sb = subjectByName[nameKey_(it.Subject)];
+      if (!sb) return clean_(it.Subject) ? 'المادة "' + clean_(it.Subject) + '" غير موجودة' : 'المادة مطلوبة';
+      if (clean_(it.Date) && !isDate_(it.Date)) return 'تاريخ الامتحان يجب أن يكون بالشكل 2026-10-30';
+      if (clean_(it.Max_Score) !== '' && !(Number(it.Max_Score) > 0)) return 'الدرجة النهائية يجب أن تكون رقماً أكبر من صفر';
+      const g = groups[exKey(it.Exam, c, sb, it.Term)];
+      if (g.maxEff === undefined) return 'اكتب الدرجة النهائية للامتحان الجديد "' + g.name + '"';
+      if (clean_(it.Pass_Score) !== '' && !(Number(it.Pass_Score) >= 0 && Number(it.Pass_Score) <= g.maxEff)) return 'درجة النجاح يجب أن تكون بين 0 و ' + g.maxEff;
+      const hasStudent = clean_(it.Code) || clean_(it.Student);
+      if (!hasStudent) return clean_(it.Score) !== '' ? 'اكتب كود الطالب أو اسمه' : it;
+      const st = findStudent(it.Code, it.Student, c);
+      if (typeof st === 'string') return st;
+      const v = clean_(it.Score);
+      if (v === '') return it;
+      if (v === 'غ' || v === 'غائب') { g.scores[st.ID] = 'غ'; g.n++; return it; }
+      const n = Number(v);
+      if (isNaN(n) || n < 0 || n > g.maxEff) return 'الدرجة "' + v + '" غير صحيحة (من 0 إلى ' + g.maxEff + ' أو غ)';
+      g.scores[st.ID] = n; g.n++;
+      return it;
+    });
+    let added = 0, updated = 0, scores = 0;
+    order.forEach(k => {
+      const g = groups[k];
+      if (g.maxEff === undefined) return;
+      const pass = g.pass !== undefined && g.pass <= g.maxEff ? g.pass : (g.old && num_(g.old.Pass_Score) <= g.maxEff ? num_(g.old.Pass_Score) : g.maxEff / 2);
+      if (g.old) {
+        const merged = Object.assign(parseJson_(g.old.Scores, {}), g.scores);
+        const over = Object.keys(merged).find(s => merged[s] !== 'غ' && num_(merged[s]) > g.maxEff);
+        if (over) {
+          const msg = 'الامتحان "' + g.name + '" به درجات أكبر من الدرجة النهائية الجديدة ' + g.maxEff;
+          if (!preview) throw new Error(IMPORT_NAMES_.exams + ': ' + msg);
+          (errors.exams = errors.exams || []).push({ _row: '', name: g.name, msg: msg });
+          return;
+        }
+        updateRow_('Exams', g.old._row, { Max_Score: g.maxEff, Pass_Score: pass, Date: g.date || g.old.Date, Scores: JSON.stringify(merged), User: user.username });
+        updated++;
+      } else {
+        appendObj_('Exams', { ID: id('EXM'), Name: g.name, Term: g.term, Class_ID: g.c, Subject_ID: g.sb, Date: g.date || dateKey_(now), Max_Score: g.maxEff, Pass_Score: pass, Scores: JSON.stringify(g.scores), User: user.username, Created_At: now });
+        added++;
+      }
+      scores += g.n;
+    });
+    done('exams', added, updated, { note: scores + ' درجة' });
+  }
+
+  // الحضور: كل صف = حالة شخص في يوم (الحاضر لا يحتاج صفاً). يُدمج مع المسجل في نفس اليوم
+  if (lists.attendance.length) {
+    const groups = {}, order = [];
+    let marks = 0;
+    valid('attendance', it => {
+      if (!isDate_(it.Date)) return clean_(it.Date) ? 'التاريخ يجب أن يكون بالشكل 2026-10-30' : 'التاريخ مطلوب';
+      const teachers = !!TEACHERS_CLASS_[clean_(it.Class)];
+      if (teachers && user.role === 'teacher') return 'تسجيل حضور المعلمين متاح للإدارة فقط';
+      const c = teachers ? '' : classByName[nameKey_(it.Class)];
+      if (!teachers && !c) return clean_(it.Class) ? 'الفصل "' + clean_(it.Class) + '" غير موجود (أو اكتب: المعلمين)' : 'الفصل مطلوب';
+      const st = clean_(it.Status);
+      const code = ATT_IMPORT_[st];
+      if (code === undefined) return 'الحالة "' + st + '" غير معروفة (حاضر / غائب / متأخر / بعذر / هروب / خروج بإذن)';
+      if (teachers && code === 'ه') return 'حالة الهروب للطلاب فقط';
+      let pid;
+      if (teachers) {
+        pid = teacherByName[nameKey_(it.Name)];
+        if (!pid) return clean_(it.Name) ? 'المعلم "' + clean_(it.Name) + '" غير موجود' : 'اسم المعلم مطلوب';
+      } else {
+        const s = findStudent(it.Code, it.Name, c);
+        if (typeof s === 'string') return s;
+        pid = String(s.ID);
+      }
+      const k = clean_(it.Date) + '|' + (teachers ? 'T' : c);
+      if (!groups[k]) { groups[k] = { date: clean_(it.Date), kind: teachers ? 'معلمين' : 'طلاب', c: c, recs: {} }; order.push(k); }
+      groups[k].recs[pid] = code;
+      marks++;
+      return it;
+    });
+    let added = 0, updated = 0;
+    order.forEach(k => {
+      const g = groups[k];
+      const old = findById_('Attendance', 'ATT-' + g.date + '-' + (g.kind === 'طلاب' ? g.c : 'TEACHERS'));
+      const recs = Object.assign(old ? parseJson_(old.Records, {}) : {}, g.recs);
+      Object.keys(recs).forEach(p => { if (!recs[p]) delete recs[p]; });
+      saveAttendance_({ Date: g.date, Kind: g.kind, Class_ID: g.c, Records: recs }, user);
+      if (old) updated++; else added++;
+    });
+    done('attendance', added, updated, { note: marks + ' حالة' });
+  }
+
+  // المدفوعات: لا تُكرر (برقم الإيصال، أو بنفس التاريخ + الطالب + المبلغ)
+  if (lists.payments.length) {
+    const ids = {}, seen = {};
+    readSheet_('FeePayments').forEach(p => { ids[String(p.ID)] = 1; seen[clean_(p.Date) + '|' + p.Student_ID + '|' + num_(p.Amount)] = 1; });
+    let skipped = 0;
+    const items = valid('payments', it => {
+      if (!isDate_(it.Date)) return clean_(it.Date) ? 'التاريخ يجب أن يكون بالشكل 2026-10-30' : 'التاريخ مطلوب';
+      if (!isNum_(it.Amount) || Number(it.Amount) <= 0) return 'المبلغ يجب أن يكون رقماً أكبر من صفر';
+      let c = '';
+      if (clean_(it.Class)) { c = classByName[nameKey_(it.Class)]; if (!c) return 'الفصل "' + clean_(it.Class) + '" غير موجود'; }
+      const s = findStudent(it.Code, it.Student, c);
+      if (typeof s === 'string') return s;
+      let rid = '';
+      if (clean_(it.Receipt)) {
+        rid = /^RCP-/i.test(clean_(it.Receipt)) ? 'RCP-' + clean_(it.Receipt).slice(4) : 'RCP-' + clean_(it.Receipt);
+        if (!/^RCP-[A-Za-z0-9-]{1,40}$/.test(rid)) return 'رقم الإيصال يكون أرقاماً وحروفاً إنجليزية فقط';
+      }
+      return Object.assign({}, it, { ID: rid, Student_ID: String(s.ID) });
+    });
+    const rows = [];
+    items.forEach(it => {
+      const k = clean_(it.Date) + '|' + it.Student_ID + '|' + num_(it.Amount);
+      if (it.ID ? ids[it.ID] : seen[k]) { skipped++; return; }
+      const pid = it.ID || id('RCP');
+      ids[pid] = 1;
+      rows.push({ ID: pid, Date: clean_(it.Date), Student_ID: it.Student_ID, Amount: num_(it.Amount), Notes: clean_(it.Notes), User: user.username });
+    });
+    appendRows_('FeePayments', rows);
+    done('payments', rows.length, 0, skipped ? { skipped: skipped } : null);
+  }
+
+  // المصروفات: لا تُكرر (نفس التاريخ + البيان + المبلغ)
+  if (lists.expenses.length) {
+    const seen = {};
+    const key = (d, desc, a) => clean_(d) + '|' + nameKey_(desc) + '|' + num_(a);
+    readSheet_('Expenses').forEach(e => { seen[key(e.Date, e.Description, e.Amount)] = 1; });
+    let skipped = 0;
+    const items = valid('expenses', it => {
+      if (!isDate_(it.Date)) return clean_(it.Date) ? 'التاريخ يجب أن يكون بالشكل 2026-10-30' : 'التاريخ مطلوب';
+      if (!clean_(it.Description)) return 'البيان مطلوب';
+      if (!isNum_(it.Amount) || Number(it.Amount) <= 0) return 'المبلغ يجب أن يكون رقماً أكبر من صفر';
+      return it;
+    });
+    const rows = [];
+    items.forEach(it => {
+      if (seen[key(it.Date, it.Description, it.Amount)]) { skipped++; return; }
+      rows.push({ ID: id('EXP'), Date: clean_(it.Date), Description: clean_(it.Description), Category: clean_(it.Category), Amount: num_(it.Amount), Notes: clean_(it.Notes), User: user.username });
+    });
+    appendRows_('Expenses', rows);
+    done('expenses', rows.length, 0, skipped ? { skipped: skipped } : null);
+  }
+  const out = { success: true, result: result };
+  if (preview) out.errors = errors;
+  return out;
 }
 
 /* ====================== المالية ====================== */
@@ -716,7 +977,7 @@ function loadDemoData_() {
   return { success: true };
 }
 
-const api = { run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_ };
+const api = { IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_ };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else root.SchoolEngine = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -16,6 +16,7 @@
   'use strict';
 
   const STUDENT_BUCKETS = 8;
+  const MAX_DOCS = 450;
   const FINANCE = { FeePlans: 1, FeePayments: 1, Expenses: 1 };
   const NETWORK_CODES = { unavailable: 1, 'deadline-exceeded': 1, 'auth/network-request-failed': 1 };
   const AUTH_ERRORS = { 'auth/wrong-password': 1, 'auth/invalid-credential': 1, 'auth/user-not-found': 1, 'auth/invalid-login-credentials': 1, 'auth/invalid-email': 1 };
@@ -248,6 +249,9 @@
       const result = Object.assign({ success: true }, out.result);
       const plan = planOf(out);
       if (!Object.keys(plan).length) return result;
+      // حد Firestore: 500 مستند في المعاملة الواحدة
+      const nDocs = Object.keys(plan).reduce((n, k) => n + (plan[k].list ? 1 : Object.keys(plan[k].buckets).length), 0);
+      if (nDocs > MAX_DOCS) return { success: false, error: 'العملية كبيرة جداً لمرة واحدة (' + nDocs + ' مستند). قسّم الملف إلى أكثر من ملف — مثلاً الحضور أو الدرجات لكل ترم على حدة.' };
       const small = result.id ? { id: result.id } : {};
       const c = await commit(plan, { requestId: ctx.requestId, action, base: out.base, small });
       if (c.duplicate) return Object.assign({ success: true, duplicate: true, changes: {} }, c.result);

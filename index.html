@@ -24,7 +24,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 [x-cloak] { display: none !important; }
 .custom-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; }
 .custom-scrollbar::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 10px; }
-.inp { width: 100%; padding: .75rem 1rem; background: #f8fafc; border: 2px solid transparent; border-radius: 1rem; outline: none; font-weight: 700; transition: all .2s; }
+:where(.inp) { width: 100%; }
+.inp { padding: .75rem 1rem; background: #f8fafc; border: 2px solid transparent; border-radius: 1rem; outline: none; font-weight: 700; transition: all .2s; }
 .inp:focus { border-color: #4f46e5; background: #fff; }
 .inp-sm { padding: .5rem .75rem; font-size: 12px; border-radius: .75rem; }
 .lbl { display: block; font-size: 11px; font-weight: 800; color: #64748b; margin-bottom: 4px; }
@@ -515,7 +516,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <select x-model="exSubject" class="inp inp-sm"><option value="">كل المواد</option><template x-for="s in subjects" :key="s.ID"><option :value="s.ID" x-text="s.Name"></option></template></select>
           <select x-model="exTerm" class="inp inp-sm"><option value="">كل الفترات</option><template x-for="t in terms" :key="t"><option :value="t" x-text="t"></option></template></select>
         </div>
-        <button @click="openExamModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> امتحان / تقييم جديد</button>
+        <div class="flex gap-2">
+          <button @click="openExamModal()" class="flex-1 btn btn-p"><i class="fa-solid fa-plus ml-1"></i> امتحان / تقييم جديد</button>
+          <button @click="openXls()" class="btn bg-emerald-600 text-white" title="استيراد الدرجات من Excel"><i class="fa-solid fa-file-excel ml-1"></i> Excel</button>
+        </div>
       </div>
 
       <div class="space-y-2">
@@ -862,7 +866,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button @click="downloadTemplate(false)" class="btn bg-white border text-xs"><i class="fa-solid fa-download ml-1 text-emerald-600"></i> نموذج فارغ</button>
           <button @click="downloadTemplate(true)" class="btn bg-white border text-xs"><i class="fa-solid fa-table ml-1 text-indigo-600"></i> بالبيانات الحالية</button>
         </div>
-        <p class="text-[10px] font-bold text-slate-400">"بالبيانات الحالية" لتعديل بيانات موجودة (مثل نقل الطلاب بين الفصول) ثم إعادة رفعها.</p>
+        <p class="text-[10px] font-bold text-slate-400">"بالبيانات الحالية" لتعديل بيانات موجودة (مثل نقل الطلاب بين الفصول) ثم إعادة رفعها، ولكشوف رصد الدرجات بأسماء الطلاب، وكنسخة احتياطية.</p>
       </div>
 
       <div class="p-4 rounded-2xl bg-slate-50 space-y-2">
@@ -883,13 +887,15 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 <div class="flex gap-1">
                   <span class="chip bg-emerald-50 text-emerald-700" x-text="sec.added + ' جديد'"></span>
                   <span class="chip bg-indigo-50 text-indigo-700" x-text="sec.updated + ' تحديث'"></span>
+                  <span x-show="sec.skipped" class="chip bg-slate-100 text-slate-600" x-text="sec.skipped + ' موجود مسبقاً'"></span>
                   <span x-show="sec.errors.length" class="chip bg-rose-50 text-rose-700" x-text="sec.errors.length + ' خطأ'"></span>
                 </div>
               </div>
               <p x-show="sec.missing.length" class="text-[11px] font-bold text-rose-700 mt-1" x-text="'أعمدة إلزامية غير موجودة: ' + sec.missing.join('، ') + ' — لن تُستورد هذه الورقة'"></p>
-              <p x-show="!sec.missing.length && !sec.rows.length" class="text-[11px] font-bold text-slate-400 mt-1">الورقة فارغة</p>
+              <p x-show="!sec.missing.length && !sec.total" class="text-[11px] font-bold text-slate-400 mt-1">الورقة فارغة</p>
+              <p x-show="sec.note" class="text-[11px] font-bold text-slate-500 mt-1" x-text="sec.note"></p>
               <div x-show="sec.errors.length" class="mt-2 text-[11px] font-bold text-rose-700 space-y-0.5">
-                <template x-for="e in sec.errors.slice(0, 15)" :key="e.r._row"><p x-text="'صف ' + e.r._row + ' (' + (e.r.Name || '-') + '): ' + e.msg"></p></template>
+                <template x-for="(e, ei) in sec.errors.slice(0, 15)" :key="ei"><p x-text="(e._row ? 'صف ' + e._row + ' (' + (e.name || '-') + '): ' : '') + e.msg"></p></template>
                 <p x-show="sec.errors.length > 15" x-text="'و ' + (sec.errors.length - 15) + ' أخطاء أخرى...'"></p>
               </div>
             </div>
@@ -1104,6 +1110,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <button @click="scoreModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
     </div>
     <p class="text-[11px] font-bold text-slate-400 mb-2">اكتب الدرجة، أو اضغط "غ" للغائب. اتركها فارغة إن لم تُرصد.</p>
+    <div class="grid grid-cols-2 gap-2 mb-2">
+      <button @click="downloadScoresXls()" class="btn bg-white border text-xs"><i class="fa-solid fa-download ml-1 text-emerald-600"></i> كشف Excel</button>
+      <label class="btn bg-emerald-600 text-white text-xs flex items-center justify-center cursor-pointer"><i class="fa-solid fa-upload ml-1"></i> رفع الدرجات من Excel
+        <input type="file" accept=".xlsx,.xls,.ods,.csv" @change="readScoresXls($event)" class="hidden"></label>
+    </div>
     <div class="space-y-1">
       <template x-for="(s, i) in classStudents(scoreExam.Class_ID)" :key="s.ID">
         <div class="flex items-center gap-2 py-1 border-b border-slate-50">

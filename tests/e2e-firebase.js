@@ -261,11 +261,21 @@ function del(url) {
     await page.click('button:has-text("استيراد Excel")');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("نموذج فارغ")')]);
     const tpl = XLSX.read(fs.readFileSync(await dl.path()), { type: 'buffer' });
-    assert(JSON.stringify(tpl.SheetNames) === JSON.stringify(['تعليمات', 'المواد', 'المعلمين', 'الفصول', 'الطلاب']), tpl.SheetNames.join());
+    assert(JSON.stringify(tpl.SheetNames) === JSON.stringify(['تعليمات', 'المواد', 'المعلمين', 'الفصول', 'الطلاب', 'خطة الحصص', 'بنود الرسوم', 'الدرجات', 'الحضور', 'المدفوعات', 'المصروفات']), tpl.SheetNames.join());
     const [dl2] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("بالبيانات الحالية")')]);
     const full = XLSX.read(fs.readFileSync(await dl2.path()), { type: 'buffer' });
     const stuRows = XLSX.utils.sheet_to_json(full.Sheets['الطلاب']).filter(r => r['اسم الطالب *']);
     assert(stuRows.length === 73, 'exported students ' + stuRows.length);
+    const sheetLen = n => XLSX.utils.sheet_to_json(full.Sheets[n], { header: 1 }).slice(1).filter(r => r.some(v => v !== '')).length;
+    const want = await app(() => { const a = document.body._x_dataStack[0]; return [a.data.Exams.reduce((n, x) => n + a.classStudents(x.Class_ID, true).length, 0), a.data.Attendance.reduce((n, r) => n + Object.keys(JSON.parse(r.Records || '{}')).length, 0), a.data.FeePayments.length, a.data.Assignments.length]; });
+    const got = ['الدرجات', 'الحضور', 'المدفوعات', 'خطة الحصص'].map(sheetLen);
+    assert(JSON.stringify(got) === JSON.stringify(want) && want[1] >= 4 && want[2] === 1, 'export sizes ' + got + ' / ' + want);
+    // نسخة كاملة ← رفعها كما هي: بدون أخطاء، والمدفوعات لا تتكرر
+    await page.setInputFiles('.fixed:visible input[type=file]', await dl2.path());
+    await page.waitForSelector('text=راجع ثم استورد');
+    const round = await app(() => document.body._x_dataStack[0].xls.sections.map(s => [s.key, s.added, s.errors.length, s.skipped]));
+    assert(round.every(r => r[1] === 0 && r[2] === 0) && round.find(r => r[0] === 'payments')[3] === 1, 'round trip ' + JSON.stringify(round));
+    await shot('f07-excel-roundtrip');
     const wb = XLSX.utils.book_new();
     const add = (name, aoa) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), name);
     add('المواد', [['اسم المادة *', 'ملاحظات'], ['فلسفة', ''], ['لغة عربية', 'محدثة']]);
@@ -275,13 +285,18 @@ function del(url) {
       ['', 'سارة إكسل', 'رابع أ', 'بنت', new Date(Date.UTC(2016, 4, 7)), '01155556666'],
       ['1', 'طالب منقول', 'رابع أ', '', '', ''],
       ['', 'خطأ', 'فصل مجهول', '', '', '']]);
+    add('الدرجات', [['اسم الامتحان *', 'الفصل *', 'المادة *', 'الترم', 'تاريخ الامتحان', 'الدرجة النهائية', 'درجة النجاح', 'كود الطالب', 'اسم الطالب', 'الدرجة'],
+      ['شفوي', 'رابع أ', 'فلسفة', 'الترم الأول', '2026-11-10', 10, '', '', 'سارة إكسل', 9],
+      ['شفوي', 'رابع أ', 'فلسفة', 'الترم الأول', '', '', '', '', 'طالب منقول', 'غ']]);
+    add('الحضور', [['التاريخ *', 'الفصل *', 'كود الطالب', 'الاسم *', 'الحالة *'], ['10/11/2026', 'رابع أ', '', 'سارة إكسل', 'هروب'], ['2026-11-10', 'رابع أ', '', 'غير موجود', 'غائب']]);
     const file = path.join(require('os').tmpdir(), 'school-import-test.xlsx');
     XLSX.writeFile(wb, file);
     await page.setInputFiles('.fixed:visible input[type=file]', file);
     await page.waitForSelector('text=راجع ثم استورد');
     const secs = await app(() => document.body._x_dataStack[0].xls.sections.map(s => [s.key, s.added, s.updated, s.errors.length]));
-    assert(JSON.stringify(secs) === JSON.stringify([['subjects', 1, 1, 0], ['teachers', 1, 0, 0], ['classes', 1, 0, 0], ['students', 1, 1, 1]]), JSON.stringify(secs));
-    await page.click('button:has-text("استيراد 6 صف")');
+    assert(JSON.stringify(secs) === JSON.stringify([['subjects', 1, 1, 0], ['teachers', 1, 0, 0], ['classes', 1, 0, 0], ['students', 1, 1, 1], ['exams', 1, 0, 0], ['attendance', 1, 0, 1]]), JSON.stringify(secs));
+    await shot('f08-excel-preview');
+    await page.click('button:has-text("استيراد 9 صف")');
     await idle();
     const r = await app(() => {
       const a = document.body._x_dataStack[0];
@@ -292,6 +307,41 @@ function del(url) {
       return { phone: t && t.Phone, home: c && c.Homeroom_Teacher_ID === t.ID, s: s && [s.Gender, s.Birth_Date, s.Guardian_Phone, s.Class_ID === c.ID], moved: m && [m.Name, m.Class_ID === c.ID], show: a.xls.show };
     });
     assert(JSON.stringify(r) === JSON.stringify({ phone: '01098765432', home: true, s: ['أنثى', '2016-05-07', '01155556666', true], moved: ['طالب منقول', true], show: false }), JSON.stringify(r));
+    const g = await app(() => {
+      const a = document.body._x_dataStack[0];
+      const x = a.data.Exams.find(e => e.Name === 'شفوي');
+      const at = a.data.Attendance.find(e => e.Date === '2026-11-10');
+      return { scores: x && Object.values(x._scores).sort(), max: x && x.Max_Score, esc: at && at.Escaped };
+    });
+    assert(JSON.stringify(g) === JSON.stringify({ scores: [9, 'غ'], max: 10, esc: 1 }), JSON.stringify(g));
+  });
+
+  if (XLSX) await step('رصد درجات امتحان من ملف Excel', async () => {
+    await tab('الدرجات');
+    await page.locator('div.card', { hasText: 'اختبار نوفمبر' }).locator('button:has-text("رصد الدرجات")').first().click();
+    await page.waitForSelector('text=رفع الدرجات من Excel');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("كشف Excel")')]);
+    const wb = XLSX.read(fs.readFileSync(await dl.path()), { type: 'buffer' });
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 });
+    assert(aoa[0][2] === 'الدرجة (من 20)' && aoa.length > 5, JSON.stringify(aoa.slice(0, 2)));
+    aoa[1][2] = 15; aoa[2][2] = 'غائب'; aoa[3][2] = 30;
+    aoa.push(['', 'طالب غريب', 10]);
+    const out = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(out, XLSX.utils.aoa_to_sheet(aoa), 'الدرجات');
+    const file = path.join(require('os').tmpdir(), 'school-scores-test.xlsx');
+    XLSX.writeFile(out, file);
+    await page.setInputFiles('.fixed:visible input[type=file]', file);
+    await page.waitForSelector('text=تمت تعبئة');
+    const t = await app(() => document.body._x_dataStack[0].toast.message);
+    assert(/لم يُعرف طالبه/.test(t) && /غير صحيحة/.test(t), t);
+    await shot('f09-scores-excel');
+    const codes = [aoa[1][0], aoa[2][0], aoa[3][0]].map(String);
+    // الدرجة الخاطئة تمنع الحفظ حتى تُصحح
+    await page.evaluate(c => { const a = document.body._x_dataStack[0]; const s = a.data.Students.find(x => String(x.Code) === c); a.scores = Object.assign({}, a.scores, { [s.ID]: '12' }); }, codes[2]);
+    await page.click('button:has-text("حفظ الدرجات")');
+    await sent();
+    const got = await page.evaluate(cs => { const a = document.body._x_dataStack[0]; const x = a.data.Exams.find(e => e.Name === 'اختبار نوفمبر'); return cs.map(c => x._scores[a.data.Students.find(s => String(s.Code) === c).ID]); }, codes);
+    assert(JSON.stringify(got) === JSON.stringify([15, 'غ', 12]), JSON.stringify(got));
   });
 
   await step('إضافة حساب معلم', async () => {
@@ -313,8 +363,8 @@ function del(url) {
     await login('mona', 'mona123');
     await page.waitForSelector('header', { timeout: 20000 });
     await synced();
-    const s = await app(() => { const a = document.body._x_dataStack[0]; return { role: a.user.role, tabs: a.tabs.map(t => t.id), pay: a.data.FeePayments.length, tt: a.data.Timetable.length, att: a.data.Attendance.length }; });
-    assert(s.role === 'teacher' && !s.tabs.includes('finance') && s.pay === 0 && s.tt === 192 && s.att === 1, JSON.stringify(s));
+    const s = await app(() => { const a = document.body._x_dataStack[0]; return { role: a.user.role, tabs: a.tabs.map(t => t.id), pay: a.data.FeePayments.length, tt: a.data.Timetable.length, att: a.data.Attendance.length, xls: a.xlsDefs.map(d => d.key) }; });
+    assert(s.role === 'teacher' && !s.tabs.includes('finance') && s.pay === 0 && s.tt === 192 && s.att === 2 && s.xls.join() === 'exams,attendance', JSON.stringify(s));
     await shot('f06-teacher');
   });
 

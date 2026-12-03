@@ -129,6 +129,98 @@ const nSub = db.Subjects.length;
 fail(A('bulkImport', { subjects: [{ _row: 2, Name: 'مادة جزئية' }], teachers: [{ _row: 2, Name: '' }] }), /اسم المعلم/);
 assert.strictEqual(db.Subjects.length, nSub);
 
+// استيراد كل شيء: خطة الحصص، بنود الرسوم، الدرجات، الحضور، المدفوعات، المصروفات
+{
+  const cA = db.Classes.find(c => c.Name === 'رابع أ');
+  const sub = db.Subjects.find(x => x.Name === 'فلسفة'), sub2 = db.Subjects.find(x => x.Name === 'لغة عربية');
+  const studs = db.Students.filter(s => s.Class_ID === cA.ID);
+  const [s1, s2] = studs;
+  const payload = {
+    assignments: [
+      { _row: 2, Class: 'رابع أ', Subject: 'فلسفة', Teacher: 'معلم جديد', Periods: 3, Max_Per_Day: '' },
+      { _row: 3, Class: 'رابع أ', Subject: 'لغة عربية', Teacher: 'معلم جديد', Periods: 0 },
+      { _row: 4, Class: 'رابع أ', Subject: 'مادة مجهولة', Teacher: 'معلم جديد', Periods: 2 }
+    ],
+    feePlans: [{ _row: 2, Name: 'مصروفات دراسية', Grade: 'الصف الرابع', Amount: 5000 }, { _row: 3, Name: 'باص', Amount: 'x' }],
+    exams: [
+      { _row: 2, Exam: 'شهر نوفمبر', Class: 'رابع أ', Subject: 'فلسفة', Term: 'الترم الأول', Date: '2026-11-20', Max_Score: 20, Code: s1.Code, Score: 18 },
+      { _row: 3, Exam: 'شهر نوفمبر', Class: 'رابع أ', Subject: 'فلسفة', Term: 'الترم الأول', Student: s2.Name, Score: 'غ' },
+      { _row: 4, Exam: 'شهر نوفمبر', Class: 'رابع أ', Subject: 'فلسفة', Term: 'الترم الأول', Student: s2.Name, Score: 25 },
+      { _row: 5, Exam: 'شهر نوفمبر', Class: 'رابع أ', Subject: 'فلسفة', Term: 'الترم الأول', Code: '999999', Score: 5 },
+      { _row: 6, Exam: 'بدون نهائية', Class: 'رابع أ', Subject: 'لغة عربية', Code: s1.Code, Score: 5 }
+    ],
+    attendance: [
+      { _row: 2, Date: '2026-11-25', Class: 'رابع أ', Code: s1.Code, Status: 'غائب' },
+      { _row: 3, Date: '2026-11-25', Class: 'رابع أ', Name: s2.Name, Status: 'هروب' },
+      { _row: 4, Date: '2026-11-25', Class: 'المعلمين', Name: 'معلم جديد', Status: 'خروج بإذن' },
+      { _row: 5, Date: '2026-11-25', Class: 'المعلمين', Name: 'معلم جديد', Status: 'هروب' },
+      { _row: 6, Date: '25/11/2026', Class: 'رابع أ', Code: s1.Code, Status: 'غائب' },
+      { _row: 7, Date: '2026-11-25', Class: 'رابع أ', Code: s1.Code, Status: 'نائم' }
+    ],
+    payments: [
+      { _row: 2, Date: '2026-11-03', Code: s1.Code, Amount: 300, Receipt: '1001' },
+      { _row: 3, Date: '2026-11-03', Student: s2.Name, Class: 'رابع أ', Amount: 200 },
+      { _row: 4, Date: '2026-11-03', Student: 'مجهول', Amount: 200 }
+    ],
+    expenses: [{ _row: 2, Date: '2026-11-04', Description: 'صيانة', Amount: 700, Category: 'صيانة' }, { _row: 3, Date: '2026-11-04', Description: '', Amount: 1 }]
+  };
+  // بدون معاينة: أول صف خاطئ يوقف كل شيء ولا يكتب أي شيء
+  const before = JSON.stringify(db);
+  fail(A('bulkImport', payload), /خطة الحصص - صف 3: عدد الحصص/);
+  assert.strictEqual(JSON.stringify(db), before);
+  // المعاينة: الأخطاء لكل صف بدون إيقاف، ولا تُعتمد (الواجهة لا ترسلها للخادم)
+  const pv = E.run('bulkImport', Object.assign({ preview: true }, payload), ADMIN, db);
+  const er = pv.result.errors;
+  const rowsOf = k => (er[k] || []).map(e => e._row);
+  assert.deepStrictEqual(rowsOf('assignments'), [3, 4]);
+  assert.deepStrictEqual(rowsOf('feePlans'), [3]);
+  assert.deepStrictEqual(rowsOf('exams'), [4, 5, 6]);
+  assert(/أكبر|غير صحيحة/.test(er.exams[0].msg) && /غير موجود/.test(er.exams[1].msg) && /الدرجة النهائية/.test(er.exams[2].msg), JSON.stringify(er.exams));
+  assert.deepStrictEqual(rowsOf('attendance'), [5, 6, 7]);
+  assert.deepStrictEqual(rowsOf('payments'), [4]);
+  assert.deepStrictEqual(rowsOf('expenses'), [3]);
+  assert.deepStrictEqual(pv.result.result.exams, { added: 1, updated: 0, note: '2 درجة' });
+  // الاستيراد الفعلي بالصفوف السليمة فقط
+  const bad = {};
+  Object.keys(er).forEach(k => { bad[k] = new Set(er[k].map(e => e._row)); });
+  const good = {};
+  Object.keys(payload).forEach(k => { good[k] = payload[k].filter(r => !(bad[k] && bad[k].has(r._row))); });
+  const r = ok(A('bulkImport', good)).result;
+  assert.deepStrictEqual(r.assignments, { added: 1, updated: 0 });
+  assert.deepStrictEqual(r.exams, { added: 1, updated: 0, note: '2 درجة' });
+  assert.deepStrictEqual(r.attendance, { added: 2, updated: 0, note: '3 حالة' });
+  assert.deepStrictEqual(r.payments, { added: 2, updated: 0 });
+  const asgN = db.Assignments.find(x => x.Class_ID === cA.ID && x.Subject_ID === sub.ID);
+  assert.strictEqual(asgN.Periods, 3);
+  assert(db.FeePlans.find(x => x.Name === 'مصروفات دراسية' && x.Amount === 5000));
+  const exN = db.Exams.find(x => x.Name === 'شهر نوفمبر');
+  assert.deepStrictEqual(JSON.parse(exN.Scores), { [s1.ID]: 18, [s2.ID]: 'غ' });
+  assert.strictEqual(exN.Pass_Score, 10); assert.strictEqual(exN.Date, '2026-11-20');
+  const at = db.Attendance.find(x => x.ID === 'ATT-2026-11-25-' + cA.ID);
+  assert.deepStrictEqual(JSON.parse(at.Records), { [s1.ID]: 'غ', [s2.ID]: 'ه' });
+  assert.strictEqual(at.Absent, 1); assert.strictEqual(at.Escaped, 1);
+  assert(db.Attendance.find(x => x.ID === 'ATT-2026-11-25-TEACHERS').Permitted === 1);
+  assert(db.FeePayments.find(x => x.ID === 'RCP-1001' && x.Amount === 300));
+  assert(db.Expenses.find(x => x.Description === 'صيانة'));
+  // إعادة رفع نفس الملف: الدرجات والحضور تحديث، والمدفوعات والمصروفات لا تتكرر
+  const r2 = ok(A('bulkImport', good)).result;
+  assert.deepStrictEqual(r2.exams, { added: 0, updated: 1, note: '2 درجة' });
+  assert.deepStrictEqual(r2.attendance, { added: 0, updated: 2, note: '3 حالة' });
+  assert.deepStrictEqual(r2.payments, { added: 0, updated: 0, skipped: 2 });
+  assert.deepStrictEqual(r2.expenses, { added: 0, updated: 0, skipped: 1 });
+  // درجات إضافية لامتحان موجود تُدمج، والحاضر في ملف الحضور يمسح الغياب
+  ok(A('bulkImport', { exams: [{ _row: 2, Exam: 'شهر نوفمبر', Class: 'رابع أ', Subject: 'فلسفة', Term: 'الترم الأول', Student: s2.Name, Score: 12 }],
+    attendance: [{ _row: 2, Date: '2026-11-25', Class: 'رابع أ', Code: s1.Code, Status: 'حاضر' }] }));
+  assert.deepStrictEqual(JSON.parse(db.Exams.find(x => x.ID === exN.ID).Scores), { [s1.ID]: 18, [s2.ID]: 12 });
+  assert.deepStrictEqual(JSON.parse(db.Attendance.find(x => x.ID === at.ID).Records), { [s2.ID]: 'ه' });
+  // الصلاحيات: المعلم الدرجات والحضور فقط (بدون حضور المعلمين)، والموظف بدون خطة الحصص وبنود الرسوم
+  ok(T('bulkImport', { exams: [{ _row: 2, Exam: 'شهر نوفمبر', Class: 'رابع أ', Subject: 'فلسفة', Term: 'الترم الأول', Code: s1.Code, Score: 19 }] }));
+  fail(T('bulkImport', { attendance: [{ _row: 2, Date: '2026-11-26', Class: 'المعلمين', Name: 'معلم جديد', Status: 'غائب' }] }), /للإدارة/);
+  fail(T('bulkImport', { payments: payload.payments }), /صلاحية استيراد المدفوعات/);
+  fail(S('bulkImport', { assignments: good.assignments, feePlans: good.feePlans }), /متاح للمدير فقط/);
+  ok(S('bulkImport', { expenses: [{ _row: 2, Date: '2026-11-05', Description: 'أدوات', Amount: 90 }] }));
+}
+
 // رقم الإيصال من الجهاز: إعادة الإرسال لا تكرر الدفعة
 const pay = { ID: 'RCP-ABC123XYZ', Date: '2026-12-02', Student_ID: st.ID, Amount: 150 };
 const n0 = db.FeePayments.length;
