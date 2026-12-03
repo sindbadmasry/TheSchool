@@ -1,13 +1,13 @@
 /**
  * تشغيل التطبيق على Firebase (خطة Spark المجانية) بدون أي سيرفر.
  *
- * الفكرة: منطق Code.gs نفسه (التحقق، الحسابات، الاستيراد...) يعمل داخل المتصفح،
- * ونستبدل فقط طبقة القراءة والكتابة في الشيت بطبقة Firestore:
+ * الفكرة: منطق التطبيق (engine.js: التحقق، الحسابات، الاستيراد...) يعمل داخل المتصفح،
+ * وهذا الملف يحفظ نتيجته في Firestore:
  *  - القراءة للتحقق تتم من البيانات الموجودة على الجهاز (بدون تكلفة قراءات).
  *  - الكتابة تتم في معاملة Firestore واحدة تقرأ المستندات المتأثرة فقط وتدمج الصفوف المعدلة.
  *  - البيانات مجمّعة في مستندات قليلة (مجموعات) لتوفير القراءات: الطلاب 8 مجموعات،
  *    الحضور لكل فصل في كل شهر، المدفوعات والمصروفات والامتحانات لكل شهر، والباقي مستند واحد.
- *  - meta/state فيه عداد يزيد مع كل كتابة + رقم إصدار لكل شيت، فالمزامنة تجلب المجموعات المتغيرة فقط.
+ *  - meta/state فيه عداد يزيد مع كل كتابة + رقم إصدار لكل جدول، فالمزامنة تجلب المجموعات المتغيرة فقط.
  *  - الحماية بقواعد الأمان (firestore.rules) حسب الدور: مدير / موظف / معلم.
  *
  * يعمل في المتصفح (Firebase compat من CDN) وفي Node للاختبارات (حزمة firebase).
@@ -26,131 +26,6 @@
     { Key: 'Absence_Alert', Value: '5' },
     { Key: 'Terms', Value: 'الترم الأول,الترم الثاني' }
   ];
-
-  /* ---- بدائل بسيطة لخدمات Apps Script التي يستخدمها منطق Code.gs ---- */
-  const tzNow = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) { return 'UTC'; } };
-  const Utilities = {
-    formatDate(d, tz, fmt) {
-      const p = new Intl.DateTimeFormat('en-CA', { timeZone: tz === 'GMT' ? 'UTC' : tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
-        .formatToParts(d).reduce((o, x) => (o[x.type] = x.value, o), {});
-      return fmt.replace('yyyy', p.year).replace('yy', p.year.slice(2)).replace('MM', p.month).replace('dd', p.day).replace('HH', p.hour).replace('mm', p.minute).replace('ss', p.second);
-    }
-  };
-  const Session = { getScriptTimeZone: tzNow };
-
-  /**
-   * يُلحق بنهاية Code.gs داخل نفس النطاق: الدوال المعرّفة هنا تحل محل نظيراتها في Code.gs
-   * (آخر تعريف للدالة هو المعتمد)، فيبقى منطق العمليات كما هو ويتغير التخزين فقط.
-   */
-  const OVERRIDES = `
-;
-let MEM_ = {}, BASE_ = {}, DEL_ = {};
-function fbVal_(h, v) {
-  if (v === undefined || v === null) return '';
-  if (v instanceof Date) return TEXT_COLS[h] ? dateKey_(v) : v.toISOString();
-  if (TEXT_COLS[h] && typeof v === 'number') return String(v);
-  return v;
-}
-function fbNorm_(name, obj) {
-  const o = {};
-  SHEETS[name].forEach(h => { if (h !== 'Password_Hash') o[h] = fbVal_(h, obj[h]); });
-  return o;
-}
-function fbKey_(name) { return KEY_COLS[name] || 'ID'; }
-function fbBegin_(cache) {
-  READ_ = {}; TOUCH_ = {}; MEM_ = {}; BASE_ = {}; DEL_ = {};
-  Object.keys(SHEETS).forEach(n => {
-    MEM_[n] = (cache[n] || []).map(r => fbNorm_(n, r));
-    const key = fbKey_(n);
-    BASE_[n] = {};
-    MEM_[n].forEach(r => { BASE_[n][String(r[key])] = Object.assign({}, r); });
-  });
-}
-function readSheet_(name) { return MEM_[name].map((r, i) => Object.assign({ _row: i + 2 }, r)); }
-function appendObj_(name, obj) { appendRows_(name, [obj]); }
-function appendRows_(name, objs) {
-  if (!objs.length) return;
-  const key = fbKey_(name);
-  objs.forEach(o => MEM_[name].push(fbNorm_(name, o)));
-  touch_(name, objs.map(o => o[key]));
-}
-function updateRow_(name, rowNum, obj) {
-  const r = MEM_[name][rowNum - 2];
-  if (!r) throw new Error('السجل غير موجود');
-  Object.keys(obj).forEach(k => { if (SHEETS[name].indexOf(k) >= 0) r[k] = fbVal_(k, obj[k]); });
-  touch_(name, [r[fbKey_(name)]]);
-}
-function writeAll_(name, objs) {
-  MEM_[name] = objs.map(o => fbNorm_(name, o));
-  touch_(name);
-}
-function deleteRow_(name, row) {
-  const key = fbKey_(name), id = String(row[key]);
-  const i = MEM_[name].findIndex(r => String(r[key]) === id);
-  if (i >= 0) { (DEL_[name] = DEL_[name] || {})[id] = MEM_[name][i]; MEM_[name].splice(i, 1); }
-  touch_(name, [], [id]);
-}
-function upsert_(name, items, keys, build) {
-  const all = readSheet_(name);
-  const existingCount = all.length;
-  const index = {};
-  const register = (o, i) => keys(o).forEach(k => { if (k && index[k] === undefined) index[k] = i; });
-  all.forEach(register);
-  let added = 0, updated = 0;
-  const changed = {};
-  items.forEach(it => {
-    let i;
-    keys(it).some(k => { if (k && index[k] !== undefined) { i = index[k]; return true; } return false; });
-    if (i !== undefined) {
-      Object.assign(all[i], build(it, all[i]));
-      if (i < existingCount && !changed[i]) { changed[i] = 1; updated++; }
-      register(all[i], i);
-    } else {
-      all.push(build(it, null));
-      register(all[all.length - 1], all.length - 1);
-      added++;
-    }
-  });
-  const key = fbKey_(name);
-  Object.keys(changed).forEach(i => { MEM_[name][i] = fbNorm_(name, all[i]); });
-  if (updated) touch_(name, Object.keys(changed).map(i => all[i][key]));
-  appendRows_(name, all.slice(existingCount));
-  return { added: added, updated: updated, all: all };
-}
-function newId_(prefix) {
-  return prefix + '-' + Utilities.formatDate(new Date(), 'GMT', 'yyMMddHHmmss') + '-' + Math.random().toString(36).slice(2, 8).toUpperCase();
-}
-const FB_ACTIONS_ = {
-  saveClass: d => saveClass_(d), deleteClass: d => deleteClass_(d),
-  saveSubject: d => saveSubject_(d), deleteSubject: d => deleteSubject_(d),
-  saveTeacher: d => saveTeacher_(d), deleteTeacher: d => deleteTeacher_(d),
-  saveStudent: d => saveStudent_(d), importStudents: d => importStudents_(d),
-  bulkImport: (d, u) => bulkImport_(d, u), deleteStudent: d => deleteStudent_(d),
-  saveAssignment: d => saveAssignment_(d), deleteAssignment: d => deleteById_('Assignments', d.id),
-  saveTimetable: d => saveTimetable_(d),
-  saveAttendance: (d, u) => saveAttendance_(d, u), deleteAttendance: d => deleteById_('Attendance', d.id),
-  saveExam: (d, u) => saveExam_(d, u), deleteExam: d => deleteById_('Exams', d.id),
-  saveFeePlan: d => saveFeePlan_(d), deleteFeePlan: d => deleteById_('FeePlans', d.id),
-  saveFeePayment: (d, u) => saveFeePayment_(d, u), deleteFeePayment: d => deleteById_('FeePayments', d.id),
-  saveExpense: (d, u) => saveExpense_(d, u), deleteExpense: d => deleteById_('Expenses', d.id),
-  saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_()
-};
-function fbRun_(action, data, user, cache) {
-  const fn = FB_ACTIONS_[action];
-  if (!fn) throw new Error('إجراء غير معروف: ' + action);
-  if (user.role !== 'admin' && (PERMS[user.role] || []).indexOf(action) < 0) throw new Error('ليس لديك صلاحية لهذه العملية');
-  fbBegin_(cache || {});
-  const result = fn(data || {}, user);
-  return { result: result, touched: TOUCH_, mem: MEM_, base: BASE_, del: DEL_ };
-}
-return { run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, clean: clean_ };
-`;
-
-  function loadCore(codeSource) {
-    // eslint-disable-next-line no-new-func
-    const factory = new Function('Utilities', 'Session', codeSource + OVERRIDES);
-    return factory(Utilities, Session);
-  }
 
   /* ---- توزيع الصفوف على المستندات ---- */
   function hashStr(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h; }
@@ -178,7 +53,7 @@ return { run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SH
   }
 
   /**
-   * @param {{firebase: object, config?: object, app?: object, codeSource: string, name?: string}} opts
+   * @param {{firebase: object, config?: object, app?: object, engine?: object, name?: string}} opts
    * firebase: مساحة أسماء compat (window.firebase أو require('firebase/compat/app'))
    */
   function create(opts) {
@@ -194,7 +69,7 @@ return { run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SH
       auth.useEmulator(emu.auth, { disableWarnings: true });
       opts.emulatorAuth = emu.auth;
     }
-    const core = loadCore(opts.codeSource);
+    const core = opts.engine || (typeof module !== 'undefined' && module.exports ? require('./engine.js') : root.SchoolEngine);
     const SHEET_NAMES = Object.keys(core.SHEETS);
     const metaRef = db.collection('meta').doc('state');
     const buckets = name => db.collection('data').doc(name).collection('buckets');
@@ -292,7 +167,7 @@ return { run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SH
     }
 
     /* ================= الكتابة ================= */
-    /** يحوّل ما عدّله منطق Code.gs إلى عمليات على المستندات */
+    /** يحوّل ما عدّله المنطق (engine.js) إلى عمليات على المستندات */
     function planOf(out) {
       const plan = {};
       Object.keys(out.touched).forEach(name => {
@@ -396,7 +271,7 @@ return { run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SH
       tx.update(metaRef, { counter, versions });
       return counter;
     }
-    /** بعد تعديل المستخدمين: نرجع القائمة كاملة (عددها صغير) مثل نسخة Google Sheets */
+    /** بعد تعديل المستخدمين: نرجع القائمة كاملة (عددها صغير) */
     async function usersResult(counter) {
       const s = await db.collection('users').get();
       const full = s.docs.map(d => ({ Username: d.id, Role: d.data().Role, Teacher_ID: String(d.data().Teacher_ID || '') }));
@@ -513,40 +388,7 @@ return { run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SH
       return { success: true };
     }
 
-    /* ================= نقل البيانات من Google Sheets ================= */
-    async function importAll(data) {
-      const user = me || await loadMe();
-      if (!user || user.role !== 'admin') return { success: false, error: 'ليس لديك صلاحية لهذه العملية' };
-      const src = data.data || {};
-      const metaSnap = await metaRef.get();
-      const counter = (Number(metaSnap.data().counter) || 0) + 1;
-      const ops = [];
-      for (const n of SHEET_NAMES) {
-        if (n === 'Users' || !Array.isArray(src[n])) continue;
-        (await buckets(n).get()).docs.forEach(d => ops.push(b => b.delete(d.ref)));
-        const rows = src[n].map(r => core.norm(n, r));
-        if (core.FULL_SHEETS[n]) { ops.push(b => b.set(buckets(n).doc('all'), { v: counter, m: '9999', list: rows })); continue; }
-        const key = core.KEY_COLS[n] || 'ID';
-        const groups = {};
-        rows.forEach(r => { if (r[key] === '' || r[key] === undefined) return; const bid = bucketOf(n, r); (groups[bid] = groups[bid] || {})[String(r[key])] = r; });
-        Object.keys(groups).forEach(bid => ops.push(b => b.set(buckets(n).doc(bid), { v: counter, m: bucketMonth(n, bid), rows: groups[bid] })));
-      }
-      for (let i = 0; i < ops.length; i += 400) {
-        const b = db.batch();
-        ops.slice(i, i + 400).forEach(f => f(b));
-        await b.commit();
-      }
-      await db.runTransaction(async tx => {
-        const m = await tx.get(metaRef);
-        const c = Math.max(counter, (Number(m.data().counter) || 0) + 1);
-        const versions = Object.assign({}, m.data().versions || {});
-        SHEET_NAMES.forEach(n => { if (n !== 'Users' && Array.isArray(src[n])) versions[n] = c; });
-        tx.update(metaRef, { counter: c, versions });
-      });
-      return { success: true };
-    }
-
-    /* ================= نقطة الدخول: نفس أسماء عمليات Code.gs ================= */
+    /* ================= نقطة الدخول ================= */
     async function call(action, data, ctx) {
       ctx = ctx || {};
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return { success: false, network: true, error: 'لا يوجد اتصال بالإنترنت' };
@@ -559,7 +401,7 @@ return { run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SH
         }
         const user = me || await loadMe();
         if (!user) return { success: false, authError: true, error: 'انتهت الجلسة، سجّل الدخول مرة أخرى' };
-        const adminOnly = { addUser: addUser, deleteUser: deleteUser, resetPassword: resetPassword, importAll: importAll };
+        const adminOnly = { addUser: addUser, deleteUser: deleteUser, resetPassword: resetPassword };
         if (adminOnly[action]) {
           if (user.role !== 'admin') return { success: false, error: 'ليس لديك صلاحية لهذه العملية' };
           return await adminOnly[action](data || {});
@@ -576,7 +418,7 @@ return { run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SH
     return { call, logout, authReady, app, db, auth, bucketOf };
   }
 
-  const api = { create, bucketOf, loadCore };
+  const api = { create, bucketOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SchoolFirebase = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,7 +1,7 @@
 /**
  * اختبار شامل للواجهة على Firebase (محاكي Firestore + Auth بقواعد الأمان الحقيقية).
  * التشغيل: npm run test:e2e:firebase
- * اختياري: LIBS_DIR (مكتبات بدل الـ CDN) و SHOTS_DIR (لقطات الشاشة) كما في tests/e2e.js
+ * اختياري: LIBS_DIR = مجلد فيه node_modules لـ alpinejs و @fortawesome (لو الـ CDN غير متاح)، SHOTS_DIR = مجلد لقطات الشاشة
  */
 const http = require('http');
 const fs = require('fs');
@@ -72,16 +72,15 @@ function del(url) {
   await page.goto(base);
   await page.waitForFunction(() => window.Alpine && document.body._x_dataStack);
 
-  await step('اختيار Firebase من إعدادات الاتصال', async () => {
+  await step('ضبط إعدادات Firebase', async () => {
     await page.click('button:has-text("إعدادات الاتصال")');
-    await page.locator('.seg:visible button', { hasText: 'Firebase' }).click();
     await page.fill('textarea[x-model="apiForm.fbText"]', JSON.stringify(CONFIG));
     await page.click('button:has-text("اختبار")');
     await page.waitForSelector('text=تم الاتصال بنجاح', { timeout: 20000 });
     await shot('f01-connection');
     await page.locator('button', { hasText: /^حفظ$/ }).last().click();
-    const s = await app(() => ({ b: localStorage.getItem('school_backend'), c: document.body._x_dataStack[0].connected }));
-    assert(s.b === 'firebase' && s.c, JSON.stringify(s));
+    const s = await app(() => ({ cfg: !!localStorage.getItem('school_fb_config'), c: document.body._x_dataStack[0].connected }));
+    assert(s.cfg && s.c, JSON.stringify(s));
   });
 
   await step('أول دخول ينشئ حساب المدير', async () => {
@@ -110,6 +109,21 @@ function del(url) {
     await shot('f02-timetable');
   });
 
+  await step('تعديل يدوي: تبديل حصتين وتثبيت', async () => {
+    const cells = page.locator('button.tt-cell');
+    await cells.nth(0).click();
+    await page.click('button:has-text("تبديل")');
+    await cells.nth(1).click();
+    assert(await app(() => document.body._x_dataStack[0].ttDirty), 'dirty after swap');
+    await cells.nth(0).click();
+    await page.locator('.fixed button', { hasText: 'تثبيت' }).click();
+    await app(() => { document.body._x_dataStack[0].cellModal.show = false; });
+    await page.click('button:has-text("حفظ الجدول")');
+    await idle();
+    const n = await app(() => document.body._x_dataStack[0].data.Timetable.filter(r => r.Locked === 'نعم').length);
+    assert(n === 1, 'locked saved ' + n);
+  });
+
   await step('تسجيل الحضور (حفظ فوري ثم إرسال)', async () => {
     await tab('الحضور');
     const cards = page.locator('div.card:has(button:has-text("غائب"))');
@@ -119,7 +133,22 @@ function del(url) {
     await sent();
     const r = await app(() => document.body._x_dataStack[0].data.Attendance.map(x => [x.Absent, x.Late, x._pending ? 1 : 0]));
     assert(JSON.stringify(r) === '[[1,1,0]]', JSON.stringify(r));
+  });
+
+  await step('هروب طالب أثناء اليوم (تعديل نفس اليوم)', async () => {
+    const cards = page.locator('div.card:has(button:has-text("غائب"))');
+    await cards.nth(2).locator('button:has-text("هروب")').click();
+    await cards.nth(4).locator('button:has-text("خروج بإذن")').click();
+    assert(await cards.nth(2).locator('a[href^="https://wa.me/"]').isVisible(), 'whatsapp link for escape');
+    await page.click('button:has-text("حفظ الحضور")');
+    await sent();
+    const r = await app(() => document.body._x_dataStack[0].data.Attendance.map(x => [x.Absent, x.Late, x.Escaped, x.Permitted]));
+    assert(JSON.stringify(r) === '[[1,1,1,1]]', JSON.stringify(r));
     await shot('f03-attendance');
+    // حضور المعلمين: لا يوجد زر هروب
+    await page.locator('.seg:visible button', { hasText: 'المعلمين' }).click();
+    assert(!(await page.locator('button:has-text("هروب"):visible').count()), 'no escape for teachers');
+    await page.locator('.seg:visible button', { hasText: 'الطلاب' }).click();
   });
 
   await step('إعادة الفتح: من الذاكرة المحلية ثم مزامنة بلا تغييرات', async () => {
@@ -129,6 +158,24 @@ function del(url) {
     await synced();
     const s = await app(() => { const a = document.body._x_dataStack[0]; return { att: a.data.Attendance.length, tt: a.data.Timetable.length, user: a.user.username }; });
     assert(s.att === 1 && s.tt === 192 && s.user === 'admin', JSON.stringify(s));
+  });
+
+  await step('طريقة المزامنة: يدوي لا يجلب عند الفتح', async () => {
+    await tab('الإدارة');
+    await page.locator('button.chip', { hasText: 'الإعدادات' }).click();
+    await page.locator('button', { hasText: 'يدوي فقط' }).click();
+    const before = await app(() => Date.now());
+    await page.reload();
+    await page.waitForFunction(() => document.body._x_dataStack && document.body._x_dataStack[0].data.Students.length === 72, null, { timeout: 3000 });
+    await page.waitForTimeout(1500);
+    const s = await app(() => { const a = document.body._x_dataStack[0]; return { mode: a.syncMode, last: a.lastSync, syncing: a.syncing }; });
+    assert(s.mode === 'manual' && s.last > 0 && s.last < before && !s.syncing, 'no fetch on open: ' + JSON.stringify(s));
+    await page.click('header button:has(.fa-sync)');
+    await page.waitForFunction(b => document.body._x_dataStack[0].lastSync > b, before, { timeout: 15000 });
+    await tab('الإدارة');
+    await page.locator('button.chip', { hasText: 'الإعدادات' }).click();
+    await page.locator('button', { hasText: 'عند فتح التطبيق' }).click();
+    await shot('f04-sync-mode');
   });
 
   await step('بدون إنترنت: الحفظ في الطابور ثم الإرسال عند عودة الاتصال', async () => {
@@ -149,6 +196,36 @@ function del(url) {
     assert(s.n === 0 && s.pend === 0, JSON.stringify(s));
   });
 
+  await step('إضافة طالب', async () => {
+    await tab('الطلاب');
+    await page.locator('button:has(.fa-plus)').first().click();
+    await page.locator('.fixed:visible input[type=text]').first().fill('يوسف محمد أحمد');
+    await page.locator('.fixed:visible input[type=tel]').fill('01098765432');
+    await page.locator('.fixed:visible button', { hasText: /^حفظ$/ }).click();
+    await idle();
+    const st = await app(() => document.body._x_dataStack[0].data.Students.find(s => s.Name === 'يوسف محمد أحمد'));
+    assert(st && st.Guardian_Phone === '01098765432', JSON.stringify(st));
+  });
+
+  await step('امتحان ورصد درجات', async () => {
+    await tab('الدرجات');
+    await page.click('button:has-text("امتحان / تقييم جديد")');
+    const m = page.locator('.fixed:visible');
+    await m.locator('input[type=text]').first().fill('اختبار نوفمبر');
+    await m.locator('select').nth(1).selectOption({ index: 1 });
+    await page.click('button:has-text("حفظ ورصد الدرجات")');
+    await idle();
+    const inputs = page.locator('.fixed:visible input[inputmode=decimal]');
+    await inputs.nth(0).fill('18');
+    await inputs.nth(1).fill('7');
+    await page.locator('.fixed:visible button', { hasText: /^غ$/ }).nth(2).click();
+    await page.click('button:has-text("حفظ الدرجات")');
+    await sent();
+    const sc = await app(() => Object.values(document.body._x_dataStack[0].data.Exams[0]._scores));
+    if (!sc.length) console.log(JSON.stringify(await app(() => document.body._x_dataStack[0].data.Exams.map(e => Object.assign({}, e)))));
+    assert(JSON.stringify(sc.sort()) === JSON.stringify([18, 7, 'غ'].sort()), JSON.stringify(sc));
+  });
+
   await step('تحصيل مصروفات', async () => {
     await tab('المالية');
     await page.locator('table button:has-text("تحصيل")').first().click();
@@ -158,6 +235,63 @@ function del(url) {
     await page.locator('.fixed:visible button', { hasText: /^\s*لا\s*$/ }).click();
     const paid = await app(() => document.body._x_dataStack[0].finStats.collected);
     assert(paid === 1500, 'paid ' + paid);
+  });
+
+  await step('أرشفة: العام الحالي فقط والأقدم عند الطلب', async () => {
+    // سجل قديم يُكتب مباشرة عبر الخادم (كأنه من جهاز آخر)
+    await app(async () => {
+      const a = document.body._x_dataStack[0];
+      const f = await a.fb();
+      const r = await f.call('saveAttendance', { Date: '2023-03-01', Kind: 'طلاب', Class_ID: a.data.Classes[2].ID, Records: {} }, { versions: {}, cache: a.serverData() });
+      if (!r.success) throw new Error(r.error);
+    });
+    await app(() => document.body._x_dataStack[0].fetchData());
+    await page.waitForFunction(() => !document.body._x_dataStack[0].syncing);
+    const has = await app(() => document.body._x_dataStack[0].data.Attendance.some(r => r.Date === '2023-03-01'));
+    assert(!has, 'old record not loaded');
+    await app(() => { document.body._x_dataStack[0].rep.from = '2023-01-01'; });
+    await page.waitForFunction(() => document.body._x_dataStack[0].data.Attendance.some(r => r.Date === '2023-03-01'), null, { timeout: 15000 });
+  });
+
+  let XLSX = null;
+  try { XLSX = require('xlsx'); } catch (e) { try { XLSX = require(path.join(LIBS || '', 'node_modules/xlsx')); } catch (e2) {} }
+  if (XLSX) await step('تنزيل نموذج Excel واستيراده', async () => {
+    await ctx.route('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(require.resolve('xlsx/dist/xlsx.full.min.js')) }));
+    await tab('الإدارة');
+    await page.click('button:has-text("استيراد Excel")');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("نموذج فارغ")')]);
+    const tpl = XLSX.read(fs.readFileSync(await dl.path()), { type: 'buffer' });
+    assert(JSON.stringify(tpl.SheetNames) === JSON.stringify(['تعليمات', 'المواد', 'المعلمين', 'الفصول', 'الطلاب']), tpl.SheetNames.join());
+    const [dl2] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("بالبيانات الحالية")')]);
+    const full = XLSX.read(fs.readFileSync(await dl2.path()), { type: 'buffer' });
+    const stuRows = XLSX.utils.sheet_to_json(full.Sheets['الطلاب']).filter(r => r['اسم الطالب *']);
+    assert(stuRows.length === 73, 'exported students ' + stuRows.length);
+    const wb = XLSX.utils.book_new();
+    const add = (name, aoa) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), name);
+    add('المواد', [['اسم المادة *', 'ملاحظات'], ['فلسفة', ''], ['لغة عربية', 'محدثة']]);
+    add('المعلمين', [['اسم المعلم *', 'التخصص', 'الهاتف', 'أقصى حصص في اليوم'], ['معلم إكسل', 'فلسفة', 1098765432, 4]]);
+    add('الفصول', [['اسم الفصل *', 'الصف / المرحلة', 'الشعبة', 'الغرفة', 'رائد الفصل (اسم المعلم)'], ['رابع أ', 'الصف الرابع', 'أ', 201, 'معلم إكسل']]);
+    add('الطلاب', [['كود الطالب', 'اسم الطالب *', 'الفصل *', 'النوع', 'تاريخ الميلاد', 'هاتف ولي الأمر'],
+      ['', 'سارة إكسل', 'رابع أ', 'بنت', new Date(Date.UTC(2016, 4, 7)), '01155556666'],
+      ['1', 'طالب منقول', 'رابع أ', '', '', ''],
+      ['', 'خطأ', 'فصل مجهول', '', '', '']]);
+    const file = path.join(require('os').tmpdir(), 'school-import-test.xlsx');
+    XLSX.writeFile(wb, file);
+    await page.setInputFiles('.fixed:visible input[type=file]', file);
+    await page.waitForSelector('text=راجع ثم استورد');
+    const secs = await app(() => document.body._x_dataStack[0].xls.sections.map(s => [s.key, s.added, s.updated, s.errors.length]));
+    assert(JSON.stringify(secs) === JSON.stringify([['subjects', 1, 1, 0], ['teachers', 1, 0, 0], ['classes', 1, 0, 0], ['students', 1, 1, 1]]), JSON.stringify(secs));
+    await page.click('button:has-text("استيراد 6 صف")');
+    await idle();
+    const r = await app(() => {
+      const a = document.body._x_dataStack[0];
+      const c = a.data.Classes.find(x => x.Name === 'رابع أ');
+      const t = a.data.Teachers.find(x => x.Name === 'معلم إكسل');
+      const s = a.data.Students.find(x => x.Name === 'سارة إكسل');
+      const m = a.data.Students.find(x => String(x.Code) === '1');
+      return { phone: t && t.Phone, home: c && c.Homeroom_Teacher_ID === t.ID, s: s && [s.Gender, s.Birth_Date, s.Guardian_Phone, s.Class_ID === c.ID], moved: m && [m.Name, m.Class_ID === c.ID], show: a.xls.show };
+    });
+    assert(JSON.stringify(r) === JSON.stringify({ phone: '01098765432', home: true, s: ['أنثى', '2016-05-07', '01155556666', true], moved: ['طالب منقول', true], show: false }), JSON.stringify(r));
   });
 
   await step('إضافة حساب معلم', async () => {

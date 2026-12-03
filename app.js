@@ -1,6 +1,4 @@
 /* نظام إدارة المدرسة - منطق الواجهة (Alpine.js) */
-const API_URL_KEY = 'school_api_url';
-const BACKEND_KEY = 'school_backend';
 const FB_CONFIG_KEY = 'school_fb_config';
 const FB_VERSION = '10.14.1';
 const FB_SCRIPTS = ['app', 'auth', 'firestore'].map(m => 'https://www.gstatic.com/firebasejs/' + FB_VERSION + '/firebase-' + m + '-compat.js');
@@ -56,15 +54,15 @@ function parseFbConfig(text) {
   return cfg;
 }
 const fbBackends = {};
-/** تحميل Firebase + محرك التطبيق عند اختيار Firebase فقط (مستخدمو Google Sheets لا يحمّلونه) */
+/** تحميل مكتبات Firebase + منطق التطبيق (engine.js) عند الحاجة */
 function loadFirebaseBackend(config) {
   const key = JSON.stringify(config);
   if (!fbBackends[key]) {
     fbBackends[key] = (async () => {
       if (!window.firebase) { await loadScript(FB_SCRIPTS[0]); await Promise.all(FB_SCRIPTS.slice(1).map(loadScript)); }
+      if (!window.SchoolEngine) await loadScript('engine.js');
       if (!window.SchoolFirebase) await loadScript('firebase-backend.js');
-      const code = await (await fetch('Code.gs', { cache: 'no-cache' })).text();
-      return window.SchoolFirebase.create({ firebase: window.firebase, config, codeSource: code, name: 'school-' + Object.keys(fbBackends).length });
+      return window.SchoolFirebase.create({ firebase: window.firebase, config, engine: window.SchoolEngine, name: 'school-' + Object.keys(fbBackends).length });
     })().catch(e => { delete fbBackends[key]; throw e; });
   }
   return fbBackends[key];
@@ -128,8 +126,7 @@ function schoolApp() {
     isLoggedIn: false,
     user: { username: '', role: '', teacherId: '' },
     token: '',
-    apiUrl: '', backend: 'gas', fbConfig: null,
-    migrateModal: { show: false, url: '', username: '', password: '', status: '' },
+    fbConfig: null,
     currentTab: 'home',
     data: EMPTY_DATA(),
     idx: { att: {}, classDays: {}, teacherAtt: {}, paid: {} },
@@ -137,7 +134,7 @@ function schoolApp() {
     toast: { show: false, message: '', type: 'ok', timer: null },
     confirmBox: { show: false, message: '', fn: null },
     apiModal: false,
-    apiForm: { mode: 'gas', url: '', fbText: '', status: '', ok: false },
+    apiForm: { fbText: '', status: '', ok: false },
     versions: {}, syncing: false, lastSync: 0, cacheTimer: null,
     outbox: [], flushing: false, online: navigator.onLine !== false, since: '',
     syncMode: 'open',
@@ -188,10 +185,7 @@ function schoolApp() {
 
     /* ================= التهيئة ================= */
     init() {
-      this.apiUrl = this.storageGet(API_URL_KEY) || '';
-      this.backend = this.storageGet(BACKEND_KEY) === 'firebase' ? 'firebase' : 'gas';
       this.fbConfig = parseFbConfig(this.storageGet(FB_CONFIG_KEY));
-      this.apiForm.url = this.apiUrl;
       const t = this.today();
       this.attForm.date = t;
       this.rep.day = t;
@@ -258,45 +252,29 @@ function schoolApp() {
       return 'https://wa.me/' + p + (text ? '?text=' + encodeURIComponent(text) : '');
     },
 
-    /* ================= الاتصال بالسكريبت ================= */
-    get isFirebase() { return this.backend === 'firebase'; },
-    get connected() { return this.isFirebase ? !!this.fbConfig : !!this.apiUrl; },
-    get connId() { return this.isFirebase ? 'fb:' + (this.fbConfig ? this.fbConfig.projectId : '') : this.apiUrl; },
-    get connLabel() { return this.isFirebase ? 'Firebase: ' + (this.fbConfig ? this.fbConfig.projectId : '—') : (this.apiUrl || '—'); },
+    /* ================= الاتصال بـ Firebase ================= */
+    get connected() { return !!this.fbConfig; },
+    get connId() { return 'fb:' + (this.fbConfig ? this.fbConfig.projectId : ''); },
+    get connLabel() { return 'Firebase: ' + (this.fbConfig ? this.fbConfig.projectId : '—'); },
     fb() { return loadFirebaseBackend(this.fbConfig); },
     /** البيانات كما هي على الخادم (بدون العمليات التي تنتظر الإرسال) — يعتمد عليها محرك Firebase */
     serverData() {
       const out = {};
-      Object.keys(this.data).forEach(n => { const a = this.data[n]; out[n] = a.some(r => r && r._pending) ? a.filter(r => !r._pending) : a; });
+      // السجل المعدّل محلياً ينوب عنه أصله كما على الخادم (_orig)، والجديد كلياً لا يُرسل
+      Object.keys(this.data).forEach(n => { const a = this.data[n]; out[n] = a.some(r => r && r._pending) ? a.map(r => (r && r._pending ? r._orig : r)).filter(Boolean) : a; });
       return out;
     },
-    async callApi(action, data = {}, url, requestId) {
-      if (this.isFirebase && !url) {
-        if (!this.fbConfig) { this.notify('اضبط إعدادات Firebase من إعدادات الاتصال أولاً', 'error'); return { success: false, error: 'no url' }; }
-        let json;
-        try {
-          const fb = await this.fb();
-          json = await fb.call(action, data, { versions: this.versions, since: this.since, requestId, cache: this.serverData() });
-        } catch (e) {
-          return { success: false, network: true, error: 'فشل الاتصال بـ Firebase. تأكد من الإنترنت.' };
-        }
-        if (json && json.authError) { this.notify(json.error, 'error'); this.logout(true); }
-        return json;
-      }
-      const target = url || this.apiUrl;
-      if (!target) { this.notify('اضبط رابط Google Apps Script من إعدادات الاتصال أولاً', 'error'); return { success: false, error: 'no url' }; }
+    async callApi(action, data = {}, requestId) {
+      if (!this.fbConfig) { this.notify('اضبط إعدادات Firebase من إعدادات الاتصال أولاً', 'error'); return { success: false, error: 'no url' }; }
+      let json;
       try {
-        const res = await fetch(target, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action, data, token: this.token, versions: this.versions, since: this.since, requestId })
-        });
-        const json = await res.json();
-        if (json && json.authError) { this.notify(json.error, 'error'); this.logout(true); }
-        return json;
+        const fb = await this.fb();
+        json = await fb.call(action, data, { versions: this.versions, since: this.since, requestId, cache: this.serverData() });
       } catch (e) {
-        return { success: false, network: true, error: 'فشل الاتصال بالخادم. تأكد من الرابط والإنترنت.' };
+        return { success: false, network: true, error: 'فشل الاتصال بـ Firebase. تأكد من الإنترنت.' };
       }
+      if (json && json.authError) { this.notify(json.error, 'error'); this.logout(true); }
+      return json;
     },
     async run(action, payload, okMsg) {
       if (QUEUED[action] && (action !== 'saveExam' || payload.ID)) return this.enqueue(action, payload, okMsg);
@@ -311,51 +289,29 @@ function schoolApp() {
       if (res && !res.authError && res.error !== 'no url') this.notify(res.error || 'حدث خطأ', 'error');
       return false;
     },
-    validUrl(u) { return /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec\/?$/.test(String(u || '').trim()); },
     openApiModal() {
-      this.apiForm = { mode: this.backend, url: this.apiUrl, fbText: this.fbConfig ? JSON.stringify(this.fbConfig, null, 1) : '', status: '', ok: false };
+      this.apiForm = { fbText: this.fbConfig ? JSON.stringify(this.fbConfig, null, 1) : '', status: '', ok: false };
       this.apiModal = true;
     },
     saveApiUrl() {
-      if (this.apiForm.mode === 'firebase') {
-        const cfg = parseFbConfig(this.apiForm.fbText);
-        if (!cfg) { this.apiForm.status = 'الصق إعدادات Firebase (firebaseConfig) كما تظهر في Firebase Console'; this.apiForm.ok = false; return false; }
-        const changed = !this.isFirebase || !this.fbConfig || this.fbConfig.projectId !== cfg.projectId || this.fbConfig.apiKey !== cfg.apiKey;
-        if (changed && this.isLoggedIn) this.logout(true);
-        this.fbConfig = cfg; this.backend = 'firebase';
-        this.storageSet(FB_CONFIG_KEY, JSON.stringify(cfg)); this.storageSet(BACKEND_KEY, 'firebase');
-        this.apiForm.status = 'تم الحفظ'; this.apiForm.ok = true;
-        this.notify('تم حفظ إعدادات Firebase');
-        return true;
-      }
-      const u = String(this.apiForm.url || '').trim();
-      if (!this.validUrl(u)) { this.apiForm.status = 'الرابط غير صحيح. يجب أن يكون بالشكل: https://script.google.com/macros/s/.../exec'; this.apiForm.ok = false; return false; }
-      const changed = u !== this.apiUrl || this.isFirebase;
+      const cfg = parseFbConfig(this.apiForm.fbText);
+      if (!cfg) { this.apiForm.status = 'الصق إعدادات Firebase (firebaseConfig) كما تظهر في Firebase Console'; this.apiForm.ok = false; return false; }
+      const changed = !this.fbConfig || this.fbConfig.projectId !== cfg.projectId || this.fbConfig.apiKey !== cfg.apiKey;
       if (changed && this.isLoggedIn) this.logout(true);
-      this.apiUrl = u; this.storageSet(API_URL_KEY, u);
-      this.backend = 'gas'; this.storageSet(BACKEND_KEY, 'gas');
-      this.apiForm.status = 'تم حفظ الرابط'; this.apiForm.ok = true;
-      this.notify('تم حفظ رابط السكريبت');
-      if (changed && this.isLoggedIn) { this.notify('تم تغيير الرابط، سجّل الدخول مرة أخرى'); this.logout(); }
+      this.fbConfig = cfg;
+      this.storageSet(FB_CONFIG_KEY, JSON.stringify(cfg));
+      this.apiForm.status = 'تم الحفظ'; this.apiForm.ok = true;
+      this.notify('تم حفظ إعدادات Firebase');
       return true;
     },
     async testApi() {
-      if (this.apiForm.mode === 'firebase') {
-        const cfg = parseFbConfig(this.apiForm.fbText);
-        if (!cfg) { this.apiForm.status = 'إعدادات Firebase غير صحيحة'; this.apiForm.ok = false; return; }
-        this.apiForm.status = 'جاري الاختبار...'; this.apiForm.ok = true;
-        let res;
-        try { res = await (await loadFirebaseBackend(cfg)).call('ping', {}); } catch (e) { res = { success: false, error: e.message }; }
-        this.apiForm.ok = !!(res && res.success);
-        this.apiForm.status = this.apiForm.ok ? 'تم الاتصال بنجاح ✓' : ('فشل الاتصال: ' + (res && res.error || '') + ' — تأكد من إنشاء Firestore ونشر قواعد الأمان');
-        return;
-      }
-      const u = String(this.apiForm.url || '').trim();
-      if (!this.validUrl(u)) { this.apiForm.status = 'الرابط غير صحيح'; this.apiForm.ok = false; return; }
+      const cfg = parseFbConfig(this.apiForm.fbText);
+      if (!cfg) { this.apiForm.status = 'إعدادات Firebase غير صحيحة'; this.apiForm.ok = false; return; }
       this.apiForm.status = 'جاري الاختبار...'; this.apiForm.ok = true;
-      const res = await this.callApi('ping', {}, u);
+      let res;
+      try { res = await (await loadFirebaseBackend(cfg)).call('ping', {}); } catch (e) { res = { success: false, error: e.message }; }
       this.apiForm.ok = !!(res && res.success);
-      this.apiForm.status = this.apiForm.ok ? 'تم الاتصال بنجاح ✓' : ('فشل الاتصال: ' + (res && res.error || ''));
+      this.apiForm.status = this.apiForm.ok ? 'تم الاتصال بنجاح ✓' : ('فشل الاتصال: ' + (res && res.error || '') + ' — تأكد من إنشاء Firestore ونشر قواعد الأمان');
     },
 
     /* ================= الدخول ================= */
@@ -373,7 +329,7 @@ function schoolApp() {
         this.fetchData();
         if (action === 'setup') this.notify('تم إنشاء حساب المدير');
       } else if (res && res.needsSetup) {
-        // Firebase أول مرة: لا يوجد مستخدمون بعد ← البيانات المدخلة تصبح حساب المدير
+        // أول مرة: لا يوجد مستخدمون بعد ← البيانات المدخلة تصبح حساب المدير
         this.confirmBox = { show: true, ok: true, icon: 'fa-user-shield', message: 'قاعدة البيانات جديدة ولا يوجد حساب مدير بعد. إنشاء حساب مدير باسم "' + this.loginForm.username + '" وكلمة المرور المدخلة؟', fn: () => this.login('setup') };
       } else {
         this.notify(res && res.error || 'خطأ في تسجيل الدخول', 'error');
@@ -385,7 +341,7 @@ function schoolApp() {
         return;
       }
       if (this.user.username) { idb.del(this.cacheKey()); idb.del(this.outboxKey()); }
-      if (this.isFirebase && this.fbConfig) this.fb().then(f => f.logout()).catch(() => {});
+      if (this.fbConfig) this.fb().then(f => f.logout()).catch(() => {});
       this.outbox = []; this.since = '';
       this.storageRemove(SESSION_KEY);
       this.isLoggedIn = false; this.token = ''; this.user = { username: '', role: '', teacherId: '' };
@@ -456,7 +412,7 @@ function schoolApp() {
         if (c.deleted && c.deleted.length) { const del = new Set(c.deleted.map(String)); arr = arr.filter(r => !del.has(String(r[key]))); }
         this.data[n] = arr;
       });
-      // نعتمد إصدارات الشيتات التي وصلتنا فقط؛ غيرها يُجلب في المزامنة القادمة
+      // نعتمد إصدارات الجداول التي وصلتنا فقط؛ غيرها يُجلب في المزامنة القادمة
       const v = Object.assign({}, this.versions);
       names.forEach(n => { if (res.versions && res.versions[n] !== undefined) v[n] = res.versions[n]; });
       this.versions = v;
@@ -464,36 +420,6 @@ function schoolApp() {
       this.afterData(names, false);
       this.saveCache();
     },
-    /* ---- نقل البيانات من Google Sheets إلى Firebase ---- */
-    openMigrate() { this.migrateModal = { show: true, url: this.apiUrl, username: 'admin', password: '', status: '' }; },
-    async migrateFromSheets() {
-      const m = this.migrateModal;
-      if (!this.validUrl(m.url)) { m.status = 'رابط Google Apps Script غير صحيح'; return; }
-      const post = async (action, data, token) => {
-        const r = await fetch(m.url.trim(), { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, data, token }) });
-        return r.json();
-      };
-      try {
-        m.status = 'جاري تسجيل الدخول في Google Sheets...';
-        const l = await post('login', { username: m.username, password: m.password });
-        if (!l.success) { m.status = l.error || 'فشل تسجيل الدخول'; return; }
-        m.status = 'جاري قراءة البيانات...';
-        const d = await post('getData', { force: true }, l.token);
-        if (!d.success) { m.status = d.error || 'تعذر قراءة البيانات'; return; }
-        const n = (d.data.Students || []).length, c = (d.data.Classes || []).length;
-        this.confirmBox = { show: true, message: 'سيتم استبدال بيانات Firebase الحالية بالكامل ببيانات الشيت (' + c + ' فصل، ' + n + ' طالب). المستخدمون لا يُنقلون وتضيفهم من جديد. متابعة؟', fn: async () => {
-          m.status = 'جاري النقل إلى Firebase...';
-          this.loading = true;
-          const res = await this.callApi('importAll', { data: d.data });
-          this.loading = false;
-          if (res && res.success) { m.show = false; this.notify('تم نقل البيانات إلى Firebase'); this.fetchData(true); }
-          else m.status = (res && res.error) || 'فشل النقل';
-        } };
-      } catch (e) {
-        m.status = 'تعذر الاتصال بـ Google Sheets: ' + e.message;
-      }
-    },
-
     /* ---- الحفظ الفوري + طابور الإرسال ---- */
     /** يحفظ على الجهاز فوراً ويضيف العملية للطابور، ثم يرسلها في الخلفية */
     enqueue(action, payload, okMsg) {
@@ -539,6 +465,9 @@ function schoolApp() {
       row._pending = true;
       const arr = this.data[item.sheet].slice();
       const i = arr.findIndex(r => r.ID === row.ID);
+      // نحتفظ بنسخة الخادم الأصلية: يحتاجها منطق الحفظ (مثل تعديل امتحان موجود) وتعود لو رُفض التعديل
+      const orig = i >= 0 ? (arr[i]._pending ? arr[i]._orig : arr[i]) : null;
+      if (orig) row._orig = orig; else delete row._orig;
       if (i >= 0) arr[i] = row; else arr.push(row);
       this.data[item.sheet] = arr;
       return row.ID;
@@ -552,7 +481,7 @@ function schoolApp() {
       try {
         while (this.outbox.length) {
           const item = this.outbox[0];
-          const res = await this.callApi(item.action, item.data, null, item.requestId);
+          const res = await this.callApi(item.action, item.data, item.requestId);
           if (!res || res.network) { this.online = false; break; }
           this.online = true;
           if (res.authError) break;
@@ -565,7 +494,7 @@ function schoolApp() {
             // رفضها الخادم (بيانات غير صحيحة): نلغي الأثر المحلي ونجلب النسخة الصحيحة
             this.notify('لم يُحفظ: ' + (res.error || 'خطأ') , 'error');
             const v = Object.assign({}, this.versions); delete v[item.sheet]; this.versions = v;
-            this.data[item.sheet] = this.data[item.sheet].filter(r => !(r._pending && r.ID === item.id));
+            this.data[item.sheet] = this.data[item.sheet].map(r => (r._pending && r.ID === item.id ? r._orig : r)).filter(Boolean);
             this.reapplyPending(); this.afterData([item.sheet], false); this.saveCache();
           }
         }

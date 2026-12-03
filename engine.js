@@ -1,23 +1,13 @@
 /**
- * نظام إدارة المدرسة - الباك اند (Google Apps Script)
+ * منطق نظام إدارة المدرسة (بدون أي خادم): التحقق، الحسابات، الاستيراد، البيانات التجريبية.
  * ------------------------------------------------------------
- * طريقة التركيب:
- * 1) أنشئ Google Sheet جديد  ->  Extensions  ->  Apps Script
- * 2) امسح الكود الموجود والصق هذا الملف بالكامل ثم احفظ.
- * 3) إنشاء الجداول: من شريط الأدوات اختر الدالة  setup  ثم اضغط Run (▶) ووافق على الصلاحيات.
- *    (أو من الشيت نفسه: قائمة "المدرسة" ← "إنشاء / تحديث الجداول")
- *    ملاحظة: الجداول تُنشأ تلقائياً أيضاً مع أول طلب من التطبيق.
- * 4) Deploy -> New deployment -> Web app
- *      Execute as: Me
- *      Who has access: Anyone
- * 5) انسخ رابط الـ Web app (ينتهي بـ /exec) وضعه في التطبيق من شاشة "إعدادات الاتصال".
- * 6) أول دخول: المستخدم admin وكلمة المرور admin  (غيّرها فوراً من الإعدادات).
- *
- * عند تعديل الكود لاحقاً: Deploy -> Manage deployments -> Edit -> New version (حتى يبقى نفس الرابط).
- * الشيتات والأعمدة الجديدة تُنشأ تلقائياً بدون مسح أي بيانات.
+ * يعمل داخل المتصفح (وفي Node للاختبارات) على نسخة البيانات الموجودة على الجهاز:
+ *   SchoolEngine.run(action, data, user, cache) ← ينفّذ العملية على نسخة في الذاكرة ويرجع ما تغيّر،
+ *   ثم firebase-backend.js يكتب التغييرات في Firestore داخل معاملة واحدة.
+ * كل "جدول" (Sheet) هنا = مجموعة صفوف بأعمدة ثابتة (SHEETS).
  */
-
-const SCHEMA_VERSION = '2';
+(function (root) {
+'use strict';
 
 const SHEETS = {
   Classes:     ['ID', 'Name', 'Grade', 'Section', 'Room', 'Homeroom_Teacher_ID', 'Notes', 'Created_At'],
@@ -31,11 +21,11 @@ const SHEETS = {
   FeePlans:    ['ID', 'Name', 'Grade', 'Amount', 'Notes', 'Created_At'],
   FeePayments: ['ID', 'Date', 'Student_ID', 'Amount', 'Notes', 'User'],
   Expenses:    ['ID', 'Date', 'Description', 'Category', 'Amount', 'Notes', 'User'],
-  Users:       ['Username', 'Password_Hash', 'Role', 'Teacher_ID', 'Created_At'],
+  Users:       ['Username', 'Role', 'Teacher_ID', 'Created_At'],
   Settings:    ['Key', 'Value']
 };
 
-/** أعمدة تُحفظ كنص دائماً (حتى لا يحذف الشيت الصفر من أول رقم الهاتف أو يحوّل التاريخ) */
+/** أعمدة تُحفظ كنص دائماً (حتى لا يضيع الصفر من أول رقم الهاتف أو يتحول التاريخ) */
 const TEXT_COLS = { Date: 1, Birth_Date: 1, Phone: 1, Guardian_Phone: 1, Code: 1, Username: 1, Value: 1, Name: 1, Section: 1, Room: 1, Grade: 1, Key: 1 };
 
 const ROLES = ['admin', 'staff', 'teacher'];
@@ -48,303 +38,105 @@ const PERMS = {
 /** حالات الحضور (الحاضر بدون رمز): هروب = خرج دون إذن أثناء اليوم، إ = خروج بإذن */
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
 const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms'];
-const TOKEN_DAYS = 30;
 
-/* ====================== إنشاء الجداول (تشغيل يدوي) ====================== */
-
-/**
- * شغّل هذه الدالة من محرر Apps Script (اخترها من القائمة ثم Run) لإنشاء كل الجداول.
- * آمنة للتشغيل أكثر من مرة: لا تمسح أي بيانات، فقط تنشئ الناقص وتضيف الأعمدة الجديدة.
- */
-function setup() {
-  PropertiesService.getScriptProperties().deleteProperty('SCHEMA_VERSION');
-  SETUP_OK_ = null; READ_ = {}; TOUCH_ = {};
-  setup_();
-  const ss = ss_();
-  removeDefaultSheet_(ss);
-  const msg = 'تم إنشاء الجداول بنجاح (' + Object.keys(SHEETS).length + ' جدول)\nالشيت: ' + ss.getUrl() + '\nالدخول: admin / admin';
-  Logger.log(msg);
-  return msg;
+/* ---- التاريخ والوقت ---- */
+const TZ_ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) { return 'UTC'; } })();
+function fmtDate_(d, tz, fmt) {
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+    .formatToParts(d).reduce((o, x) => (o[x.type] = x.value, o), {});
+  return fmt.replace('yyyy', p.year).replace('yy', p.year.slice(2)).replace('MM', p.month).replace('dd', p.day).replace('HH', p.hour).replace('mm', p.minute).replace('ss', p.second);
 }
 
-/** قائمة داخل الشيت */
-function onOpen() {
-  SpreadsheetApp.getUi()
-    .createMenu('المدرسة')
-    .addItem('إنشاء / تحديث الجداول', 'setupFromMenu')
-    .addToUi();
-}
-
-/** تعديل يدوي داخل الشيت: نرفع رقم إصدار الشيت حتى تجلبه المتصفحات من جديد */
-function onEdit(e) {
-  try {
-    const name = e && e.range ? e.range.getSheet().getName() : '';
-    if (!SHEETS[name]) return;
-    const props = PropertiesService.getScriptProperties();
-    const stored = parseJson_(props.getProperty('VERSIONS'), {});
-    stored[name] = Date.now();
-    props.setProperty('VERSIONS', JSON.stringify(stored));
-    if (name === 'Users') CacheService.getScriptCache().removeAll(readSheetRaw_('Users').map(u => 'u:' + u.Username));
-  } catch (err) {}
-}
-
-function setupFromMenu() {
-  SpreadsheetApp.getUi().alert(setup());
-}
-
-function removeDefaultSheet_(ss) {
-  ss.getSheets().forEach(sh => {
-    const name = sh.getName();
-    if (SHEETS[name]) return;
-    if (['Sheet1', 'ورقة1', 'ورقة 1', 'الورقة1'].indexOf(name) >= 0 && sh.getLastRow() === 0 && ss.getSheets().length > 1) {
-      ss.deleteSheet(sh);
-    }
-  });
-}
-
-/* ====================== نقاط الدخول ====================== */
-
-function doGet(e) {
-  return json_({ success: true, app: 'school-manager', message: 'الخادم يعمل. استخدم POST للتعامل مع التطبيق.' });
-}
-
-function doPost(e) {
-  let req;
-  try {
-    req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-  } catch (err) {
-    return json_({ success: false, error: 'طلب غير صالح' });
-  }
-  return json_(handle_(req));
-}
-
-/** عمليات القراءة لا تحتاج قفلاً، فلا يقف المستخدمون في طابور خلف بعضهم */
-const READ_ACTIONS = { ping: 1, login: 1, getData: 1, getAllData: 1 };
-
-function handle_(req) {
-  const action = req.action;
-  const data = req.data || {};
-  READ_ = {}; TOUCH_ = {}; VERSIONS_ = null; SETUP_OK_ = null;
-  SINCE_ = /^\d{4}-\d{2}-\d{2}$/.test(String(req.since || '')) ? String(req.since) : '';
-
-  let lock = null;
-  if (!READ_ACTIONS[action] || !setupDone_()) {
-    lock = LockService.getScriptLock();
-    try {
-      lock.waitLock(20000);
-    } catch (err) {
-      return { success: false, error: 'الخادم مشغول، حاول مرة أخرى' };
-    }
-  }
-
-  let user = null, before = null;
-  try {
-    setup_();
-
-    if (action === 'ping') return { success: true, message: 'تم الاتصال بنجاح', time: new Date().toISOString() };
-    if (action === 'login') return login_(data);
-
-    user = verifyToken_(req.token);
-    if (!user) return { success: false, error: 'انتهت الجلسة، سجّل الدخول مرة أخرى', authError: true };
-    before = Object.assign({}, versions_());
-
-    const handlers = {
-      getData:          () => getData_(user, data.versions, data.force),
-      getAllData:       () => getAllData_(user),
-      // الفصول والمواد والمعلمين
-      saveClass:        () => saveClass_(data),
-      deleteClass:      () => deleteClass_(data),
-      saveSubject:      () => saveSubject_(data),
-      deleteSubject:    () => deleteSubject_(data),
-      saveTeacher:      () => saveTeacher_(data),
-      deleteTeacher:    () => deleteTeacher_(data),
-      // الطلاب
-      saveStudent:      () => saveStudent_(data),
-      importStudents:   () => importStudents_(data),
-      bulkImport:       () => bulkImport_(data, user),
-      deleteStudent:    () => deleteStudent_(data),
-      // خطة الحصص والجدول
-      saveAssignment:   () => saveAssignment_(data),
-      deleteAssignment: () => deleteById_('Assignments', data.id),
-      saveTimetable:    () => saveTimetable_(data),
-      // الحضور والغياب
-      saveAttendance:   () => saveAttendance_(data, user),
-      deleteAttendance: () => deleteById_('Attendance', data.id),
-      // الامتحانات والدرجات
-      saveExam:         () => saveExam_(data, user),
-      deleteExam:       () => deleteById_('Exams', data.id),
-      // المالية
-      saveFeePlan:      () => saveFeePlan_(data),
-      deleteFeePlan:    () => deleteById_('FeePlans', data.id),
-      saveFeePayment:   () => saveFeePayment_(data, user),
-      deleteFeePayment: () => deleteById_('FeePayments', data.id),
-      saveExpense:      () => saveExpense_(data, user),
-      deleteExpense:    () => deleteById_('Expenses', data.id),
-      // الإعدادات والمستخدمين
-      saveSettings:     () => saveSettings_(data),
-      addUser:          () => addUser_(data),
-      deleteUser:       () => deleteUser_(data, user),
-      resetPassword:    () => resetPassword_(data),
-      changePassword:   () => changePassword_(data, user),
-      loadDemoData:     () => loadDemoData_()
-    };
-
-    const fn = handlers[action];
-    if (!fn) return { success: false, error: 'إجراء غير معروف: ' + action };
-    if (user.role !== 'admin' && (PERMS[user.role] || []).indexOf(action) < 0 && !READ_ACTIONS[action]) {
-      return { success: false, error: 'ليس لديك صلاحية لهذه العملية' };
-    }
-    // منع تكرار نفس العملية (إعادة الإرسال من طابور الجهاز بعد انقطاع النت)
-    const rid = /^[A-Za-z0-9_-]{8,64}$/.test(String(req.requestId || '')) && !READ_ACTIONS[action] ? 'rq:' + user.username + ':' + req.requestId : '';
-    if (rid && CacheService.getScriptCache().get(rid)) {
-      const prev = parseJson_(CacheService.getScriptCache().get(rid), {});
-      return Object.assign({ success: true, duplicate: true }, prev, { changes: {}, versions: versions_() });
-    }
-    const result = fn();
-    if (rid && result && result.success) CacheService.getScriptCache().put(rid, JSON.stringify({ id: result.id }), 21600);
-    // نرجع للمتصفح ما تغيّر فقط بدل إعادة تحميل كل البيانات
-    if (Object.keys(TOUCH_).length) {
-      const versions = bumpVersions_();
-      result.changes = collectChanges_(user, req.versions, before);
-      result.versions = versions;
-    }
-    return result;
-  } catch (err) {
-    if (Object.keys(TOUCH_).length) bumpVersions_();
-    return { success: false, error: String(err.message || err) };
-  } finally {
-    if (lock) lock.releaseLock();
-  }
-}
-
-/* ====================== أدوات عامة ====================== */
-
-function json_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
-}
-
-/**
- * الشيت المستخدم كقاعدة بيانات:
- * - لو السكريبت مربوط بشيت (Extensions -> Apps Script) يستخدم نفس الشيت.
- * - لو السكريبت مستقل (script.google.com) ينشئ شيت جديد مرة واحدة ويحفظ رقمه.
- */
-let SS_CACHE_ = null;
-function ss_() {
-  if (SS_CACHE_) return SS_CACHE_;
-  let ss = null;
-  try { ss = SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { ss = null; }
-  if (!ss) {
-    const props = PropertiesService.getScriptProperties();
-    const id = props.getProperty('SPREADSHEET_ID');
-    if (id) {
-      ss = SpreadsheetApp.openById(id);
-    } else {
-      ss = SpreadsheetApp.create('إدارة المدرسة - قاعدة البيانات');
-      props.setProperty('SPREADSHEET_ID', ss.getId());
-    }
-  }
-  SS_CACHE_ = ss;
-  return ss;
-}
-
-function sheet_(name) {
-  return ss_().getSheetByName(name);
-}
-
-function headers_(name) {
-  const sh = sheet_(name);
-  return sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
-}
-
-function toCell_(h, v) {
-  if (v === undefined || v === null) return '';
-  if (TEXT_COLS[h] && typeof v === 'string' && v !== '' && /^[\d\s+\-\/.:]+$/.test(v)) return "'" + v;
-  return v;
-}
-
-/* ---- ذاكرة الطلب الواحد: كل شيت يُقرأ مرة واحدة، وأي كتابة تُلغي نسخته ---- */
-let READ_ = {};
-/** ما تغيّر في هذا الطلب: { شيت: { ids: {}, deleted: {}, full: bool } } */
+/* ---- ما تغيّر في العملية الحالية: { جدول: { ids: {}, deleted: {}, full: bool } } ---- */
 let TOUCH_ = {};
 const KEY_COLS = { Users: 'Username', Settings: 'Key' };
 const FULL_SHEETS = { Timetable: 1, Users: 1 };
-/** شيتات بتاريخ: المتصفح يحمّل منها العام الحالي فقط (من تاريخ since)، والأقدم عند الطلب */
+/** جداول بتاريخ: الجهاز يحمّل منها العام الحالي فقط (من تاريخ since)، والأقدم عند الطلب */
 const DATED_SHEETS = { Attendance: 1, Exams: 1, FeePayments: 1, Expenses: 1 };
-let SINCE_ = '';
 
 function touch_(name, ids, deleted) {
   const t = TOUCH_[name] = TOUCH_[name] || { ids: {}, deleted: {}, full: !!FULL_SHEETS[name] };
   (ids || []).forEach(id => { if (id !== '' && id !== undefined) t.ids[String(id)] = 1; });
   (deleted || []).forEach(id => { t.deleted[String(id)] = 1; });
   if (!ids && !deleted) t.full = true;
-  delete READ_[name];
 }
 
-function readSheet_(name) {
-  if (!READ_[name]) READ_[name] = readSheetRaw_(name);
-  return READ_[name];
-}
 
-function readSheetRaw_(name) {
-  const values = sheet_(name).getDataRange().getValues();
-  if (values.length < 2) return [];
-  const headers = values[0];
-  return values.slice(1).map((row, i) => {
-    const obj = { _row: i + 2 };
-    headers.forEach((h, j) => {
-      if (!h) return;
-      const v = cellValue_(h, row[j]);
-      obj[h] = v instanceof Date ? v.toISOString() : v;
-    });
-    return obj;
-  });
-}
-
-/** تحويل قيمة خلية للقراءة: التواريخ في الأعمدة النصية تصبح yyyy-MM-dd، وباقي التواريخ تبقى Date */
-function cellValue_(h, v) {
-  if (v instanceof Date) return TEXT_COLS[h] ? dateKey_(v) : v;
-  if (TEXT_COLS[h] && typeof v === 'string' && v.charAt(0) === "'") return v.slice(1);
+/* ---- التخزين في الذاكرة (نسخة من بيانات الجهاز لكل عملية) ---- */
+let MEM_ = {}, BASE_ = {}, DEL_ = {};
+function fbVal_(h, v) {
+  if (v === undefined || v === null) return '';
+  if (v instanceof Date) return TEXT_COLS[h] ? dateKey_(v) : v.toISOString();
   if (TEXT_COLS[h] && typeof v === 'number') return String(v);
   return v;
 }
-
-function appendObj_(name, obj) {
-  appendRows_(name, [obj]);
+function fbNorm_(name, obj) {
+  const o = {};
+  SHEETS[name].forEach(h => { o[h] = fbVal_(h, obj[h]); });
+  return o;
 }
-
+function fbKey_(name) { return KEY_COLS[name] || 'ID'; }
+function fbBegin_(cache) {
+  TOUCH_ = {}; MEM_ = {}; BASE_ = {}; DEL_ = {};
+  Object.keys(SHEETS).forEach(n => {
+    MEM_[n] = (cache[n] || []).map(r => fbNorm_(n, r));
+    const key = fbKey_(n);
+    BASE_[n] = {};
+    MEM_[n].forEach(r => { BASE_[n][String(r[key])] = Object.assign({}, r); });
+  });
+}
+function readSheet_(name) { return MEM_[name].map((r, i) => Object.assign({ _row: i + 2 }, r)); }
+function appendObj_(name, obj) { appendRows_(name, [obj]); }
 function appendRows_(name, objs) {
   if (!objs.length) return;
-  const headers = headers_(name);
-  const sh = sheet_(name);
-  const start = sh.getLastRow() + 1;
-  sh.getRange(start, 1, objs.length, headers.length).setValues(objs.map(o => headers.map(h => toCell_(h, o[h]))));
-  const key = KEY_COLS[name] || 'ID';
+  const key = fbKey_(name);
+  objs.forEach(o => MEM_[name].push(fbNorm_(name, o)));
   touch_(name, objs.map(o => o[key]));
 }
-
 function updateRow_(name, rowNum, obj) {
-  const headers = headers_(name);
-  const range = sheet_(name).getRange(rowNum, 1, 1, headers.length);
-  const current = range.getValues()[0];
-  range.setValues([headers.map((h, j) => toCell_(h, obj[h] === undefined ? current[j] : obj[h]))]);
-  const k = headers.indexOf(KEY_COLS[name] || 'ID');
-  touch_(name, [k >= 0 ? cellValue_(headers[k], current[k]) : '']);
+  const r = MEM_[name][rowNum - 2];
+  if (!r) throw new Error('السجل غير موجود');
+  Object.keys(obj).forEach(k => { if (SHEETS[name].indexOf(k) >= 0) r[k] = fbVal_(k, obj[k]); });
+  touch_(name, [r[fbKey_(name)]]);
 }
-
-/** استبدال كل صفوف الشيت (للجدول الدراسي) */
 function writeAll_(name, objs) {
-  const sh = sheet_(name);
-  const headers = headers_(name);
-  const last = sh.getLastRow();
-  if (last > 1) sh.getRange(2, 1, last - 1, Math.max(sh.getLastColumn(), headers.length)).clearContent();
-  if (objs.length) sh.getRange(2, 1, objs.length, headers.length).setValues(objs.map(o => headers.map(h => toCell_(h, o[h]))));
+  MEM_[name] = objs.map(o => fbNorm_(name, o));
   touch_(name);
 }
-
 function deleteRow_(name, row) {
-  sheet_(name).deleteRow(row._row);
-  touch_(name, [], [row[KEY_COLS[name] || 'ID']]);
+  const key = fbKey_(name), id = String(row[key]);
+  const i = MEM_[name].findIndex(r => String(r[key]) === id);
+  if (i >= 0) { (DEL_[name] = DEL_[name] || {})[id] = MEM_[name][i]; MEM_[name].splice(i, 1); }
+  touch_(name, [], [id]);
 }
+function newId_(prefix) {
+  return prefix + '-' + fmtDate_(new Date(), 'UTC', 'yyMMddHHmmss') + '-' + Math.random().toString(36).slice(2, 8).toUpperCase();
+}
+const FB_ACTIONS_ = {
+  saveClass: d => saveClass_(d), deleteClass: d => deleteClass_(d),
+  saveSubject: d => saveSubject_(d), deleteSubject: d => deleteSubject_(d),
+  saveTeacher: d => saveTeacher_(d), deleteTeacher: d => deleteTeacher_(d),
+  saveStudent: d => saveStudent_(d), importStudents: d => importStudents_(d),
+  bulkImport: (d, u) => bulkImport_(d, u), deleteStudent: d => deleteStudent_(d),
+  saveAssignment: d => saveAssignment_(d), deleteAssignment: d => deleteById_('Assignments', d.id),
+  saveTimetable: d => saveTimetable_(d),
+  saveAttendance: (d, u) => saveAttendance_(d, u), deleteAttendance: d => deleteById_('Attendance', d.id),
+  saveExam: (d, u) => saveExam_(d, u), deleteExam: d => deleteById_('Exams', d.id),
+  saveFeePlan: d => saveFeePlan_(d), deleteFeePlan: d => deleteById_('FeePlans', d.id),
+  saveFeePayment: (d, u) => saveFeePayment_(d, u), deleteFeePayment: d => deleteById_('FeePayments', d.id),
+  saveExpense: (d, u) => saveExpense_(d, u), deleteExpense: d => deleteById_('Expenses', d.id),
+  saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_()
+};
+function fbRun_(action, data, user, cache) {
+  const fn = FB_ACTIONS_[action];
+  if (!fn) throw new Error('إجراء غير معروف: ' + action);
+  if (user.role !== 'admin' && (PERMS[user.role] || []).indexOf(action) < 0) throw new Error('ليس لديك صلاحية لهذه العملية');
+  fbBegin_(cache || {});
+  const result = fn(data || {}, user);
+  return { result: result, touched: TOUCH_, mem: MEM_, base: BASE_, del: DEL_ };
+}
+
+/* ====================== أدوات عامة ====================== */
 
 function findById_(name, id, key) {
   key = key || 'ID';
@@ -356,10 +148,6 @@ function deleteById_(name, id) {
   if (!row) throw new Error('السجل غير موجود');
   deleteRow_(name, row);
   return { success: true };
-}
-
-function newId_(prefix) {
-  return prefix + '-' + Utilities.formatDate(new Date(), 'GMT', 'yyMMddHHmmss') + '-' + Math.floor(Math.random() * 9000 + 1000);
 }
 
 function num_(v) {
@@ -376,7 +164,7 @@ function dateKey_(v) {
   if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v)) return v.slice(0, 10);
   const d = v instanceof Date ? v : new Date(v);
   if (isNaN(d.getTime())) throw new Error('تاريخ غير صالح');
-  return Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  return fmtDate_(d, TZ_, 'yyyy-MM-dd');
 }
 
 function parseJson_(v, def) {
@@ -389,243 +177,9 @@ function requireField_(v, msg) {
   return clean_(v);
 }
 
-/* ====================== التهيئة ====================== */
-
-let SETUP_OK_ = null;
-function setupDone_() {
-  if (SETUP_OK_ === null) {
-    const props = PropertiesService.getScriptProperties();
-    SETUP_OK_ = !!props.getProperty('TOKEN_SECRET') && props.getProperty('SCHEMA_VERSION') === SCHEMA_VERSION && Object.keys(SHEETS).every(n => ss_().getSheetByName(n));
-  }
-  return SETUP_OK_;
-}
-
-function setup_() {
-  if (setupDone_()) return;
-  const props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('TOKEN_SECRET')) {
-    props.setProperty('TOKEN_SECRET', Utilities.getUuid() + Utilities.getUuid());
-  }
-  const ss = ss_();
-
-  Object.keys(SHEETS).forEach(name => {
-    let sh = ss.getSheetByName(name);
-    if (!sh) {
-      sh = ss.insertSheet(name);
-      sh.getRange(1, 1, 1, SHEETS[name].length).setValues([SHEETS[name]]).setFontWeight('bold');
-      sh.setFrozenRows(1);
-      return;
-    }
-    const existing = sh.getLastColumn() > 0 ? sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0] : [];
-    const missing = SHEETS[name].filter(h => existing.indexOf(h) < 0);
-    if (missing.length) {
-      sh.getRange(1, existing.length + 1, 1, missing.length).setValues([missing]).setFontWeight('bold');
-    }
-  });
-
-  if (sheet_('Users').getLastRow() < 2) {
-    appendObj_('Users', { Username: 'admin', Password_Hash: hash_('admin'), Role: 'admin', Teacher_ID: '', Created_At: new Date() });
-  }
-  if (sheet_('Settings').getLastRow() < 2) {
-    appendRows_('Settings', [
-      { Key: 'School_Name', Value: 'مدرستي' },
-      { Key: 'Days', Value: JSON.stringify(['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس']) },
-      { Key: 'Periods_Per_Day', Value: '7' },
-      { Key: 'Absence_Alert', Value: '5' },
-      { Key: 'Terms', Value: 'الترم الأول,الترم الثاني' }
-    ]);
-  }
-
-  props.setProperty('SCHEMA_VERSION', SCHEMA_VERSION);
-  SETUP_OK_ = true;
-  bumpAll_();
-}
-
-/* ---- أرقام الإصدارات: كل شيت له رقم يزيد مع كل تعديل، فيجلب المتصفح الشيتات المتغيرة فقط ---- */
-let VERSIONS_ = null;
-function versions_() {
-  if (!VERSIONS_) {
-    const props = PropertiesService.getScriptProperties();
-    let epoch = props.getProperty('VERSION_EPOCH');
-    if (!epoch) { epoch = String(Date.now()); props.setProperty('VERSION_EPOCH', epoch); }
-    const stored = parseJson_(props.getProperty('VERSIONS'), {});
-    VERSIONS_ = {};
-    Object.keys(SHEETS).forEach(n => { VERSIONS_[n] = Number(stored[n]) || Number(epoch); });
-  }
-  return VERSIONS_;
-}
-
-function bumpVersions_() {
-  const props = PropertiesService.getScriptProperties();
-  const stored = parseJson_(props.getProperty('VERSIONS'), {});
-  const v = versions_();
-  const now = Date.now();
-  Object.keys(TOUCH_).forEach(n => { v[n] = Math.max(now, (Number(stored[n]) || v[n]) + 1); stored[n] = v[n]; });
-  props.setProperty('VERSIONS', JSON.stringify(stored));
-  return v;
-}
-
-/** بعد إعادة الإنشاء أو التعديل اليدوي في الشيت: كل المتصفحات تعيد التحميل الكامل */
-function bumpAll_() {
-  PropertiesService.getScriptProperties().setProperty('VERSION_EPOCH', String(Date.now()));
-  PropertiesService.getScriptProperties().deleteProperty('VERSIONS');
-  VERSIONS_ = null;
-}
-
-/** بيانات شيت كما يراها المستخدم (المعلم لا يرى المالية، وكلمات المرور لا تُرسل أبداً) */
-function sheetForUser_(name, user) {
-  if (user.role === 'teacher' && (name === 'FeePlans' || name === 'FeePayments' || name === 'Expenses')) return [];
-  if (name === 'Users') {
-    return user.role === 'admin' ? readSheet_('Users').map(u => ({ Username: String(u.Username), Role: u.Role, Teacher_ID: String(u.Teacher_ID || '') })) : [];
-  }
-  return sinceFilter_(name, strip_(readSheet_(name)));
-}
-
-function sinceFilter_(name, rows) {
-  if (!SINCE_ || !DATED_SHEETS[name]) return rows;
-  return rows.filter(r => { const d = String(r.Date || '').slice(0, 10); return !d || d >= SINCE_; });
-}
-
-/** جلب الشيتات التي تغيّرت فقط عن النسخة الموجودة عند المتصفح */
-function getData_(user, known, force) {
-  const versions = versions_();
-  const data = {};
-  Object.keys(SHEETS).forEach(name => {
-    if (!force && known && String(known[name]) === String(versions[name])) return;
-    data[name] = sheetForUser_(name, user);
-  });
-  return { success: true, me: user, versions: versions, data: data };
-}
-
-/**
- * ما تغيّر بسبب هذا الطلب: الصفوف المعدلة/المحذوفة فقط،
- * أو الشيت كاملاً لو كانت نسخة المتصفح قديمة (عدّله مستخدم آخر).
- */
-function collectChanges_(user, known, before) {
-  const out = {};
-  Object.keys(TOUCH_).forEach(name => {
-    const t = TOUCH_[name];
-    const upToDate = known && before && String(known[name]) === String(before[name]);
-    if (t.full || !upToDate || name === 'Users') { out[name] = { full: sheetForUser_(name, user) }; return; }
-    if (user.role === 'teacher' && (name === 'FeePlans' || name === 'FeePayments' || name === 'Expenses')) return;
-    const key = KEY_COLS[name] || 'ID';
-    const rows = strip_(readSheet_(name).filter(r => t.ids[String(r[key])]));
-    const present = {};
-    rows.forEach(r => { present[String(r[key])] = 1; });
-    out[name] = { rows: rows, deleted: Object.keys(t.deleted).filter(id => !present[id]) };
-  });
-  return out;
-}
-
-/* ====================== المصادقة ====================== */
-
-function hash_(text) {
-  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'school::' + text, Utilities.Charset.UTF_8);
-  return bytes.map(b => ('0' + (b & 0xff).toString(16)).slice(-2)).join('');
-}
-
-function sign_(payload) {
-  const secret = PropertiesService.getScriptProperties().getProperty('TOKEN_SECRET');
-  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(payload, secret));
-}
-
-function makeToken_(username) {
-  const exp = Date.now() + TOKEN_DAYS * 24 * 3600 * 1000;
-  const payload = Utilities.base64EncodeWebSafe(JSON.stringify({ u: username, e: exp }), Utilities.Charset.UTF_8);
-  return payload + '.' + sign_(payload);
-}
-
-function verifyToken_(token) {
-  if (!token || token.indexOf('.') < 0) return null;
-  const parts = token.split('.');
-  if (sign_(parts[0]) !== parts[1]) return null;
-  let data;
-  try {
-    data = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString('UTF-8'));
-  } catch (e) { return null; }
-  if (!data.e || data.e < Date.now()) return null;
-  // بيانات المستخدم في الكاش 10 دقائق بدل قراءة شيت المستخدمين مع كل طلب
-  const cache = CacheService.getScriptCache();
-  const cached = cache.get('u:' + data.u);
-  if (cached) return JSON.parse(cached);
-  const u = findById_('Users', data.u, 'Username');
-  if (!u) return null;
-  const pu = publicUser_(u);
-  cache.put('u:' + data.u, JSON.stringify(pu), 600);
-  return pu;
-}
-
-function uncacheUser_(username) {
-  CacheService.getScriptCache().remove('u:' + String(username));
-}
-
-function publicUser_(u) {
-  return { username: String(u.Username), role: ROLES.indexOf(u.Role) >= 0 ? u.Role : 'staff', teacherId: String(u.Teacher_ID || '') };
-}
-
-function login_(data) {
-  const u = findById_('Users', clean_(data.username), 'Username');
-  if (!u || u.Password_Hash !== hash_(clean_(data.password))) {
-    return { success: false, error: 'اسم المستخدم أو كلمة المرور غير صحيحة' };
-  }
-  return { success: true, user: publicUser_(u), token: makeToken_(String(u.Username)) };
-}
-
-function addUser_(data) {
-  const username = clean_(data.username);
-  const password = clean_(data.password);
-  if (!username || !password) throw new Error('أدخل اسم المستخدم وكلمة المرور');
-  if (password.length < 4) throw new Error('كلمة المرور قصيرة (4 أحرف على الأقل)');
-  if (findById_('Users', username, 'Username')) throw new Error('اسم المستخدم موجود بالفعل');
-  const role = ROLES.indexOf(data.role) >= 0 ? data.role : 'staff';
-  const teacherId = role === 'teacher' ? clean_(data.teacherId) : '';
-  if (role === 'teacher' && !findById_('Teachers', teacherId)) throw new Error('اختر المعلم المرتبط بهذا الحساب');
-  appendObj_('Users', { Username: username, Password_Hash: hash_(password), Role: role, Teacher_ID: teacherId, Created_At: new Date() });
-  return { success: true };
-}
-
-function deleteUser_(data, user) {
-  if (clean_(data.username) === user.username) throw new Error('لا يمكنك حذف حسابك الحالي');
-  const u = findById_('Users', data.username, 'Username');
-  if (!u) throw new Error('المستخدم غير موجود');
-  deleteRow_('Users', u);
-  uncacheUser_(u.Username);
-  return { success: true };
-}
-
-function resetPassword_(data) {
-  const u = findById_('Users', data.username, 'Username');
-  if (!u) throw new Error('المستخدم غير موجود');
-  if (clean_(data.password).length < 4) throw new Error('كلمة المرور قصيرة (4 أحرف على الأقل)');
-  updateRow_('Users', u._row, { Password_Hash: hash_(clean_(data.password)) });
-  return { success: true };
-}
-
-function changePassword_(data, user) {
-  const u = findById_('Users', user.username, 'Username');
-  if (!u || u.Password_Hash !== hash_(clean_(data.oldPassword))) throw new Error('كلمة المرور الحالية غير صحيحة');
-  if (clean_(data.newPassword).length < 4) throw new Error('كلمة المرور الجديدة قصيرة (4 أحرف على الأقل)');
-  updateRow_('Users', u._row, { Password_Hash: hash_(clean_(data.newPassword)) });
-  return { success: true };
-}
-
-/* ====================== جلب البيانات ====================== */
 
 function strip_(rows) {
   return rows.map(r => { const o = Object.assign({}, r); delete o._row; return o; });
-}
-
-function getAllData_(user) {
-  const result = { success: true, me: user };
-  const hidden = user.role === 'teacher' ? { FeePlans: 1, FeePayments: 1, Expenses: 1 } : {};
-  Object.keys(SHEETS).forEach(name => {
-    if (name === 'Users') return;
-    result[name] = hidden[name] ? [] : strip_(readSheet_(name));
-  });
-  result.Users = user.role === 'admin'
-    ? readSheet_('Users').map(u => ({ Username: String(u.Username), Role: u.Role, Teacher_ID: String(u.Teacher_ID || '') }))
-    : [];
-  return result;
 }
 
 /* ====================== الفصول والمواد والمعلمين ====================== */
@@ -887,16 +441,12 @@ function saveExam_(data, user) {
 /* ====================== الاستيراد من Excel ====================== */
 
 /**
- * تحديث الموجود وإضافة الجديد دفعة واحدة (قراءة واحدة + كتابة واحدة للشيت).
+ * تحديث الموجود وإضافة الجديد دفعة واحدة.
  * keys(obj): مفاتيح المطابقة بالترتيب (أول مفتاح موجود هو المعتمد).
  * build(item, existing): الحقول المراد كتابتها (existing = null للجديد).
  */
 function upsert_(name, items, keys, build) {
-  const sh = sheet_(name);
-  const headers = headers_(name);
-  const last = sh.getLastRow();
-  const raw = last > 1 ? sh.getRange(2, 1, last - 1, headers.length).getValues() : [];
-  const all = raw.map(r => { const o = {}; headers.forEach((h, j) => { if (h) o[h] = cellValue_(h, r[j]); }); return o; });
+  const all = readSheet_(name);
   const existingCount = all.length;
   const index = {};
   const register = (o, i) => keys(o).forEach(k => { if (k && index[k] === undefined) index[k] = i; });
@@ -916,10 +466,9 @@ function upsert_(name, items, keys, build) {
       added++;
     }
   });
-  if (updated) {
-    sh.getRange(2, 1, existingCount, headers.length).setValues(all.slice(0, existingCount).map(o => headers.map(h => toCell_(h, o[h]))));
-    touch_(name, Object.keys(changed).map(i => all[i][KEY_COLS[name] || 'ID']));
-  }
+  const key = fbKey_(name);
+  Object.keys(changed).forEach(i => { MEM_[name][i] = fbNorm_(name, all[i]); });
+  if (updated) touch_(name, Object.keys(changed).map(i => all[i][key]));
   appendRows_(name, all.slice(existingCount));
   return { added: added, updated: updated, all: all };
 }
@@ -1166,3 +715,8 @@ function loadDemoData_() {
   ]);
   return { success: true };
 }
+
+const api = { run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_ };
+if (typeof module === 'object' && module.exports) module.exports = api;
+else root.SchoolEngine = api;
+})(typeof self !== 'undefined' ? self : this);

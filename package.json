@@ -4,10 +4,9 @@
   "description": "نظام إدارة المدرسة — أدوات التطوير فقط (التطبيق نفسه لا يحتاج بناء)",
   "scripts": {
     "build:css": "tailwindcss -c tailwind.config.js -i tailwind.src.css -o styles.css --minify",
-    "test": "node tests/scheduler.test.js && node tests/backend.test.js",
-    "test:e2e": "node tests/e2e.js",
+    "test": "node tests/scheduler.test.js && node tests/engine.test.js",
     "test:firebase": "firebase emulators:exec --only firestore,auth --project demo-school \"node tests/firebase.test.js\"",
-    "test:e2e:firebase": "firebase emulators:exec --only firestore,auth --project demo-school \"node tests/e2e-firebase.js\""
+    "test:e2e": "firebase emulators:exec --only firestore,auth --project demo-school \"node tests/e2e-firebase.js\""
   },
   "devDependencies": {
     "firebase": "10.14.1",

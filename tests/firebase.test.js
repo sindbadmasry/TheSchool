@@ -3,15 +3,12 @@
  * التشغيل: npm run test:firebase   (يتطلب Java)
  */
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
 const firebase = require('firebase/compat/app');
 require('firebase/compat/auth');
 require('firebase/compat/firestore');
 firebase.firestore.setLogLevel('silent');
 const SchoolFirebase = require('../firebase-backend.js');
 
-const codeSource = fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8');
 const FS_HOST = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085').split(':');
 const AUTH_URL = 'http://' + (process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099');
 const PROJECT = process.env.GCLOUD_PROJECT || 'demo-school';
@@ -28,7 +25,7 @@ function newApp() {
 /** عميل مبسّط يحاكي ما يفعله app.js: كاش البيانات + الإصدارات + تطبيق التغييرات */
 function client() {
   const app = newApp();
-  const b = SchoolFirebase.create({ firebase, app, codeSource, emulatorAuth: AUTH_URL });
+  const b = SchoolFirebase.create({ firebase, app, emulatorAuth: AUTH_URL });
   const c = {
     b, app, versions: {}, data: {}, since: '',
     call(action, data, requestId) { return b.call(action, data, { versions: c.versions, since: c.since, requestId, cache: c.data }); },
@@ -97,7 +94,7 @@ async function main() {
   });
 
   let cls, st;
-  await step('بيانات تجريبية + منطق Code.gs كما هو', async () => {
+  await step('بيانات تجريبية + منطق engine.js', async () => {
     ok(await A.run('loadDemoData', {}));
     assert.strictEqual(A.data.Students.length, 72);
     assert.strictEqual(A.data.Classes.length, 6);
@@ -292,26 +289,8 @@ async function main() {
     fail(await A.call('deleteClass', { id: cls }), /به طلاب/);
   });
 
-  await step('نقل البيانات من Google Sheets', async () => {
-    const { createGas } = require('./gas-mock');
-    const gas = createGas();
-    const tok = gas.call({ action: 'login', data: { username: 'admin', password: 'admin' } }).token;
-    gas.call({ action: 'loadDemoData', token: tok, data: {} });
-    const sheetData = gas.call({ action: 'getData', token: tok, data: { force: true } }).data;
-    const M = client();
-    ok(await M.call('login', { username: 'admin', password: 'secret1' }));
-    ok(await M.call('importAll', { data: sheetData }));
-    await M.sync(true);
-    assert.strictEqual(M.data.Students.length, sheetData.Students.length);
-    assert.strictEqual(M.data.Classes.length, 6);
-    assert.strictEqual(M.data.Attendance.length, 0);
-    assert.deepStrictEqual(M.data.Users.map(u => u.Username).sort(), ['admin', 'mona'], 'users untouched');
-    await A.sync();
-    assert.strictEqual(A.data.Students.length, sheetData.Students.length, 'other devices see the import');
-    fail(await teacher.call('importAll', { data: sheetData }), /صلاحية/);
-  });
-
   await step('المزامنة بدون تغييرات لا تجلب أي بيانات', async () => {
+    await A.sync();
     const before = await A.sync();
     assert.strictEqual(Object.keys(before.data).length, 0);
   });

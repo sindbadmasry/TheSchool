@@ -1,0 +1,146 @@
+// اختبار منطق التطبيق (engine.js) مباشرة بدون Firebase: node tests/engine.test.js
+const assert = require('assert');
+const E = require('../engine.js');
+
+/** قاعدة بيانات في الذاكرة: العملية الناجحة تُعتمد كلها، والفاشلة لا تغيّر شيئاً (مثل معاملة Firestore) */
+let db = {
+  Settings: [
+    { Key: 'School_Name', Value: 'مدرستي' },
+    { Key: 'Days', Value: JSON.stringify(['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس']) },
+    { Key: 'Periods_Per_Day', Value: '7' }, { Key: 'Absence_Alert', Value: '5' }, { Key: 'Terms', Value: 'الترم الأول,الترم الثاني' }
+  ]
+};
+const run = (user, action, data) => {
+  try {
+    const out = E.run(action, data, user, db);
+    db = JSON.parse(JSON.stringify(out.mem));
+    return Object.assign({ success: true }, out.result, { touched: out.touched });
+  } catch (e) { return { success: false, error: e.message }; }
+};
+const ok = r => { assert(r.success, JSON.stringify(r)); return r; };
+const fail = (r, re) => { assert(!r.success, 'expected failure: ' + JSON.stringify(r)); if (re) assert(re.test(r.error), r.error); };
+const ADMIN = { username: 'admin', role: 'admin', teacherId: '' };
+const STAFF = { username: 's1', role: 'staff', teacherId: '' };
+const A = (action, data) => run(ADMIN, action, data);
+const S = (action, data) => run(STAFF, action, data);
+
+fail(A('notAnAction', {}), /غير معروف/);
+ok(A('loadDemoData'));
+fail(A('loadDemoData'), /فارغة/);
+assert.strictEqual(db.Classes.length, 6); assert.strictEqual(db.Teachers.length, 12); assert.strictEqual(db.Students.length, 72);
+assert(db.Teachers[0].Phone.startsWith('0'), 'teacher phone keeps leading zero');
+assert(db.Students[0].Guardian_Phone.startsWith('011'), 'guardian phone keeps leading zero');
+
+// طالب جديد
+const cls = db.Classes[0].ID;
+ok(A('saveStudent', { Name: 'طالب اختبار', Class_ID: cls, Guardian_Phone: '01001234567', Birth_Date: '2015-03-04' }));
+const st = db.Students.find(s => s.Name === 'طالب اختبار');
+assert.strictEqual(st.Guardian_Phone, '01001234567'); assert.strictEqual(st.Birth_Date, '2015-03-04'); assert.strictEqual(st.Code, '73');
+assert(typeof st.Created_At === 'string' && st.Created_At.includes('T'), 'Created_At as ISO');
+
+// استيراد سريع
+assert.strictEqual(ok(A('importStudents', { Class_ID: cls, rows: [{ Name: 'أ' }, { Name: 'ب', Guardian_Phone: '0122' }, { Name: '' }] })).count, 2);
+
+// الحضور: إنشاء ثم تعديل نفس اليوم (نفس الصف)
+ok(A('saveAttendance', { Date: '2026-11-29', Kind: 'طلاب', Class_ID: cls, Records: { [st.ID]: 'غ', x: 'zz' } }));
+const r2 = ok(A('saveAttendance', { Date: '2026-11-29', Kind: 'طلاب', Class_ID: cls, Records: { [st.ID]: 'ت' } }));
+assert.deepStrictEqual(Object.keys(r2.touched), ['Attendance']);
+let att = db.Attendance.filter(r => r.Class_ID === cls);
+assert.strictEqual(att.length, 1);
+assert.deepStrictEqual(JSON.parse(att[0].Records), { [st.ID]: 'ت' });
+assert.strictEqual(att[0].Late, 1); assert.strictEqual(att[0].Present, 15);
+
+// هروب وخروج بإذن: يُحسبان حضوراً لليوم مع عدّ منفصل، والهروب غير مسموح في حضور المعلمين
+const others = db.Students.filter(s => s.Class_ID === cls && s.ID !== st.ID);
+ok(A('saveAttendance', { Date: '2026-11-28', Kind: 'طلاب', Class_ID: cls, Records: { [st.ID]: 'ه', [others[0].ID]: 'إ', [others[1].ID]: 'غ' } }));
+let a2 = db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls);
+assert.strictEqual(a2.Escaped, 1); assert.strictEqual(a2.Permitted, 1); assert.strictEqual(a2.Absent, 1); assert.strictEqual(a2.Present, 14);
+const tch = db.Teachers.slice(0, 2).map(t => t.ID);
+ok(A('saveAttendance', { Date: '2026-11-28', Kind: 'معلمين', Records: { [tch[0]]: 'ه', [tch[1]]: 'إ' } }));
+a2 = db.Attendance.find(r => r.Kind === 'معلمين' && r.Date === '2026-11-28');
+assert.deepStrictEqual(JSON.parse(a2.Records), { [tch[1]]: 'إ' }); assert.strictEqual(a2.Escaped, 0); assert.strictEqual(a2.Permitted, 1);
+
+// الجدول
+const asg = db.Assignments.filter(a => a.Class_ID === cls);
+ok(A('saveTimetable', { rows: [{ Class_ID: cls, Day: 0, Period: 0, Subject_ID: asg[0].Subject_ID, Teacher_ID: asg[0].Teacher_ID, Assignment_ID: asg[0].ID, Locked: true }] }));
+fail(A('saveTimetable', { rows: [{ Class_ID: cls, Day: 0, Period: 0 }, { Class_ID: cls, Day: 0, Period: 0 }] }), /نفس الوقت/);
+assert.strictEqual(db.Timetable.length, 1); assert.strictEqual(db.Timetable[0].Locked, 'نعم');
+ok(A('saveTimetable', { rows: [] }));
+assert.strictEqual(db.Timetable.length, 0);
+
+// الدرجات
+const ex = ok(A('saveExam', { Name: 'شهر أكتوبر', Class_ID: cls, Subject_ID: asg[0].Subject_ID, Date: '2026-10-30', Max_Score: 20, Pass_Score: 10, Term: 'الترم الأول' }));
+fail(A('saveExam', { ID: ex.id, Name: 'شهر أكتوبر', Class_ID: cls, Subject_ID: asg[0].Subject_ID, Date: '2026-10-30', Max_Score: 20, Pass_Score: 10, Scores: { [st.ID]: 25 } }), /غير صحيحة/);
+ok(A('saveExam', { ID: ex.id, Name: 'شهر أكتوبر', Class_ID: cls, Subject_ID: asg[0].Subject_ID, Date: '2026-10-30', Max_Score: 20, Pass_Score: 10, Scores: { [st.ID]: 17.5, other: 'غ' } }));
+assert.deepStrictEqual(JSON.parse(db.Exams[0].Scores), { [st.ID]: 17.5, other: 'غ' });
+
+// المالية والحذف المحمي
+ok(A('saveFeePayment', { Student_ID: st.ID, Amount: 1000, Date: '2026-11-01' }));
+fail(A('deleteStudent', { id: st.ID }), /مدفوعات/);
+fail(A('deleteClass', { id: cls }), /طلاب/);
+
+// الصلاحيات
+const T = (action, data) => run({ username: 't1', role: 'teacher', teacherId: db.Teachers[0].ID }, action, data);
+ok(T('saveAttendance', { Date: '2026-11-30', Kind: 'طلاب', Class_ID: cls, Records: {} }));
+fail(T('saveAttendance', { Date: '2026-11-30', Kind: 'معلمين', Records: {} }), /للإدارة/);
+fail(T('saveStudent', { Name: 'x', Class_ID: cls }), /صلاحية/);
+fail(T('saveTimetable', { rows: [] }), /صلاحية/);
+ok(S('saveFeePayment', { Student_ID: st.ID, Amount: 50 }));
+fail(S('deleteFeePayment', { id: 'x' }), /صلاحية/);
+
+// الإعدادات
+fail(A('saveSettings', { values: { Periods_Per_Day: 20 } }), /12/);
+ok(A('saveSettings', { values: { Days: ['السبت', 'الأحد'], Periods_Per_Day: '6', School_Name: 'مدرسة النور', Hack: 'x' } }));
+assert.strictEqual(db.Settings.find(s => s.Key === 'Periods_Per_Day').Value, '6');
+assert(!db.Settings.find(s => s.Key === 'Hack'));
+
+// الاستيراد من Excel
+fail(A('bulkImport', {}), /لا يحتوي/);
+fail(A('bulkImport', { students: [{ _row: 4, Name: 'س', Class: 'فصل غير موجود' }] }), /الطلاب - صف 4: الفصل "فصل غير موجود" غير موجود/);
+fail(A('bulkImport', { classes: [{ _row: 2, Name: 'س', Homeroom: 'مجهول' }] }), /رائد الفصل/);
+const imp2 = ok(A('bulkImport', {
+  subjects: [{ _row: 2, Name: 'لغة عربية' }, { _row: 3, Name: 'فلسفة' }, { _row: 4, Name: 'فلسفة' }],
+  teachers: [{ _row: 2, Name: 'معلم جديد', Phone: '01234567890', Max_Per_Day: 5 }, { _row: 3, Name: 'أحمد محمود', Phone: '01111111111' }],
+  classes: [{ _row: 2, Name: 'رابع أ', Grade: 'الصف الرابع', Homeroom: 'معلم جديد' }, { _row: 3, Name: 'الأول أ', Room: '999' }],
+  students: [
+    { _row: 2, Name: 'طالب مستورد', Class: 'رابع أ', Gender: 'بنت', Guardian_Phone: '01022223333', Birth_Date: '2016-01-02' },
+    { _row: 3, Code: '73', Name: 'طالب اختبار معدل', Class: 'رابع أ' },
+    { _row: 4, Name: 'طالب بكود خاص', Code: '2026001', Class: 'الأول أ' }
+  ]
+}));
+assert.deepStrictEqual(imp2.result, { subjects: { added: 1, updated: 1 }, teachers: { added: 1, updated: 1 }, classes: { added: 1, updated: 1 }, students: { added: 2, updated: 1 } });
+const newT = db.Teachers.find(t => t.Name === 'معلم جديد');
+assert.strictEqual(newT.Phone, '01234567890'); assert.strictEqual(Number(newT.Max_Per_Day), 5);
+assert.strictEqual(db.Teachers.find(t => t.Name === 'أحمد محمود').Phone, '01111111111');
+const c4 = db.Classes.find(c => c.Name === 'رابع أ');
+assert.strictEqual(c4.Homeroom_Teacher_ID, newT.ID);
+assert.strictEqual(db.Classes.find(c => c.Name === 'الأول أ').Room, '999');
+const moved = db.Students.find(s => s.Code === '73');
+assert.strictEqual(moved.Name, 'طالب اختبار معدل'); assert.strictEqual(moved.Class_ID, c4.ID);
+assert.strictEqual(moved.Guardian_Phone, '01001234567', 'empty cell keeps old value');
+const ns = db.Students.find(s => s.Name === 'طالب مستورد');
+assert.strictEqual(ns.Gender, 'أنثى'); assert.strictEqual(ns.Guardian_Phone, '01022223333'); assert.strictEqual(ns.Birth_Date, '2016-01-02');
+assert(db.Students.find(s => s.Code === '2026001'));
+fail(S('bulkImport', { subjects: [{ Name: 'x' }] }), /للمدير فقط/);
+ok(S('bulkImport', { students: [{ _row: 2, Name: 'طالب الموظف', Class: 'رابع أ' }] }));
+fail(T('bulkImport', { students: [{ Name: 'x', Class: 'رابع أ' }] }), /صلاحية/);
+// الاستيراد الفاشل لا يكتب شيئاً
+const nSub = db.Subjects.length;
+fail(A('bulkImport', { subjects: [{ _row: 2, Name: 'مادة جزئية' }], teachers: [{ _row: 2, Name: '' }] }), /اسم المعلم/);
+assert.strictEqual(db.Subjects.length, nSub);
+
+// رقم الإيصال من الجهاز: إعادة الإرسال لا تكرر الدفعة
+const pay = { ID: 'RCP-ABC123XYZ', Date: '2026-12-02', Student_ID: st.ID, Amount: 150 };
+const n0 = db.FeePayments.length;
+assert.strictEqual(ok(A('saveFeePayment', pay)).id, 'RCP-ABC123XYZ');
+assert(ok(A('saveFeePayment', pay)).duplicate, 'same receipt id -> duplicate');
+assert.strictEqual(db.FeePayments.length, n0 + 1);
+fail(A('saveFeePayment', Object.assign({}, pay, { ID: 'BAD id' })), /رقم غير صالح/);
+assert.strictEqual(ok(A('saveExpense', { ID: 'EXP-QQ1234', Date: '2026-12-02', Description: 'كهرباء', Amount: 50 })).id, 'EXP-QQ1234');
+assert(ok(A('saveExpense', { ID: 'EXP-QQ1234', Date: '2026-12-02', Description: 'كهرباء', Amount: 50 })).duplicate);
+
+// الحذف يسجّل المحذوف
+const del = ok(A('deleteAttendance', { id: 'ATT-2026-11-28-' + cls }));
+assert.deepStrictEqual(Object.keys(del.touched.Attendance.deleted), ['ATT-2026-11-28-' + cls]);
+assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
+console.log('all engine tests passed');
