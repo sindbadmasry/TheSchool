@@ -231,6 +231,25 @@ fail(A('saveFeePayment', Object.assign({}, pay, { ID: 'BAD id' })), /رقم غي
 assert.strictEqual(ok(A('saveExpense', { ID: 'EXP-QQ1234', Date: '2026-12-02', Description: 'كهرباء', Amount: 50 })).id, 'EXP-QQ1234');
 assert(ok(A('saveExpense', { ID: 'EXP-QQ1234', Date: '2026-12-02', Description: 'كهرباء', Amount: 50 })).duplicate);
 
+// مصروفات المدرسة الحكومية: سدد / لم يسدد / معفي بسبب إلزامي، مرتبطة بالعام الدراسي
+ok(A('saveSettings', { values: { Academic_Year: '2026/2027', Fees_Mode: 'gov' } }));
+fail(A('saveSettings', { values: { Fees_Mode: 'x' } }), /نظام المصروفات/);
+fail(A('setFeeStatus', { ids: [st.ID], status: 'معفي' }), /سبب الإعفاء/);
+fail(A('setFeeStatus', { ids: [st.ID], status: 'نص' }), /الحالة/);
+fail(A('setFeeStatus', { ids: ['nope'], status: 'سدد' }), /غير موجود/);
+ok(S('setFeeStatus', { ids: [st.ID], status: 'معفي', note: 'يتيم' }));
+let stR = db.Students.find(s => s.ID === st.ID);
+assert.deepStrictEqual([stR.Fee_Status, stR.Fee_Note, stR.Fee_Year], ['معفي', 'يتيم', '2026/2027']);
+const oth = db.Students.filter(s => s.Class_ID === cls && s.ID !== st.ID).map(s => s.ID);
+assert.strictEqual(ok(S('setFeeStatus', { ids: oth, status: 'سدد', note: 'يُتجاهل' })).count, oth.length);
+assert(oth.every(id => { const r = db.Students.find(s => s.ID === id); return r.Fee_Status === 'سدد' && r.Fee_Note === ''; }));
+fail(run({ username: 't1', role: 'teacher', teacherId: db.Teachers[0].ID }, 'setFeeStatus', { ids: [st.ID], status: 'سدد' }));
+// الاستيراد من Excel بالحالة والسبب
+fail(A('bulkImport', { students: [{ _row: 2, Name: stR.Name, Code: stR.Code, Class: db.Classes[0].Name, Fee_Status: 'معفي' }] }));
+ok(A('bulkImport', { students: [{ _row: 2, Name: stR.Name, Code: stR.Code, Class: db.Classes[0].Name, Fee_Status: 'سدد' }] }));
+stR = db.Students.find(s => s.ID === st.ID);
+assert.deepStrictEqual([stR.Fee_Status, stR.Fee_Note], ['سدد', '']);
+
 // الحذف يسجّل المحذوف
 const del = ok(A('deleteAttendance', { id: 'ATT-2026-11-28-' + cls }));
 assert.deepStrictEqual(Object.keys(del.touched.Attendance.deleted), ['ATT-2026-11-28-' + cls]);

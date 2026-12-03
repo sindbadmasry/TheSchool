@@ -78,7 +78,7 @@ function del(url) {
     await page.click('button:has-text("اختبار")');
     await page.waitForSelector('text=تم الاتصال بنجاح', { timeout: 20000 });
     await shot('f01-connection');
-    await page.locator('button', { hasText: /^حفظ$/ }).last().click();
+    await page.locator('.fixed:visible button', { hasText: /^حفظ$/ }).last().click();
     const s = await app(() => ({ cfg: !!localStorage.getItem('school_fb_config'), c: document.body._x_dataStack[0].connected }));
     assert(s.cfg && s.c, JSON.stringify(s));
   });
@@ -226,7 +226,36 @@ function del(url) {
     assert(JSON.stringify(sc.sort()) === JSON.stringify([18, 7, 'غ'].sort()), JSON.stringify(sc));
   });
 
-  await step('تحصيل مصروفات', async () => {
+  await step('مصروفات حكومية: سدد / معفي بسبب / الكل سدد', async () => {
+    await tab('المصروفات');
+    const D = () => page.evaluate(() => document.body._x_dataStack[0]);
+    const rows = page.locator('.card:has(button:text-is("معفي"))');
+    await rows.nth(0).locator('button:text-is("سدد")').click();
+    await idle();
+    await rows.nth(1).locator('button:text-is("معفي")').click();
+    await page.click('.fixed:visible button:text-is("حفظ")');
+    let c = await page.evaluate(() => { const a = document.body._x_dataStack[0]; return Object.assign({}, a.feeCounts); });
+    assert(c['معفي'] === 0, 'exempt needs reason ' + JSON.stringify(c));
+    await page.locator('.fixed:visible input[list=exemptReasons]').fill('يتيم');
+    await page.click('.fixed:visible button:text-is("حفظ")');
+    await idle();
+    c = await page.evaluate(() => Object.assign({}, document.body._x_dataStack[0].feeCounts));
+    assert(c['سدد'] === 1 && c['معفي'] === 1, JSON.stringify(c));
+    const cls = await page.evaluate(() => { const a = document.body._x_dataStack[0]; a.finClass = a.data.Students.find(s => s.Fee_Status === 'معفي').Class_ID; return a.feeBase.length; });
+    await page.click('button:has-text("كل من لم يسدد")');
+    await page.click('.fixed:visible button:text-is("تأكيد")');
+    await idle();
+    c = await page.evaluate(() => Object.assign({}, document.body._x_dataStack[0].feeCounts));
+    assert(c['معفي'] === 1 && c['لم يسدد'] === 0 && c['سدد'] === cls - 1, JSON.stringify(c) + ' ' + cls);
+    await shot('f10-gov-fees');
+    const note = await page.evaluate(() => document.body._x_dataStack[0].data.Students.find(s => s.Fee_Status === 'معفي').Fee_Note);
+    assert(note === 'يتيم', note);
+    await page.evaluate(() => { const a = document.body._x_dataStack[0]; a.finClass = ''; a.settingsForm.Fees_Mode = 'private'; return a.saveSettings(); });
+    await idle();
+    assert(!(await page.evaluate(() => document.body._x_dataStack[0].isGovFees)), 'private mode');
+  });
+
+  await step('تحصيل مصروفات (مدرسة خاصة)', async () => {
     await tab('المالية');
     await page.locator('table button:has-text("تحصيل")').first().click();
     await page.locator('.fixed:visible input[type=number]').fill('1500');

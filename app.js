@@ -24,7 +24,7 @@ const XLS_DEFS = [
   { key: 'subjects', sheet: 'المواد', title: 'المواد', cols: [['Name', 'اسم المادة', 1], ['Notes', 'ملاحظات']] },
   { key: 'teachers', sheet: 'المعلمين', title: 'المعلمين', cols: [['Name', 'اسم المعلم', 1], ['Specialty', 'التخصص'], ['Phone', 'الهاتف', 0, 1], ['Max_Per_Day', 'أقصى حصص في اليوم'], ['Notes', 'ملاحظات']] },
   { key: 'classes', sheet: 'الفصول', title: 'الفصول', cols: [['Name', 'اسم الفصل', 1], ['Grade', 'الصف / المرحلة'], ['Section', 'الشعبة'], ['Room', 'الغرفة', 0, 1], ['Homeroom', 'رائد الفصل (اسم المعلم)'], ['Notes', 'ملاحظات']] },
-  { key: 'students', sheet: 'الطلاب', title: 'الطلاب', cols: [['Code', 'كود الطالب', 0, 1], ['Name', 'اسم الطالب', 1], ['Class', 'الفصل', 1], ['Gender', 'النوع'], ['Birth_Date', 'تاريخ الميلاد', 0, 1], ['Guardian_Name', 'اسم ولي الأمر'], ['Guardian_Phone', 'هاتف ولي الأمر', 0, 1], ['Address', 'العنوان'], ['Discount', 'خصم الرسوم'], ['Status', 'الحالة'], ['Notes', 'ملاحظات']] },
+  { key: 'students', sheet: 'الطلاب', title: 'الطلاب', cols: [['Code', 'كود الطالب', 0, 1], ['Name', 'اسم الطالب', 1], ['Class', 'الفصل', 1], ['Gender', 'النوع'], ['Birth_Date', 'تاريخ الميلاد', 0, 1], ['Guardian_Name', 'اسم ولي الأمر'], ['Guardian_Phone', 'هاتف ولي الأمر', 0, 1], ['Address', 'العنوان'], ['Discount', 'خصم الرسوم'], ['Status', 'الحالة'], ['Fee_Status', 'حالة المصروفات'], ['Fee_Note', 'سبب الإعفاء'], ['Notes', 'ملاحظات']] },
   { key: 'assignments', sheet: 'خطة الحصص', title: 'خطة الحصص', cols: [['Class', 'الفصل', 1], ['Subject', 'المادة', 1], ['Teacher', 'المعلم', 1], ['Periods', 'عدد الحصص في الأسبوع', 1], ['Max_Per_Day', 'أقصى حصص للمادة في اليوم'], ['Notes', 'ملاحظات']] },
   { key: 'feePlans', sheet: 'بنود الرسوم', title: 'بنود الرسوم', cols: [['Name', 'اسم البند', 1], ['Grade', 'الصف / المرحلة'], ['Amount', 'المبلغ', 1], ['Notes', 'ملاحظات']] },
   { key: 'exams', sheet: 'الدرجات', title: 'الدرجات', cols: [['Exam', 'اسم الامتحان', 1], ['Class', 'الفصل', 1], ['Subject', 'المادة', 1], ['Term', 'الترم'], ['Date', 'تاريخ الامتحان', 0, 1], ['Max_Score', 'الدرجة النهائية'], ['Pass_Score', 'درجة النجاح'], ['Code', 'كود الطالب', 0, 1], ['Student', 'اسم الطالب'], ['Score', 'الدرجة']] },
@@ -177,6 +177,7 @@ function schoolApp() {
 
     // المالية
     finView: 'collect', finFilter: { from: '', to: '' }, finSearch: '', finClass: '',
+    feeFilter: '', feeLimit: 150, feeModal: { show: false, ids: [], name: '', note: '' },
     payModal: { show: false }, payForm: {},
     planModal: { show: false }, planForm: {},
     expModal: { show: false }, expForm: {},
@@ -578,7 +579,7 @@ function schoolApp() {
       this.settingsForm = {
         School_Name: this.setting('School_Name', ''), School_Phone: this.setting('School_Phone', ''), Academic_Year: this.setting('Academic_Year', ''),
         days: this.days.slice(), Periods_Per_Day: this.periodsPerDay, Period_Times: this.setting('Period_Times', ''),
-        Absence_Alert: this.absenceAlert, Terms: this.terms.join(',')
+        Absence_Alert: this.absenceAlert, Terms: this.terms.join(','), Fees_Mode: this.feesMode
       };
     },
 
@@ -600,7 +601,7 @@ function schoolApp() {
         { id: 'timetable', name: 'الجدول', icon: 'fa-solid fa-calendar-days' },
         { id: 'grades', name: 'الدرجات', icon: 'fa-solid fa-file-pen' }
       ];
-      if (this.isStaff) t.push({ id: 'finance', name: 'المالية', icon: 'fa-solid fa-wallet' });
+      if (this.isStaff) t.push({ id: 'finance', name: this.isGovFees ? 'المصروفات' : 'المالية', icon: 'fa-solid fa-wallet' });
       t.push({ id: 'admin', name: this.isAdmin ? 'الإدارة' : 'الإعدادات', icon: 'fa-solid fa-gear' });
       return t;
     },
@@ -609,6 +610,10 @@ function schoolApp() {
       window.scrollTo(0, 0);
     },
     setting(key, def) { const s = this.data.Settings.find(x => x.Key === key); return s && s.Value !== '' ? s.Value : def; },
+    /** نظام المصروفات: gov = حكومي (سدد / لم يسدد / معفي)، private = خاص (بنود ودفعات وإيصالات) */
+    get feesMode() { return this.setting('Fees_Mode', 'gov') === 'private' ? 'private' : 'gov'; },
+    get isGovFees() { return this.feesMode === 'gov'; },
+    get academicYear() { return this.setting('Academic_Year', ''); },
     get schoolName() { return this.setting('School_Name', '') || 'إدارة المدرسة'; },
     get days() { const d = parseJson(this.setting('Days', ''), null); return Array.isArray(d) && d.length ? d : ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس']; },
     get periodsPerDay() { return Math.max(1, Math.min(12, parseInt(this.setting('Periods_Per_Day', '7'), 10) || 7)); },
@@ -628,6 +633,23 @@ function schoolApp() {
     subjectById(id) { return this.data.Subjects.find(s => String(s.ID) === String(id)); },
     subjectName(id) { const s = this.subjectById(id); return s ? s.Name : '؟'; },
     subjectColor(id) { const s = this.subjectById(id); if (s && s.Color) return s.Color; const i = this.data.Subjects.indexOf(s); return SUBJECT_COLORS[(i < 0 ? 0 : i) % SUBJECT_COLORS.length]; },
+    /** التخصصات مفصولة بفاصلة: المعلم قد يدرّس أكثر من مادة */
+    specList(v) { return String(v || '').split(/[،,]/).map(x => x.trim()).filter(Boolean); },
+    hasSpec(t, subjectName) { return this.specList(t && t.Specialty).some(x => nameKey(x) === nameKey(subjectName)); },
+    toggleSpec(name) {
+      const l = this.specList(this.tchForm.Specialty);
+      const i = l.findIndex(x => nameKey(x) === nameKey(name));
+      if (i >= 0) l.splice(i, 1); else l.push(name);
+      this.tchForm.Specialty = l.join('، ');
+    },
+    /** في خطة الحصص: معلمو المادة أولاً ثم الباقي */
+    get asgTeacherGroups() {
+      const sub = this.subjectById(this.asgForm.Subject_ID);
+      if (!sub) return [{ label: '', list: this.teachers }];
+      const spec = this.teachers.filter(t => this.hasSpec(t, sub.Name));
+      const rest = this.teachers.filter(t => !this.hasSpec(t, sub.Name));
+      return spec.length ? [{ label: 'متخصصون في ' + sub.Name, list: spec }, { label: 'معلمون آخرون', list: rest }] : [{ label: '', list: this.teachers }];
+    },
     teacherById(id) { return this.data.Teachers.find(t => String(t.ID) === String(id)); },
     teacherName(id) { const t = this.teacherById(id); return t ? t.Name : (id ? '؟' : '-'); },
     studentById(id) { return this.data.Students.find(s => String(s.ID) === String(id)); },
@@ -999,6 +1021,49 @@ function schoolApp() {
       return { rows, score, max, percent: max ? Math.round(score / max * 1000) / 10 : 0 };
     },
 
+    /* ================= المصروفات (مدرسة حكومية) ================= */
+    /** الحالة تخص العام الدراسي المسجل بها؛ عند تغيير العام في الإعدادات يبدأ الكل "لم يسدد" */
+    feeStatus(s) { return s && s.Fee_Status && String(s.Fee_Year || '') === String(this.academicYear) ? s.Fee_Status : 'لم يسدد'; },
+    feeNote(s) { return this.feeStatus(s) === 'معفي' ? s.Fee_Note : ''; },
+    feeChip(st) { return st === 'سدد' ? 'bg-emerald-100 text-emerald-700' : st === 'معفي' ? 'bg-sky-100 text-sky-700' : 'bg-rose-100 text-rose-700'; },
+    get feeBase() { return this.activeStudents.filter(s => !this.finClass || String(s.Class_ID) === this.finClass); },
+    get feeCounts() {
+      const c = { 'سدد': 0, 'لم يسدد': 0, 'معفي': 0 };
+      this.feeBase.forEach(s => { c[this.feeStatus(s)]++; });
+      return c;
+    },
+    get feeStudents() {
+      const q = this.finSearch.trim().toLowerCase();
+      return this.feeBase.filter(s => (!this.feeFilter || this.feeStatus(s) === this.feeFilter) && (!q || String(s.Name).toLowerCase().includes(q) || String(s.Code) === q))
+        .sort((a, b) => this.className(a.Class_ID).localeCompare(this.className(b.Class_ID), 'ar') || this.byName(a, b));
+    },
+    setFee(s, status) {
+      if (status === 'معفي') { this.feeModal = { show: true, ids: [s.ID], name: s.Name, note: s.Fee_Status === 'معفي' ? (s.Fee_Note || '') : '' }; return; }
+      if (this.feeStatus(s) === status) return;
+      this.run('setFeeStatus', { ids: [s.ID], status }, status === 'سدد' ? 'تم: ' + s.Name + ' سدد' : 'تم التعديل');
+    },
+    async saveFeeExempt() {
+      const m = this.feeModal;
+      if (!String(m.note || '').trim()) return this.notify('اكتب سبب الإعفاء', 'error');
+      if (await this.run('setFeeStatus', { ids: m.ids, status: 'معفي', note: m.note }, 'تم تسجيل الإعفاء')) m.show = false;
+    },
+    /** كل من "لم يسدد" في الفصل المختار ← سدد (المعفي لا يتغير) */
+    markAllPaid() {
+      if (!this.finClass) return this.notify('اختر الفصل أولاً', 'error');
+      const ids = this.feeBase.filter(s => this.feeStatus(s) === 'لم يسدد').map(s => s.ID);
+      if (!ids.length) return this.notify('كل طلاب الفصل سددوا أو معفون');
+      this.confirmAction('تسجيل ' + ids.length + ' طالب في ' + this.className(this.finClass) + ' "سدد"؟', () => this.run('setFeeStatus', { ids, status: 'سدد' }, 'تم تسجيل ' + ids.length + ' طالب'));
+    },
+    printFees() {
+      const e = x => this.escape(x);
+      const list = this.feeStudents;
+      const c = { 'سدد': 0, 'لم يسدد': 0, 'معفي': 0 };
+      list.forEach(s => { c[this.feeStatus(s)]++; });
+      const rows = list.map((s, i) => `<tr><td>${i + 1}</td><td>${e(s.Code)}</td><td class="left">${e(s.Name)}</td><td>${e(this.className(s.Class_ID))}</td><td>${e(this.feeStatus(s))}</td><td class="left">${e(this.feeNote(s))}</td></tr>`).join('');
+      const title = 'كشف المصروفات' + (this.finClass ? ' — ' + this.className(this.finClass) : '') + (this.feeFilter ? ' — ' + this.feeFilter : '') + (this.academicYear ? ' — ' + this.academicYear : '');
+      this.printHtml('كشف المصروفات', `${this.printHeader(title)}<p>سدد: ${c['سدد']} — لم يسدد: ${c['لم يسدد']} — معفي: ${c['معفي']} — الإجمالي: ${list.length}</p><table><tr><th>م</th><th>الكود</th><th>الاسم</th><th>الفصل</th><th>الحالة</th><th>سبب الإعفاء</th></tr>${rows}</table>`);
+    },
+
     /* ================= المالية ================= */
     get finStats() {
       const f = this.finFilter;
@@ -1087,7 +1152,7 @@ function schoolApp() {
     async saveSettings() {
       const f = this.settingsForm;
       const structural = JSON.stringify(f.days) !== JSON.stringify(this.days) || this.num(f.Periods_Per_Day) !== this.periodsPerDay;
-      const go = () => this.run('saveSettings', { values: { School_Name: f.School_Name, School_Phone: f.School_Phone, Academic_Year: f.Academic_Year, Days: f.days, Periods_Per_Day: f.Periods_Per_Day, Period_Times: f.Period_Times, Absence_Alert: f.Absence_Alert, Terms: f.Terms } }, 'تم حفظ الإعدادات');
+      const go = () => this.run('saveSettings', { values: { School_Name: f.School_Name, School_Phone: f.School_Phone, Academic_Year: f.Academic_Year, Days: f.days, Periods_Per_Day: f.Periods_Per_Day, Period_Times: f.Period_Times, Absence_Alert: f.Absence_Alert, Terms: f.Terms, Fees_Mode: f.Fees_Mode } }, 'تم حفظ الإعدادات');
       if (structural && this.tt.length) this.confirmAction('تغيير أيام الدراسة أو عدد الحصص يتطلب إعادة توليد الجدول. متابعة؟', go);
       else go();
     },
@@ -1134,7 +1199,7 @@ function schoolApp() {
       if (key === 'payments') return this.data.FeePayments.filter(p => !p._pending).sort(byDate).map(p => { const s = stu(p.Student_ID) || {}; return { Date: p.Date, Code: s.Code, Student: s.Name, Class: this.className(s.Class_ID), Amount: this.num(p.Amount), Receipt: p.ID, Notes: p.Notes }; });
       if (key === 'expenses') return this.data.Expenses.filter(p => !p._pending).sort(byDate).map(e => ({ Date: e.Date, Description: e.Description, Category: e.Category, Amount: this.num(e.Amount), Notes: e.Notes }));
       return this.data.Students.slice().sort((a, b) => this.className(a.Class_ID).localeCompare(this.className(b.Class_ID), 'ar') || this.byName(a, b))
-        .map(s => ({ Code: s.Code, Name: s.Name, Class: this.className(s.Class_ID), Gender: s.Gender, Birth_Date: s.Birth_Date, Guardian_Name: s.Guardian_Name, Guardian_Phone: s.Guardian_Phone, Address: s.Address, Discount: this.num(s.Discount) || '', Status: s.Status, Notes: s.Notes }));
+        .map(s => ({ Code: s.Code, Name: s.Name, Class: this.className(s.Class_ID), Gender: s.Gender, Birth_Date: s.Birth_Date, Guardian_Name: s.Guardian_Name, Guardian_Phone: s.Guardian_Phone, Address: s.Address, Discount: this.num(s.Discount) || '', Status: s.Status, Fee_Status: s.Fee_Status && this.feeStatus(s) === s.Fee_Status ? s.Fee_Status : '', Fee_Note: this.feeNote(s), Notes: s.Notes }));
     },
     async downloadTemplate(withData) {
       let X;
@@ -1166,6 +1231,7 @@ function schoolApp() {
         ['القيم المسموحة:'],
         ['• الفصل / المادة / المعلم: الاسم كما هو في البرنامج أو في الورقة الخاصة به بنفس الملف.'],
         ['• النوع: ذكر / أنثى — حالة الطالب: نشط / منقول — التواريخ: 2026-10-30 (أو 30/10/2026)'],
+        ['• حالة المصروفات: سدد / لم يسدد / معفي (المعفي يحتاج سبب الإعفاء). تُسجل للعام الدراسي الحالي.'],
         ['• حالة الحضور: حاضر / غائب / متأخر / بعذر / هروب / خروج بإذن'],
         ['• أرقام الهواتف: تُكتب كما هي بالصفر في أولها (الأعمدة مضبوطة كنص).'],
         [''],

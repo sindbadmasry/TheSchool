@@ -13,7 +13,7 @@ const SHEETS = {
   Classes:     ['ID', 'Name', 'Grade', 'Section', 'Room', 'Homeroom_Teacher_ID', 'Notes', 'Created_At'],
   Subjects:    ['ID', 'Name', 'Color', 'Notes', 'Created_At'],
   Teachers:    ['ID', 'Name', 'Phone', 'Specialty', 'Max_Per_Day', 'Unavailable', 'Notes', 'Created_At'],
-  Students:    ['ID', 'Code', 'Name', 'Class_ID', 'Gender', 'Birth_Date', 'Guardian_Name', 'Guardian_Phone', 'Address', 'Discount', 'Status', 'Notes', 'Created_At'],
+  Students:    ['ID', 'Code', 'Name', 'Class_ID', 'Gender', 'Birth_Date', 'Guardian_Name', 'Guardian_Phone', 'Address', 'Discount', 'Status', 'Notes', 'Created_At', 'Fee_Status', 'Fee_Note', 'Fee_Year'],
   Assignments: ['ID', 'Class_ID', 'Subject_ID', 'Teacher_ID', 'Periods', 'Max_Per_Day', 'Notes'],
   Timetable:   ['Class_ID', 'Day', 'Period', 'Subject_ID', 'Teacher_ID', 'Assignment_ID', 'Locked'],
   Attendance:  ['ID', 'Date', 'Kind', 'Class_ID', 'Records', 'Present', 'Absent', 'Late', 'Excused', 'User', 'Updated_At', 'Escaped', 'Permitted'],
@@ -31,13 +31,16 @@ const TEXT_COLS = { Date: 1, Birth_Date: 1, Phone: 1, Guardian_Phone: 1, Code: 1
 const ROLES = ['admin', 'staff', 'teacher'];
 /** العمليات المسموحة لغير المدير (المدير مسموح له بكل شيء) */
 const PERMS = {
-  staff:   ['saveStudent', 'importStudents', 'bulkImport', 'saveAttendance', 'saveExam', 'saveFeePayment', 'saveExpense', 'changePassword'],
+  staff:   ['saveStudent', 'importStudents', 'bulkImport', 'saveAttendance', 'saveExam', 'saveFeePayment', 'saveExpense', 'setFeeStatus', 'changePassword'],
   teacher: ['saveAttendance', 'saveExam', 'bulkImport', 'changePassword']
 };
 
 /** حالات الحضور (الحاضر بدون رمز): هروب = خرج دون إذن أثناء اليوم، إ = خروج بإذن */
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
-const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms'];
+const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode'];
+/** مصروفات المدرسة الحكومية: حالة واحدة لكل طالب في العام الدراسي (المعفي بسبب إلزامي) */
+const FEE_STATUSES = ['سدد', 'لم يسدد', 'معفي'];
+const FEES_MODES = { gov: 1, private: 1 };
 
 /* ---- التاريخ والوقت ---- */
 const TZ_ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) { return 'UTC'; } })();
@@ -125,7 +128,7 @@ const FB_ACTIONS_ = {
   saveFeePlan: d => saveFeePlan_(d), deleteFeePlan: d => deleteById_('FeePlans', d.id),
   saveFeePayment: (d, u) => saveFeePayment_(d, u), deleteFeePayment: d => deleteById_('FeePayments', d.id),
   saveExpense: (d, u) => saveExpense_(d, u), deleteExpense: d => deleteById_('Expenses', d.id),
-  saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_()
+  setFeeStatus: (d, u) => setFeeStatus_(d, u), saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_()
 };
 function fbRun_(action, data, user, cache) {
   const fn = FB_ACTIONS_[action];
@@ -619,6 +622,8 @@ function bulkImport_(data, user) {
       if (clean_(it.Status) && ['نشط', 'منقول'].indexOf(clean_(it.Status)) < 0) return 'الحالة يجب أن تكون نشط أو منقول';
       if (clean_(it.Discount) !== '' && !(Number(it.Discount) >= 0)) return 'الخصم يجب أن يكون رقماً';
       if (clean_(it.Birth_Date) && !isDate_(it.Birth_Date)) return 'تاريخ الميلاد يجب أن يكون بالشكل 2015-09-30';
+      if (clean_(it.Fee_Status) && FEE_STATUSES.indexOf(clean_(it.Fee_Status)) < 0) return 'حالة المصروفات يجب أن تكون: ' + FEE_STATUSES.join(' / ');
+      if (clean_(it.Fee_Status) === 'معفي' && !clean_(it.Fee_Note)) return 'اكتب سبب الإعفاء';
       return Object.assign({}, it, { Class_ID: classId, Gender: genders[clean_(it.Gender).toLowerCase()] || '' });
     });
     let code = nextStudentCode_(readSheet_('Students'));
@@ -631,6 +636,11 @@ function bulkImport_(data, user) {
           Address: pick_(it.Address, old && old.Address), Discount: clean_(it.Discount) !== '' ? num_(it.Discount) : (old ? old.Discount : 0),
           Status: pick_(it.Status, old ? old.Status : 'نشط'), Notes: pick_(it.Notes, old && old.Notes)
         };
+        if (clean_(it.Fee_Status)) {
+          o.Fee_Status = clean_(it.Fee_Status);
+          o.Fee_Note = o.Fee_Status === 'معفي' ? clean_(it.Fee_Note).slice(0, 200) : '';
+          o.Fee_Year = clean_(setting_('Academic_Year'));
+        }
         if (old) { o.Name = clean_(it.Name); }
         else { o.ID = id('STU'); o.Name = clean_(it.Name); o.Code = clean_(it.Code) || String(code++); o.Created_At = now; }
         return o;
@@ -886,6 +896,23 @@ function saveExpense_(data, user) {
   return { success: true, id: cid.id };
 }
 
+/** حالة المصروفات لطالب أو أكثر (للعام الدراسي الحالي) */
+function setFeeStatus_(data) {
+  const ids = (Array.isArray(data.ids) ? data.ids : [data.id]).map(clean_).filter(String);
+  if (!ids.length) throw new Error('اختر الطالب');
+  if (ids.length > 3000) throw new Error('الحد الأقصى 3000 طالب في المرة الواحدة');
+  const status = clean_(data.status);
+  if (FEE_STATUSES.indexOf(status) < 0) throw new Error('الحالة يجب أن تكون: ' + FEE_STATUSES.join(' / '));
+  const note = status === 'معفي' ? clean_(data.note).slice(0, 200) : '';
+  if (status === 'معفي' && !note) throw new Error('اكتب سبب الإعفاء');
+  const year = clean_(setting_('Academic_Year'));
+  const byId = {};
+  readSheet_('Students').forEach(r => { byId[String(r.ID)] = r; });
+  ids.forEach(id => { if (!byId[id]) throw new Error('الطالب غير موجود'); });
+  ids.forEach(id => updateRow_('Students', byId[id]._row, { Fee_Status: status, Fee_Note: note, Fee_Year: year }));
+  return { success: true, count: ids.length };
+}
+
 /* ====================== الإعدادات ====================== */
 
 function setting_(key) {
@@ -909,6 +936,7 @@ function saveSettings_(data) {
       if (!arr.length) throw new Error('اختر أيام الدراسة');
       v = JSON.stringify(arr);
     }
+    if (k === 'Fees_Mode' && !FEES_MODES[clean_(v)]) throw new Error('نظام المصروفات غير صحيح');
     if (k === 'Periods_Per_Day') {
       const n = Math.floor(num_(v));
       if (n < 1 || n > 12) throw new Error('عدد الحصص اليومية يجب أن يكون من 1 إلى 12');

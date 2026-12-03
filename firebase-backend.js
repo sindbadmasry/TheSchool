@@ -25,7 +25,8 @@
     { Key: 'Days', Value: JSON.stringify(['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس']) },
     { Key: 'Periods_Per_Day', Value: '7' },
     { Key: 'Absence_Alert', Value: '5' },
-    { Key: 'Terms', Value: 'الترم الأول,الترم الثاني' }
+    { Key: 'Terms', Value: 'الترم الأول,الترم الثاني' },
+    { Key: 'Fees_Mode', Value: 'gov' }
   ];
 
   /* ---- توزيع الصفوف على المستندات ---- */
