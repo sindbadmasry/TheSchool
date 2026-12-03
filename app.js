@@ -11,9 +11,13 @@ const ATT_STATUSES = [
   { code: '', name: 'حاضر', on: 'bg-emerald-600 text-white', off: 'bg-emerald-50 text-emerald-700' },
   { code: 'غ', name: 'غائب', on: 'bg-rose-600 text-white', off: 'bg-rose-50 text-rose-700' },
   { code: 'ت', name: 'متأخر', on: 'bg-amber-500 text-white', off: 'bg-amber-50 text-amber-700' },
-  { code: 'ع', name: 'بعذر', on: 'bg-sky-600 text-white', off: 'bg-sky-50 text-sky-700' }
+  { code: 'ع', name: 'بعذر', on: 'bg-sky-600 text-white', off: 'bg-sky-50 text-sky-700' },
+  { code: 'ه', name: 'هروب', on: 'bg-fuchsia-600 text-white', off: 'bg-fuchsia-50 text-fuchsia-700', studentsOnly: true },
+  { code: 'إ', name: 'خروج بإذن', on: 'bg-teal-600 text-white', off: 'bg-teal-50 text-teal-700' }
 ];
-const ATT_NAMES = { '': 'حاضر', 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر' };
+const ATT_NAMES = { '': 'حاضر', 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
+const ATT_CHIP = { 'غ': 'bg-rose-100 text-rose-700', 'ت': 'bg-amber-100 text-amber-700', 'ع': 'bg-sky-100 text-sky-700', 'ه': 'bg-fuchsia-100 text-fuchsia-700', 'إ': 'bg-teal-100 text-teal-700' };
+const SYNC_MODE_KEY = 'school_sync_mode';
 const SUBJECT_COLORS = ['#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', '#14b8a6', '#06b6d4', '#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#64748b'];
 const ROLE_NAMES = { admin: 'مدير', staff: 'موظف', teacher: 'معلم' };
 const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
@@ -136,7 +140,9 @@ function schoolApp() {
     apiForm: { mode: 'gas', url: '', fbText: '', status: '', ok: false },
     versions: {}, syncing: false, lastSync: 0, cacheTimer: null,
     outbox: [], flushing: false, online: navigator.onLine !== false, since: '',
-    ATT_STATUSES, ALL_DAYS, SUBJECT_COLORS, ROLE_NAMES,
+    syncMode: 'open',
+    ATT_STATUSES, ATT_NAMES, ALL_DAYS, SUBJECT_COLORS, ROLE_NAMES,
+    SYNC_MODES: [{ v: 'open', name: 'عند فتح التطبيق' }, { v: 'manual', name: 'يدوي فقط' }, { v: 'auto', name: 'تلقائي كل 5 دقائق' }],
 
     // الطلاب
     stuSearch: '', stuClass: '', stuStatus: 'نشط', stuLimit: 60,
@@ -191,10 +197,13 @@ function schoolApp() {
       this.rep.day = t;
       this.setRange(this.rep, 'month');
       this.setRange(this.finFilter, 'month');
-      // مزامنة خفيفة في الخلفية: عند الرجوع للتطبيق وكل دقيقتين (ترجع فارغة لو لم يتغير شيء)
-      const bg = () => { if (this.isLoggedIn && !this.loading && document.visibilityState === 'visible' && Date.now() - this.lastSync > 30000) this.fetchData(); };
+      // جلب التحديثات حسب إعداد الجهاز (الحفظ يُرسل فوراً دائماً بغض النظر عن الإعداد):
+      // open = عند فتح التطبيق أو الرجوع إليه بعد 5 دقائق، manual = بزر المزامنة فقط، auto = كل 5 دقائق
+      const m = this.storageGet(SYNC_MODE_KEY);
+      this.syncMode = ['open', 'manual', 'auto'].includes(m) ? m : 'open';
+      const bg = () => { if (this.syncMode !== 'manual' && this.isLoggedIn && !this.loading && document.visibilityState === 'visible' && Date.now() - this.lastSync > 300000) this.fetchData(); };
       document.addEventListener('visibilitychange', bg);
-      setInterval(() => { if (this.outbox.length) this.flush(); if (Date.now() - this.lastSync > 120000) bg(); }, 30000);
+      setInterval(() => { if (this.outbox.length) this.flush(); if (this.syncMode === 'auto') bg(); }, 30000);
       window.addEventListener('online', () => { this.online = true; this.flush(); });
       window.addEventListener('offline', () => { this.online = false; });
       // تقرير أو فلتر بتاريخ أقدم من المحمّل على الجهاز ← نجلب الأقدم تلقائياً
@@ -205,7 +214,11 @@ function schoolApp() {
         try {
           const s = JSON.parse(saved);
           this.user = s.user; this.token = s.token; this.isLoggedIn = true;
-          this.loadCache().then(() => this.fetchData());
+          this.loadCache().then(() => {
+            // في الوضع اليدوي: نعرض المحفوظ على الجهاز ولا نجلب إلا إن لم يوجد شيء محفوظ
+            if (this.syncMode === 'manual' && this.lastSync) { if (this.outbox.length) this.flush(); }
+            else this.fetchData();
+          });
         } catch (e) { this.storageRemove(SESSION_KEY); }
       }
     },
@@ -508,11 +521,11 @@ function schoolApp() {
       if (item.action === 'saveAttendance') {
         const kind = d.Kind === 'معلمين' ? 'معلمين' : 'طلاب';
         const recs = {};
-        Object.keys(d.Records || {}).forEach(k => { if (ATT_NAMES[d.Records[k]] && d.Records[k]) recs[k] = d.Records[k]; });
+        Object.keys(d.Records || {}).forEach(k => { if (ATT_NAMES[d.Records[k]] && d.Records[k] && !(kind === 'معلمين' && d.Records[k] === 'ه')) recs[k] = d.Records[k]; });
         const total = kind === 'طلاب' ? this.data.Students.filter(x => String(x.Class_ID) === String(d.Class_ID) && x.Status !== 'منقول').length : this.data.Teachers.length;
         const cnt = c => Object.keys(recs).filter(k => recs[k] === c).length;
         row = { ID: 'ATT-' + d.Date + '-' + (kind === 'طلاب' ? d.Class_ID : 'TEACHERS'), Date: d.Date, Kind: kind, Class_ID: kind === 'طلاب' ? d.Class_ID : '', Records: JSON.stringify(recs),
-          Present: Math.max(0, total - cnt('غ') - cnt('ع')), Absent: cnt('غ'), Late: cnt('ت'), Excused: cnt('ع'), User: me, Updated_At: new Date().toISOString() };
+          Present: Math.max(0, total - cnt('غ') - cnt('ع')), Absent: cnt('غ'), Late: cnt('ت'), Excused: cnt('ع'), Escaped: cnt('ه'), Permitted: cnt('إ'), User: me, Updated_At: new Date().toISOString() };
       } else if (item.action === 'saveExam') {
         const old = this.data.Exams.find(x => x.ID === d.ID);
         if (!old) return false;
@@ -727,7 +740,7 @@ function schoolApp() {
       const list = (this.idx.att[id] || []).filter(x => this.inRange(x.date, from, to)).sort((a, b) => b.date.localeCompare(a.date));
       const days = st ? (this.idx.classDays[st.Class_ID] || []).filter(d => this.inRange(d, from, to)).length : 0;
       const c = code => list.filter(x => x.code === code).length;
-      return { absent: c('غ'), late: c('ت'), excused: c('ع'), days, list, rate: days ? Math.round((days - c('غ') - c('ع')) / days * 100) : 100 };
+      return { absent: c('غ'), late: c('ت'), excused: c('ع'), escaped: c('ه'), permitted: c('إ'), days, list, rate: days ? Math.round((days - c('غ') - c('ع')) / days * 100) : 100 };
     },
     absCount(id) { return (this.idx.att[id] || []).filter(x => x.code === 'غ').length; },
     openStudentModal(s) {
@@ -789,7 +802,7 @@ function schoolApp() {
     get attCounts() {
       const ppl = this.attPeople, m = this.attMarks;
       const c = code => ppl.filter(p => (m[p.id] || '') === code).length;
-      return { total: ppl.length, present: c(''), absent: c('غ'), late: c('ت'), excused: c('ع') };
+      return { total: ppl.length, present: c(''), absent: c('غ'), late: c('ت'), excused: c('ع'), escaped: c('ه'), permitted: c('إ') };
     },
     shiftAttDate(n) { const d = new Date(this.attForm.date + 'T12:00:00'); d.setDate(d.getDate() + n); this.attForm.date = this.dateKey(d); this.loadAttForm(); },
     async saveAtt() {
@@ -800,6 +813,12 @@ function schoolApp() {
       Object.keys(this.attMarks).forEach(k => { if (ids.has(k)) records[k] = this.attMarks[k]; });
       await this.run('saveAttendance', { Date: this.attForm.date, Kind: this.attForm.kind, Class_ID: this.attForm.kind === 'طلاب' ? this.attForm.classId : '', Records: records }, 'تم حفظ الحضور');
     },
+    /** رسالة ولي الأمر حسب الحالة: غياب أو هروب أثناء اليوم */
+    attMsg(code, name, date) { return code === 'ه' ? this.escapeMsg(name, date) : this.absenceMsg(name, date); },
+    escapeMsg(name, date) { return 'السيد ولي أمر الطالب/ ' + name + '\nنحيطكم علماً بخروج الطالب من المدرسة دون إذن أثناء اليوم الدراسي يوم ' + this.dayName(date) + ' ' + date + '.\nبرجاء التواصل مع إدارة المدرسة.\n' + this.schoolName; },
+    attChip(code) { return ATT_CHIP[code] || 'bg-slate-100 text-slate-600'; },
+    setSyncMode(v) { this.syncMode = v; this.storageSet(SYNC_MODE_KEY, v); this.notify('تم حفظ طريقة المزامنة لهذا الجهاز'); },
+    get attStatuses() { return this.attForm.kind === 'طلاب' ? ATT_STATUSES : ATT_STATUSES.filter(s => !s.studentsOnly); },
     absenceMsg(name, date) { return 'السيد ولي أمر الطالب/ ' + name + '\nنحيطكم علماً بغياب الطالب يوم ' + this.dayName(date) + ' ' + date + '.\n' + this.schoolName; },
     get repClassRows() {
       return this.classes.filter(c => !this.rep.classId || c.ID === this.rep.classId).map(c => {
@@ -807,14 +826,16 @@ function schoolApp() {
         const present = rows.reduce((s, r) => s + this.num(r.Present), 0);
         const absent = rows.reduce((s, r) => s + this.num(r.Absent), 0);
         const excused = rows.reduce((s, r) => s + this.num(r.Excused), 0);
+        const escaped = rows.reduce((s, r) => s + this.num(r.Escaped), 0);
+        const permitted = rows.reduce((s, r) => s + this.num(r.Permitted), 0);
         const late = rows.reduce((s, r) => s + this.num(r.Late), 0);
-        return { c, days: rows.length, absent, excused, late, rate: this.pct(present, present + absent + excused) };
+        return { c, days: rows.length, absent, excused, late, escaped, permitted, rate: this.pct(present, present + absent + excused) };
       });
     },
     get repStudents() {
       const list = this.rep.classId ? this.classStudents(this.rep.classId) : this.activeStudents;
       return list.map(s => ({ s, a: this.studentAtt(s.ID, this.rep.from, this.rep.to) }))
-        .filter(x => x.a.absent || x.a.late || x.a.excused)
+        .filter(x => x.a.absent || x.a.late || x.a.excused || x.a.escaped || x.a.permitted)
         .sort((x, y) => y.a.absent - x.a.absent || y.a.late - x.a.late).slice(0, 150);
     },
     get dailyAbsent() {
@@ -828,8 +849,8 @@ function schoolApp() {
       return this.teachers.map(t => {
         const list = (this.idx.teacherAtt[t.ID] || []).filter(x => this.inRange(x.date, this.rep.from, this.rep.to));
         const c = code => list.filter(x => x.code === code).length;
-        return { t, absent: c('غ'), late: c('ت'), excused: c('ع') };
-      }).filter(x => x.absent || x.late || x.excused);
+        return { t, absent: c('غ'), late: c('ت'), excused: c('ع'), permitted: c('إ') };
+      }).filter(x => x.absent || x.late || x.excused || x.permitted);
     },
 
     /* ================= الجدول الدراسي ================= */
@@ -1352,11 +1373,11 @@ function schoolApp() {
     },
     printAttendanceReport() {
       const e = s => this.escape(s);
-      const cls = this.repClassRows.map(r => `<tr><td>${e(r.c.Name)}</td><td>${r.days}</td><td>${r.absent}</td><td>${r.late}</td><td>${r.excused}</td><td>${r.rate}%</td></tr>`).join('');
-      const st = this.repStudents.map((x, i) => `<tr><td>${i + 1}</td><td class="left">${e(x.s.Name)}</td><td>${e(this.className(x.s.Class_ID))}</td><td>${x.a.absent}</td><td>${x.a.late}</td><td>${x.a.excused}</td></tr>`).join('');
+      const cls = this.repClassRows.map(r => `<tr><td>${e(r.c.Name)}</td><td>${r.days}</td><td>${r.absent}</td><td>${r.late}</td><td>${r.excused}</td><td>${r.escaped}</td><td>${r.permitted}</td><td>${r.rate}%</td></tr>`).join('');
+      const st = this.repStudents.map((x, i) => `<tr><td>${i + 1}</td><td class="left">${e(x.s.Name)}</td><td>${e(this.className(x.s.Class_ID))}</td><td>${x.a.absent}</td><td>${x.a.late}</td><td>${x.a.excused}</td><td>${x.a.escaped}</td><td>${x.a.permitted}</td></tr>`).join('');
       this.printHtml('تقرير الحضور', `${this.printHeader('تقرير الحضور والغياب من ' + (this.rep.from || 'البداية') + ' إلى ' + (this.rep.to || 'اليوم'))}
-        <table><tr><th>الفصل</th><th>أيام مسجلة</th><th>غياب</th><th>تأخير</th><th>بعذر</th><th>نسبة الحضور</th></tr>${cls}</table>
-        <h3 style="margin-top:16px">الطلاب الأكثر غياباً</h3><table><tr><th>#</th><th>الطالب</th><th>الفصل</th><th>غياب</th><th>تأخير</th><th>بعذر</th></tr>${st}</table>`);
+        <table><tr><th>الفصل</th><th>أيام مسجلة</th><th>غياب</th><th>تأخير</th><th>بعذر</th><th>هروب</th><th>خروج بإذن</th><th>نسبة الحضور</th></tr>${cls}</table>
+        <h3 style="margin-top:16px">الطلاب الأكثر غياباً</h3><table><tr><th>#</th><th>الطالب</th><th>الفصل</th><th>غياب</th><th>تأخير</th><th>بعذر</th><th>هروب</th><th>خروج بإذن</th></tr>${st}</table>`);
     },
     printAttendanceSheet() {
       const e = s => this.escape(s);
@@ -1391,7 +1412,7 @@ function schoolApp() {
         <table><tr><th>الاسم</th><td class="left">${e(s.Name)}</td><th>الكود</th><td>${e(s.Code)}</td><th>الفصل</th><td>${e(this.className(s.Class_ID))}</td></tr></table>
         <table><tr><th>المادة</th><th>النهائية</th><th>الدرجة</th><th>النسبة</th><th>التقدير</th></tr>${rows || '<tr><td colspan="5">لا توجد درجات</td></tr>'}
         <tr><th>المجموع</th><th>${rc.max}</th><th>${this.fmt(rc.score)}</th><th>${rc.percent}%</th><th>${rc.max ? this.gradeLabel(rc.percent) : ''}</th></tr></table>
-        <p class="muted">أيام الغياب: ${att.absent} — التأخير: ${att.late} — بعذر: ${att.excused}</p>
+        <p class="muted">أيام الغياب: ${att.absent} — التأخير: ${att.late} — بعذر: ${att.excused} — هروب: ${att.escaped} — خروج بإذن: ${att.permitted}</p>
         <div class="sign"><span>رائد الفصل: ............</span><span>شؤون الطلاب: ............</span><span>مدير المدرسة: ............</span></div>`;
     },
     printCards(students, term) {

@@ -17,7 +17,7 @@
  * الشيتات والأعمدة الجديدة تُنشأ تلقائياً بدون مسح أي بيانات.
  */
 
-const SCHEMA_VERSION = '1';
+const SCHEMA_VERSION = '2';
 
 const SHEETS = {
   Classes:     ['ID', 'Name', 'Grade', 'Section', 'Room', 'Homeroom_Teacher_ID', 'Notes', 'Created_At'],
@@ -26,7 +26,7 @@ const SHEETS = {
   Students:    ['ID', 'Code', 'Name', 'Class_ID', 'Gender', 'Birth_Date', 'Guardian_Name', 'Guardian_Phone', 'Address', 'Discount', 'Status', 'Notes', 'Created_At'],
   Assignments: ['ID', 'Class_ID', 'Subject_ID', 'Teacher_ID', 'Periods', 'Max_Per_Day', 'Notes'],
   Timetable:   ['Class_ID', 'Day', 'Period', 'Subject_ID', 'Teacher_ID', 'Assignment_ID', 'Locked'],
-  Attendance:  ['ID', 'Date', 'Kind', 'Class_ID', 'Records', 'Present', 'Absent', 'Late', 'Excused', 'User', 'Updated_At'],
+  Attendance:  ['ID', 'Date', 'Kind', 'Class_ID', 'Records', 'Present', 'Absent', 'Late', 'Excused', 'User', 'Updated_At', 'Escaped', 'Permitted'],
   Exams:       ['ID', 'Name', 'Term', 'Class_ID', 'Subject_ID', 'Date', 'Max_Score', 'Pass_Score', 'Scores', 'User', 'Created_At'],
   FeePlans:    ['ID', 'Name', 'Grade', 'Amount', 'Notes', 'Created_At'],
   FeePayments: ['ID', 'Date', 'Student_ID', 'Amount', 'Notes', 'User'],
@@ -45,7 +45,8 @@ const PERMS = {
   teacher: ['saveAttendance', 'saveExam', 'changePassword']
 };
 
-const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر' };
+/** حالات الحضور (الحاضر بدون رمز): هروب = خرج دون إذن أثناء اليوم، إ = خروج بإذن */
+const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
 const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms'];
 const TOKEN_DAYS = 30;
 
@@ -820,7 +821,7 @@ function saveAttendance_(data, user) {
   const classId = kind === 'طلاب' ? requireField_(data.Class_ID, 'اختر الفصل') : '';
   const input = parseJson_(data.Records, {});
   const records = {};
-  Object.keys(input).forEach(k => { if (ATT_CODES[input[k]]) records[k] = input[k]; });
+  Object.keys(input).forEach(k => { if (ATT_CODES[input[k]] && !(kind === 'معلمين' && input[k] === 'ه')) records[k] = input[k]; });
 
   let total;
   if (kind === 'طلاب') {
@@ -830,11 +831,11 @@ function saveAttendance_(data, user) {
     total = readSheet_('Teachers').length;
   }
   const count = c => Object.keys(records).filter(k => records[k] === c).length;
-  const absent = count('غ'), late = count('ت'), excused = count('ع');
+  const absent = count('غ'), late = count('ت'), excused = count('ع'), escaped = count('ه'), permitted = count('إ');
   const id = 'ATT-' + date + '-' + (kind === 'طلاب' ? classId : 'TEACHERS');
   const obj = {
     Date: date, Kind: kind, Class_ID: classId, Records: JSON.stringify(records),
-    Present: Math.max(0, total - absent - excused), Absent: absent, Late: late, Excused: excused,
+    Present: Math.max(0, total - absent - excused), Absent: absent, Late: late, Excused: excused, Escaped: escaped, Permitted: permitted,
     User: user.username, Updated_At: new Date()
   };
   const row = findById_('Attendance', id);

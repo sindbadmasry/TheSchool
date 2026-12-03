@@ -44,6 +44,15 @@ assert.strictEqual(att.length, 1);
 assert.strictEqual(att[0].Date, '2026-11-29');
 assert.deepStrictEqual(JSON.parse(att[0].Records), { [st.ID]: 'ت' });
 assert.strictEqual(att[0].Late, 1); assert.strictEqual(att[0].Present, 15);
+// هروب وخروج بإذن: يُحسبان حضوراً لليوم مع عدّ منفصل، والهروب غير مسموح في حضور المعلمين
+const others = d.Students.filter(s => s.Class_ID === cls && s.ID !== st.ID);
+ok(A('saveAttendance', { Date: '2026-11-28', Kind: 'طلاب', Class_ID: cls, Records: { [st.ID]: 'ه', [others[0].ID]: 'إ', [others[1].ID]: 'غ' } }));
+let a2 = ok(A('getAllData')).Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls);
+assert.strictEqual(a2.Escaped, 1); assert.strictEqual(a2.Permitted, 1); assert.strictEqual(a2.Absent, 1); assert.strictEqual(a2.Present, 14);
+const tch = d.Teachers.slice(0, 2).map(t => t.ID);
+ok(A('saveAttendance', { Date: '2026-11-28', Kind: 'معلمين', Records: { [tch[0]]: 'ه', [tch[1]]: 'إ' } }));
+a2 = ok(A('getAllData')).Attendance.find(r => r.Kind === 'معلمين' && r.Date === '2026-11-28');
+assert.deepStrictEqual(JSON.parse(a2.Records), { [tch[1]]: 'إ' }); assert.strictEqual(a2.Escaped, 0); assert.strictEqual(a2.Permitted, 1);
 
 // الجدول
 const asg = d.Assignments.filter(a => a.Class_ID === cls);

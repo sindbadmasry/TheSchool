@@ -125,6 +125,12 @@ async function main() {
     assert.strictEqual(row.Absent, 1); assert.strictEqual(row.Present, 11);
     assert(w.versions.Attendance > 0);
     assert.strictEqual(Object.keys((await A.sync()).data).length, 0, 'adopted version');
+    // هروب وخروج بإذن (التعديل خلال اليوم يعيد كتابة نفس الصف)
+    const ew = ok(await A.run('saveAttendance', { Date: '2026-12-01', Kind: 'طلاب', Class_ID: cls, Records: { [st.ID]: 'ه' } }));
+    const er = ew.changes.Attendance.rows[0];
+    assert.strictEqual(er.ID, row.ID); assert.strictEqual(er.Escaped, 1); assert.strictEqual(er.Absent, 0); assert.strictEqual(er.Present, 12);
+    ok(await A.run('saveAttendance', { Date: '2026-12-01', Kind: 'طلاب', Class_ID: cls, Records: { [st.ID]: 'غ' } }));
+    await A.sync();
     // مستخدم آخر يعدّل الحضور: المزامنة تجلب شيت الحضور فقط وتدمج الصفوف
     const B = client();
     ok(await B.call('login', { username: 'admin', password: 'secret1' }));

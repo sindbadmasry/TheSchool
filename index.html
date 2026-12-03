@@ -257,11 +257,13 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <p x-show="existingAtt" class="text-[11px] font-bold text-emerald-700 bg-emerald-50 p-2 rounded-xl"><i class="fa-solid fa-circle-check ml-1"></i> مسجّل بواسطة <span x-text="existingAtt && existingAtt.User"></span> — يمكنك التعديل والحفظ مرة أخرى</p>
         </div>
 
-        <div class="grid grid-cols-4 gap-2 text-center">
+        <div class="grid grid-cols-3 gap-2 text-center">
           <div class="card p-2"><p class="text-[10px] font-black text-slate-400">حاضر</p><p class="font-black text-emerald-600" x-text="attCounts.present"></p></div>
           <div class="card p-2"><p class="text-[10px] font-black text-slate-400">غائب</p><p class="font-black text-rose-600" x-text="attCounts.absent"></p></div>
           <div class="card p-2"><p class="text-[10px] font-black text-slate-400">متأخر</p><p class="font-black text-amber-600" x-text="attCounts.late"></p></div>
           <div class="card p-2"><p class="text-[10px] font-black text-slate-400">بعذر</p><p class="font-black text-sky-600" x-text="attCounts.excused"></p></div>
+          <div x-show="attForm.kind === 'طلاب'" class="card p-2"><p class="text-[10px] font-black text-slate-400">هروب</p><p class="font-black text-fuchsia-600" x-text="attCounts.escaped"></p></div>
+          <div class="card p-2"><p class="text-[10px] font-black text-slate-400">خروج بإذن</p><p class="font-black text-teal-600" x-text="attCounts.permitted"></p></div>
         </div>
 
         <div class="flex gap-2">
@@ -272,13 +274,13 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
         <div class="space-y-2">
           <template x-for="(p, i) in attPeople" :key="p.id">
-            <div class="card p-3" :class="attMarks[p.id] === 'غ' ? 'border-rose-200 bg-rose-50/40' : ''">
+            <div class="card p-3" :class="attMarks[p.id] === 'غ' ? 'border-rose-200 bg-rose-50/40' : attMarks[p.id] === 'ه' ? 'border-fuchsia-200 bg-fuchsia-50/40' : ''">
               <div class="flex items-center justify-between mb-2">
                 <p class="font-black text-sm"><span class="text-slate-400 ml-1" x-text="(i + 1) + '.'"></span><span x-text="p.name"></span> <span class="text-[10px] text-slate-400" x-text="p.sub"></span></p>
-                <a x-show="attMarks[p.id] === 'غ' && p.phone && attForm.kind === 'طلاب'" :href="waLink(p.phone, absenceMsg(p.name, attForm.date))" target="_blank" class="p-1.5 px-2 bg-emerald-50 text-emerald-600 rounded-lg text-sm"><i class="fa-brands fa-whatsapp"></i></a>
+                <a x-show="(attMarks[p.id] === 'غ' || attMarks[p.id] === 'ه') && p.phone && attForm.kind === 'طلاب'" :href="waLink(p.phone, attMsg(attMarks[p.id], p.name, attForm.date))" target="_blank" class="p-1.5 px-2 bg-emerald-50 text-emerald-600 rounded-lg text-sm"><i class="fa-brands fa-whatsapp"></i></a>
               </div>
-              <div class="grid grid-cols-4 gap-1">
-                <template x-for="st in ATT_STATUSES" :key="st.code">
+              <div class="grid grid-cols-3 gap-1">
+                <template x-for="st in attStatuses" :key="st.code">
                   <button @click="setMark(p.id, st.code)" class="py-2 rounded-xl text-xs font-black transition-all" :class="(attMarks[p.id] || '') === st.code ? st.on : st.off" x-text="st.name"></button>
                 </template>
               </div>
@@ -312,9 +314,9 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="card p-4 overflow-x-auto">
           <p class="font-black text-sm mb-2">الحضور حسب الفصل</p>
           <table class="tbl w-full">
-            <tr><th>الفصل</th><th>أيام</th><th>غياب</th><th>تأخير</th><th>بعذر</th><th>الحضور</th></tr>
+            <tr><th>الفصل</th><th>أيام</th><th>غياب</th><th>تأخير</th><th>بعذر</th><th>هروب</th><th>إذن</th><th>الحضور</th></tr>
             <template x-for="r in repClassRows" :key="r.c.ID">
-              <tr><td class="font-black" x-text="r.c.Name"></td><td x-text="r.days"></td><td class="text-rose-600 font-black" x-text="r.absent"></td><td x-text="r.late"></td><td x-text="r.excused"></td>
+              <tr><td class="font-black" x-text="r.c.Name"></td><td x-text="r.days"></td><td class="text-rose-600 font-black" x-text="r.absent"></td><td x-text="r.late"></td><td x-text="r.excused"></td><td class="text-fuchsia-600 font-black" x-text="r.escaped"></td><td x-text="r.permitted"></td>
                 <td><div class="flex items-center gap-1"><div class="h-2 w-12 bg-slate-100 rounded-full overflow-hidden"><div class="h-full bg-emerald-500" :style="'width:' + r.rate + '%'"></div></div><span class="font-black" x-text="r.days ? r.rate + '%' : '-'"></span></div></td></tr>
             </template>
           </table>
@@ -331,8 +333,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               <div class="flex justify-between items-center py-2 text-sm">
                 <div><p class="font-black" x-text="x.s.Name"></p><p class="text-[10px] text-slate-400 font-bold" x-text="className(x.classId)"></p></div>
                 <div class="flex gap-2 items-center">
-                  <span class="chip" :class="x.code === 'غ' ? 'bg-rose-100 text-rose-700' : x.code === 'ت' ? 'bg-amber-100 text-amber-700' : 'bg-sky-100 text-sky-700'" x-text="ATT_STATUSES.find(a => a.code === x.code).name"></span>
-                  <a x-show="x.code === 'غ' && x.s.Guardian_Phone" :href="waLink(x.s.Guardian_Phone, absenceMsg(x.s.Name, rep.day))" target="_blank" class="p-1.5 px-2 bg-emerald-50 text-emerald-600 rounded-lg"><i class="fa-brands fa-whatsapp"></i></a>
+                  <span class="chip" :class="attChip(x.code)" x-text="(ATT_STATUSES.find(a => a.code === x.code) || {}).name"></span>
+                  <a x-show="(x.code === 'غ' || x.code === 'ه') && x.s.Guardian_Phone" :href="waLink(x.s.Guardian_Phone, attMsg(x.code, x.s.Name, rep.day))" target="_blank" class="p-1.5 px-2 bg-emerald-50 text-emerald-600 rounded-lg"><i class="fa-brands fa-whatsapp"></i></a>
                 </div>
               </div>
             </template>
@@ -346,7 +348,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <template x-for="x in repStudents" :key="x.s.ID">
               <button @click="openProfile(x.s)" class="w-full flex justify-between items-center py-2 text-right">
                 <div><p class="font-black text-sm" x-text="x.s.Name"></p><p class="text-[10px] text-slate-400 font-bold" x-text="className(x.s.Class_ID) + ' — نسبة الحضور ' + x.a.rate + '%'"></p></div>
-                <div class="flex gap-1"><span class="chip bg-rose-100 text-rose-700" x-text="'غ ' + x.a.absent"></span><span x-show="x.a.late" class="chip bg-amber-100 text-amber-700" x-text="'ت ' + x.a.late"></span><span x-show="x.a.excused" class="chip bg-sky-100 text-sky-700" x-text="'ع ' + x.a.excused"></span></div>
+                <div class="flex gap-1"><span class="chip bg-rose-100 text-rose-700" x-text="'غ ' + x.a.absent"></span><span x-show="x.a.late" class="chip bg-amber-100 text-amber-700" x-text="'ت ' + x.a.late"></span><span x-show="x.a.excused" class="chip bg-sky-100 text-sky-700" x-text="'ع ' + x.a.excused"></span><span x-show="x.a.escaped" class="chip bg-fuchsia-100 text-fuchsia-700" x-text="'هروب ' + x.a.escaped"></span><span x-show="x.a.permitted" class="chip bg-teal-100 text-teal-700" x-text="'إذن ' + x.a.permitted"></span></div>
               </button>
             </template>
             <p x-show="!repStudents.length" class="text-xs text-slate-400 font-bold py-2">لا يوجد</p>
@@ -358,7 +360,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <template x-for="x in repTeachers" :key="x.t.ID">
             <div class="flex justify-between items-center py-2 border-b last:border-0 text-sm">
               <p class="font-black" x-text="x.t.Name"></p>
-              <div class="flex gap-1"><span class="chip bg-rose-100 text-rose-700" x-text="'غ ' + x.absent"></span><span class="chip bg-amber-100 text-amber-700" x-text="'ت ' + x.late"></span><span class="chip bg-sky-100 text-sky-700" x-text="'ع ' + x.excused"></span></div>
+              <div class="flex gap-1"><span class="chip bg-rose-100 text-rose-700" x-text="'غ ' + x.absent"></span><span class="chip bg-amber-100 text-amber-700" x-text="'ت ' + x.late"></span><span class="chip bg-sky-100 text-sky-700" x-text="'ع ' + x.excused"></span><span x-show="x.permitted" class="chip bg-teal-100 text-teal-700" x-text="'إذن ' + x.permitted"></span></div>
             </div>
           </template>
         </div>
@@ -771,6 +773,13 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <p class="text-[11px] text-slate-500 font-bold break-all" dir="ltr" x-text="connLabel"></p>
           <button @click="openApiModal()" class="w-full btn btn-s"><i class="fa-solid fa-link ml-1"></i> إعدادات الاتصال</button>
           <button x-show="isFirebase && isAdmin" @click="openMigrate()" class="w-full btn btn-s"><i class="fa-solid fa-right-left ml-1"></i> نقل البيانات من Google Sheets</button>
+          <p class="text-[11px] text-slate-500 font-bold pt-2 border-t">جلب التحديثات من الأجهزة الأخرى</p>
+          <div class="grid grid-cols-3 gap-1">
+            <template x-for="o in SYNC_MODES" :key="o.v">
+              <button @click="setSyncMode(o.v)" class="py-2 rounded-xl text-[11px] font-black" :class="syncMode === o.v ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'" x-text="o.name"></button>
+            </template>
+          </div>
+          <p class="text-[10px] text-slate-400 font-bold">الحفظ يُرسل فوراً دائماً. هذا الإعداد يحدد متى يجلب الجهاز تعديلات الآخرين؛ ويمكنك دائماً الضغط على زر <i class="fa-solid fa-sync"></i> في الأعلى.</p>
           <p class="text-[11px] text-slate-500 font-bold" x-text="lastSyncText"></p>
           <button @click="fetchData(true)" class="w-full btn btn-s"><i class="fa-solid fa-cloud-arrow-down ml-1"></i> إعادة تحميل كل البيانات</button>
           <p class="text-[10px] text-slate-400 font-bold">التطبيق يحفظ البيانات على الجهاز ويجلب التغييرات فقط. استخدم هذا الزر لو عدّلت في الشيت مباشرة ولم يظهر التعديل.</p>
@@ -912,17 +921,19 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <a x-show="profileStudent.Guardian_Phone" :href="waLink(profileStudent.Guardian_Phone)" target="_blank" class="chip bg-emerald-50 text-emerald-700"><i class="fa-brands fa-whatsapp ml-1"></i>واتساب</a>
         </div>
 
-        <div class="grid grid-cols-4 gap-2 text-center">
+        <div class="grid grid-cols-3 gap-2 text-center">
           <div class="bg-slate-50 rounded-2xl p-2"><p class="text-[10px] font-black text-slate-400">الحضور</p><p class="font-black text-indigo-600" x-text="studentAtt(profileStudent.ID).rate + '%'"></p></div>
           <div class="bg-rose-50 rounded-2xl p-2"><p class="text-[10px] font-black text-slate-400">غياب</p><p class="font-black text-rose-600" x-text="studentAtt(profileStudent.ID).absent"></p></div>
           <div class="bg-amber-50 rounded-2xl p-2"><p class="text-[10px] font-black text-slate-400">تأخير</p><p class="font-black text-amber-600" x-text="studentAtt(profileStudent.ID).late"></p></div>
           <div class="bg-sky-50 rounded-2xl p-2"><p class="text-[10px] font-black text-slate-400">بعذر</p><p class="font-black text-sky-600" x-text="studentAtt(profileStudent.ID).excused"></p></div>
+          <div class="bg-fuchsia-50 rounded-2xl p-2"><p class="text-[10px] font-black text-slate-400">هروب</p><p class="font-black text-fuchsia-600" x-text="studentAtt(profileStudent.ID).escaped"></p></div>
+          <div class="bg-teal-50 rounded-2xl p-2"><p class="text-[10px] font-black text-slate-400">خروج بإذن</p><p class="font-black text-teal-600" x-text="studentAtt(profileStudent.ID).permitted"></p></div>
         </div>
         <div x-show="studentAtt(profileStudent.ID).list.length">
           <p class="lbl">آخر أيام الغياب / التأخير</p>
           <div class="flex flex-wrap gap-1">
             <template x-for="x in studentAtt(profileStudent.ID).list.slice(0, 20)" :key="x.date">
-              <span class="chip" :class="x.code === 'غ' ? 'bg-rose-50 text-rose-700' : x.code === 'ت' ? 'bg-amber-50 text-amber-700' : 'bg-sky-50 text-sky-700'" x-text="x.date + ' ' + x.code"></span>
+              <span class="chip" :class="attChip(x.code)" x-text="x.date + ' ' + (ATT_NAMES[x.code] || x.code)"></span>
             </template>
           </div>
         </div>
