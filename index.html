@@ -102,6 +102,42 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
     <!-- ===================== الرئيسية ===================== -->
     <div x-show="currentTab === 'home'" class="space-y-5">
+      <!-- جدول المعلم المسجل -->
+      <div x-show="user.role === 'teacher' && !user.teacherId" class="card p-4 text-xs font-bold text-amber-800 bg-amber-50">حسابك غير مرتبط باسمك في قائمة المعلمين، لذلك لا يظهر جدولك. اطلب من المدير ربطه من: الإدارة ← المستخدمين.</div>
+      <div x-show="myDay" id="myDay" class="card p-4 border-2 border-indigo-100">
+        <div class="flex items-center justify-between mb-3">
+          <p class="font-black text-sm"><i class="fa-solid fa-chalkboard-user text-indigo-500 ml-1"></i> جدولي <span x-text="myDay?.label"></span> <span class="text-slate-400" x-text="myDay && myDay.label === 'اليوم' ? '— ' + myDay.day : ''"></span></p>
+          <span class="chip bg-indigo-50 text-indigo-700" x-text="(myDay?.count || 0) + ' حصة'"></span>
+        </div>
+        <div x-show="myDay?.current || myDay?.next" class="mb-3 p-3 rounded-2xl text-white" :class="myDay?.current ? 'bg-gradient-to-l from-emerald-600 to-teal-600' : 'bg-gradient-to-l from-indigo-600 to-violet-600'">
+          <template x-if="myDay && (myDay.current || myDay.next)">
+            <div class="flex items-center gap-3">
+              <div class="flex-1">
+                <p class="text-[11px] font-bold opacity-90" x-text="myDay.current ? 'الآن — الحصة ' + (myDay.current.p + 1) : 'الحصة القادمة — ' + (myDay.next.p + 1) + (myDay.next.time ? ' الساعة ' + myDay.next.time : '')"></p>
+                <p class="font-black text-lg" x-text="subjectName((myDay.current || myDay.next).e.subjectId) + ' — ' + className((myDay.current || myDay.next).e.classId)"></p>
+              </div>
+              <button @click="openAttFor((myDay.current || myDay.next).e.classId)" class="chip bg-white/20 text-white">الحضور</button>
+            </div>
+          </template>
+        </div>
+        <p x-show="myDay && !myDay.count" class="text-xs text-slate-400 font-bold">لا توجد حصص <span x-text="myDay?.label"></span> 🎉</p>
+        <div class="space-y-1.5">
+          <template x-for="x in (myDay?.rows || [])" :key="x.p">
+            <div class="flex items-center gap-3 p-2 rounded-xl" :class="x.state === 'now' && x.e ? 'bg-emerald-50 ring-2 ring-emerald-400' : x.state === 'next' ? 'bg-indigo-50 ring-1 ring-indigo-300' : x.e ? 'bg-slate-50' : 'bg-white border border-dashed'" :style="x.state === 'done' ? 'opacity:.5' : ''">
+              <span class="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center font-black text-sm" :class="x.e ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-400'" x-text="x.p + 1"></span>
+              <div class="flex-1 min-w-0">
+                <p class="font-black text-sm truncate" :class="!x.e && 'text-slate-400'" x-text="x.e ? subjectName(x.e.subjectId) + ' — ' + className(x.e.classId) : 'فراغ'"></p>
+                <p x-show="x.time" class="text-[11px] text-slate-500 font-bold" x-text="x.time" dir="ltr" style="text-align:right"></p>
+              </div>
+              <span x-show="x.state === 'now' && x.e" class="chip bg-emerald-600 text-white">الآن</span>
+              <span x-show="x.state === 'done' && x.e" class="text-emerald-600"><i class="fa-solid fa-check"></i></span>
+              <button x-show="x.e && myDay.isToday && x.state !== 'done'" @click="openAttFor(x.e.classId)" class="chip bg-emerald-50 text-emerald-700">الحضور</button>
+            </div>
+          </template>
+        </div>
+        <button @click="openMyWeek()" class="w-full btn btn-s text-xs mt-3"><i class="fa-solid fa-calendar-week ml-1"></i> جدولي الأسبوعي كاملاً</button>
+      </div>
+
       <div class="bg-gradient-to-br from-indigo-600 to-violet-700 p-5 rounded-3xl text-white shadow-xl relative overflow-hidden">
         <p class="text-xs font-bold opacity-80" x-text="dayName(today()) + ' ' + today() + (setting('Academic_Year','') ? ' — العام الدراسي ' + setting('Academic_Year','') : '')"></p>
         <h3 class="text-2xl font-black mt-1">حضور اليوم: <span class="tabular-nums" x-text="todayAtt.total ? todayAtt.rate + '%' : '—'"></span></h3>
@@ -124,21 +160,6 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <button x-show="isStaff" @click="goTab('students'); openStudentModal()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-user-plus block text-2xl mb-1 text-indigo-500"></i>طالب جديد</button>
         <button x-show="isStaff" @click="goTab('finance'); openPayModal()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-money-bill-wave block text-2xl mb-1 text-emerald-500"></i>تحصيل مصروفات</button>
         <button x-show="!isStaff" @click="goTab('grades')" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-file-pen block text-2xl mb-1 text-indigo-500"></i>رصد الدرجات</button>
-      </div>
-
-      <!-- جدولي اليوم -->
-      <div x-show="user.teacherId" class="card p-4">
-        <p class="font-black text-sm mb-3"><i class="fa-solid fa-chalkboard-user text-indigo-500 ml-1"></i> حصصي اليوم</p>
-        <p x-show="!myToday.length" class="text-xs text-slate-400 font-bold">لا توجد حصص اليوم</p>
-        <div class="space-y-2">
-          <template x-for="x in myToday" :key="x.p">
-            <div class="flex items-center gap-3 p-2 rounded-xl bg-slate-50">
-              <span class="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-black text-sm" x-text="x.p + 1"></span>
-              <div class="flex-1"><p class="font-black text-sm" x-text="subjectName(x.e?.subjectId)"></p><p class="text-[11px] text-slate-500 font-bold" x-text="'فصل ' + className(x.e?.classId) + (periodTimes[x.p] ? ' — ' + periodTimes[x.p] : '')"></p></div>
-              <button @click="openAttFor(x.e?.classId)" class="chip bg-emerald-50 text-emerald-700">الحضور</button>
-            </div>
-          </template>
-        </div>
       </div>
 
       <!-- فصول لم يسجل حضورها -->

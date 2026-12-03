@@ -414,6 +414,20 @@ function del(url) {
     await synced();
     const s = await app(() => { const a = document.body._x_dataStack[0]; return { role: a.user.role, tabs: a.tabs.map(t => t.id), pay: a.data.FeePayments.length, tt: a.data.Timetable.length, att: a.data.Attendance.length, xls: a.xlsDefs.map(d => d.key) }; });
     assert(s.role === 'teacher' && !s.tabs.includes('finance') && s.pay === 0 && s.tt === 192 && s.att === 2 && s.xls.join() === 'exams,attendance', JSON.stringify(s));
+    // جدولي في الرئيسية: كل حصص المعلم في اليوم المعروض، والحصة الحالية حسب المواعيد
+    await page.waitForSelector('#myDay', { state: 'visible' });
+    const md = await app(() => {
+      const a = document.body._x_dataStack[0], m = a.myDay, tid = a.user.teacherId, d = a.days.indexOf(m.day);
+      const expected = a.data.Timetable.filter(r => r.Teacher_ID === tid && +r.Day === d).length;
+      const row = a.data.Settings.find(r => r.Key === 'Period_Times');
+      if (row) row.Value = '8:00,8:45,9:30,10:15,11:00,11:45,12:30'; else a.data.Settings.push({ Key: 'Period_Times', Value: '8:00,8:45,9:30,10:15,11:00,11:45,12:30' });
+      const t = new Date(); t.setHours(9, 40, 0, 0); a.clock = t.getTime();
+      const m2 = a.myDay;
+      return { count: m.count, expected, label: m.label, states: m2.isToday ? m2.rows.slice(0, 3).map(r => r.state) : null, starts: a.periodStarts.slice(0, 3), shown: document.querySelectorAll('#myDay .space-y-1\\.5 > div').length };
+    });
+    assert(md.count > 0 && md.count === md.expected && md.shown > 0, JSON.stringify(md));
+    assert(md.starts.join() === '480,525,570', JSON.stringify(md));
+    if (md.states) assert(md.states[0] === 'done' && md.states[1] === 'done' && md.states[2] === 'now', JSON.stringify(md));
     await shot('f06-teacher');
   });
 

@@ -204,6 +204,7 @@ function schoolApp() {
     exClass: '', exTerm: '', exSubject: '',
     examModal: { show: false }, examForm: {},
     scoreModal: { show: false, id: '' }, scores: {},
+    clock: Date.now(),
     cardForm: { classId: '', term: '', q: '', style: 'fancy' }, cardLimit: 40,
 
     // المالية
@@ -238,6 +239,7 @@ function schoolApp() {
       const bg = () => { if (this.syncMode !== 'manual' && this.isLoggedIn && !this.loading && document.visibilityState === 'visible' && Date.now() - this.lastSync > 300000) this.fetchData(); };
       document.addEventListener('visibilitychange', bg);
       setInterval(() => { if (this.outbox.length) this.flush(); if (this.syncMode === 'auto') bg(); }, 30000);
+      setInterval(() => { this.clock = Date.now(); }, 30000);
       window.addEventListener('online', () => { this.online = true; this.flush(); });
       window.addEventListener('offline', () => { this.online = false; });
       // تقرير أو فلتر بتاريخ أقدم من المحمّل على الجهاز ← نجلب الأقدم تلقائياً
@@ -713,16 +715,56 @@ function schoolApp() {
       const done = new Set(this.data.Attendance.filter(r => r.Kind !== 'معلمين' && r.Date === this.today()).map(r => String(r.Class_ID)));
       return this.classes.filter(c => !done.has(String(c.ID)));
     },
-    get myToday() {
-      const d = this.todayDayIndex;
-      if (d < 0 || !this.user.teacherId) return [];
-      return this.periodList.map(p => ({ p, e: (this.ttIndex.t[this.user.teacherId + '|' + d + '|' + p] || [])[0] })).filter(x => x.e);
+    /** بداية كل حصة بالدقائق من "مواعيد الحصص" (8:00, 8:45 ... 1:15 تُفهم بعد الظهر) */
+    get periodStarts() {
+      let last = -1;
+      return this.periodList.map(p => {
+        const m = /^(\d{1,2})[:.](\d{2})/.exec(this.periodTimes[p] || '');
+        if (!m) return null;
+        let v = +m[1] * 60 + +m[2];
+        if (last >= 0 && v <= last && v + 720 > last) v += 720;
+        last = v;
+        return v;
+      });
+    },
+    /** جدول المعلم المسجل: اليوم، أو أقرب يوم دراسة قادم لو اليوم إجازة */
+    get myDay() {
+      const tid = this.user.teacherId;
+      if (!tid || !this.days.length) return null;
+      const now = new Date(this.clock);
+      let d = this.todayDayIndex, label = 'اليوم';
+      if (d < 0) {
+        for (let i = 1; i <= 7 && d < 0; i++) {
+          d = this.days.indexOf(JS_DAY_NAMES[(now.getDay() + i) % 7]);
+          if (d >= 0) label = i === 1 ? 'غداً' : 'يوم ' + this.days[d];
+        }
+      }
+      if (d < 0) return null;
+      const isToday = label === 'اليوم';
+      const mins = now.getHours() * 60 + now.getMinutes(), st = this.periodStarts;
+      const rows = this.periodList.map(p => ({ p, e: (this.ttIndex.t[tid + '|' + d + '|' + p] || [])[0], time: this.periodTimes[p] || '', state: '' }));
+      let lastP = -1;
+      rows.forEach(r => { if (r.e) lastP = r.p; });
+      const busy = rows.filter(r => r.e);
+      if (isToday && st.some(x => x !== null)) {
+        rows.forEach(r => {
+          const a = st[r.p]; if (a === null) return;
+          const b = st[r.p + 1] !== null && st[r.p + 1] !== undefined ? st[r.p + 1] : a + 45;
+          r.state = mins >= b ? 'done' : mins >= a ? 'now' : '';
+        });
+        const next = rows.find(r => r.e && r.state === '');
+        if (next) next.state = 'next';
+      }
+      // عرض الحصص حتى آخر حصة للمعلم (الفراغ بينها يظهر "فراغ")
+      return { label, day: this.days[d], isToday, rows: rows.filter(r => r.p <= lastP), count: busy.length,
+        current: rows.find(r => r.state === 'now' && r.e), next: rows.find(r => r.state === 'next') };
     },
     get alertStudents() {
       const from = this.today().slice(0, 8) + '01';
       return this.activeStudents.map(s => ({ s, n: (this.idx.att[s.ID] || []).filter(x => x.code === 'غ' && x.date >= from).length }))
         .filter(x => x.n >= this.absenceAlert).sort((a, b) => b.n - a.n).slice(0, 20);
     },
+    openMyWeek() { this.ttMode = 'teacher'; this.ttTeacher = this.user.teacherId; this.goTab('timetable'); },
     openAttFor(classId) { this.attForm.classId = classId; this.attForm.kind = 'طلاب'; this.attForm.date = this.today(); this.attView = 'take'; this.loadAttForm(); this.goTab('attendance'); },
 
     /* ================= الطلاب ================= */
