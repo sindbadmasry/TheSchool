@@ -1,0 +1,56 @@
+rules_version = '2';
+// قواعد حماية نظام إدارة المدرسة على Firebase (بدون سيرفر).
+// كل مستخدم له مستند logins/{uid} فيه دوره؛ حذفه أو إيقافه يمنع الوصول فوراً.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function loginPath() { return /databases/$(db)/documents/logins/$(request.auth.uid); }
+    function active() { return signedIn() && exists(loginPath()) && get(loginPath()).data.active == true; }
+    function role() { return get(loginPath()).data.role; }
+    function isAdmin() { return active() && role() == 'admin'; }
+    function isStaff() { return active() && role() in ['admin', 'staff']; }
+    function isFinance(sheet) { return sheet in ['FeePlans', 'FeePayments', 'Expenses']; }
+    // إنشاء حساب المدير الأول: مسموح مرة واحدة فقط قبل تهيئة قاعدة البيانات
+    function setupBatch() {
+      return signedIn()
+        && !exists(/databases/$(db)/documents/meta/state)
+        && getAfter(/databases/$(db)/documents/meta/state).data.setupBy == request.auth.uid;
+    }
+    function canWrite(sheet, bucket) {
+      return isAdmin()
+        || (isStaff() && sheet in ['Students', 'Attendance', 'Exams', 'FeePayments', 'Expenses'])
+        // المعلم: الحضور (بدون حضور المعلمين) والدرجات فقط
+        || (active() && role() == 'teacher' && ((sheet == 'Attendance' && !bucket.matches('.*_T$')) || sheet == 'Exams'));
+    }
+
+    // حالة قاعدة البيانات: عداد الكتابات وأرقام الإصدارات (يقرأها الجميع لمعرفة هل تمت التهيئة)
+    match /meta/state {
+      allow get: if true;
+      allow create: if signedIn() && request.resource.data.setupBy == request.auth.uid && request.resource.data.counter == 1;
+      allow update: if active()
+        && request.resource.data.counter == resource.data.counter + 1
+        && request.resource.data.setupBy == resource.data.setupBy;
+    }
+    // اسم المستخدم ← البريد الداخلي لتسجيل الدخول
+    match /names/{username} {
+      allow get: if true;
+      allow write: if isAdmin() || setupBatch();
+    }
+    match /logins/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow write: if isAdmin() || (setupBatch() && uid == request.auth.uid);
+    }
+    match /users/{username} {
+      allow read: if isAdmin();
+      allow write: if isAdmin() || setupBatch();
+    }
+    // منع تكرار العمليات المرسلة من طابور الجهاز
+    match /requests/{id} {
+      allow get, create: if active() && id.matches(request.auth.uid + '_.+');
+    }
+    match /data/{sheet}/buckets/{bucket} {
+      allow read: if active() && (!isFinance(sheet) || isStaff());
+      allow write: if canWrite(sheet, bucket) || (sheet == 'Settings' && setupBatch());
+    }
+  }
+}

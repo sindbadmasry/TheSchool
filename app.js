@@ -1,5 +1,9 @@
 /* نظام إدارة المدرسة - منطق الواجهة (Alpine.js) */
 const API_URL_KEY = 'school_api_url';
+const BACKEND_KEY = 'school_backend';
+const FB_CONFIG_KEY = 'school_fb_config';
+const FB_VERSION = '10.14.1';
+const FB_SCRIPTS = ['app', 'auth', 'firestore'].map(m => 'https://www.gstatic.com/firebasejs/' + FB_VERSION + '/firebase-' + m + '-compat.js');
 const SESSION_KEY = 'school_session';
 const ALL_DAYS = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
 const JS_DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
@@ -24,6 +28,43 @@ const GENDERS = { 'ذكر': 'ذكر', 'ولد': 'ذكر', 'm': 'ذكر', 'male':
 const nameKey = v => String(v === undefined || v === null ? '' : v).trim().replace(/\s+/g, ' ').toLowerCase();
 const headerKey = v => String(v || '').replace(/\*/g, '').split('(')[0].trim();
 let xlsxPromise = null;
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = src;
+    sc.onload = resolve;
+    sc.onerror = () => reject(new Error('تعذر تحميل ' + src));
+    document.head.appendChild(sc);
+  });
+}
+/** يقرأ إعدادات Firebase سواء لُصقت كـ JSON أو ككود firebaseConfig من Firebase Console */
+function parseFbConfig(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  let o = null;
+  try { o = JSON.parse(t); } catch (e) {
+    o = {};
+    t.replace(/["']?(\w+)["']?\s*:\s*["']([^"']+)["']/g, (m, k, v) => { o[k] = v; return m; });
+  }
+  if (!o || !o.apiKey || !o.projectId) return null;
+  const cfg = { apiKey: o.apiKey, authDomain: o.authDomain || o.projectId + '.firebaseapp.com', projectId: o.projectId, appId: o.appId || '' };
+  if (o.emulator && o.emulator.firestore) cfg.emulator = o.emulator; // للاختبار على المحاكي فقط
+  return cfg;
+}
+const fbBackends = {};
+/** تحميل Firebase + محرك التطبيق عند اختيار Firebase فقط (مستخدمو Google Sheets لا يحمّلونه) */
+function loadFirebaseBackend(config) {
+  const key = JSON.stringify(config);
+  if (!fbBackends[key]) {
+    fbBackends[key] = (async () => {
+      if (!window.firebase) { await loadScript(FB_SCRIPTS[0]); await Promise.all(FB_SCRIPTS.slice(1).map(loadScript)); }
+      if (!window.SchoolFirebase) await loadScript('firebase-backend.js');
+      const code = await (await fetch('Code.gs', { cache: 'no-cache' })).text();
+      return window.SchoolFirebase.create({ firebase: window.firebase, config, codeSource: code, name: 'school-' + Object.keys(fbBackends).length });
+    })().catch(e => { delete fbBackends[key]; throw e; });
+  }
+  return fbBackends[key];
+}
 function loadXlsx() {
   if (window.XLSX) return Promise.resolve(window.XLSX);
   if (!xlsxPromise) {
@@ -83,7 +124,8 @@ function schoolApp() {
     isLoggedIn: false,
     user: { username: '', role: '', teacherId: '' },
     token: '',
-    apiUrl: '',
+    apiUrl: '', backend: 'gas', fbConfig: null,
+    migrateModal: { show: false, url: '', username: '', password: '', status: '' },
     currentTab: 'home',
     data: EMPTY_DATA(),
     idx: { att: {}, classDays: {}, teacherAtt: {}, paid: {} },
@@ -91,7 +133,7 @@ function schoolApp() {
     toast: { show: false, message: '', type: 'ok', timer: null },
     confirmBox: { show: false, message: '', fn: null },
     apiModal: false,
-    apiForm: { url: '', status: '', ok: false },
+    apiForm: { mode: 'gas', url: '', fbText: '', status: '', ok: false },
     versions: {}, syncing: false, lastSync: 0, cacheTimer: null,
     outbox: [], flushing: false, online: navigator.onLine !== false, since: '',
     ATT_STATUSES, ALL_DAYS, SUBJECT_COLORS, ROLE_NAMES,
@@ -141,6 +183,8 @@ function schoolApp() {
     /* ================= التهيئة ================= */
     init() {
       this.apiUrl = this.storageGet(API_URL_KEY) || '';
+      this.backend = this.storageGet(BACKEND_KEY) === 'firebase' ? 'firebase' : 'gas';
+      this.fbConfig = parseFbConfig(this.storageGet(FB_CONFIG_KEY));
       this.apiForm.url = this.apiUrl;
       const t = this.today();
       this.attForm.date = t;
@@ -157,7 +201,7 @@ function schoolApp() {
       this.$watch('rep.from', v => this.ensureSince(v));
       this.$watch('finFilter.from', v => this.ensureSince(v));
       const saved = this.storageGet(SESSION_KEY);
-      if (saved && this.apiUrl) {
+      if (saved && this.connected) {
         try {
           const s = JSON.parse(saved);
           this.user = s.user; this.token = s.token; this.isLoggedIn = true;
@@ -202,7 +246,30 @@ function schoolApp() {
     },
 
     /* ================= الاتصال بالسكريبت ================= */
+    get isFirebase() { return this.backend === 'firebase'; },
+    get connected() { return this.isFirebase ? !!this.fbConfig : !!this.apiUrl; },
+    get connId() { return this.isFirebase ? 'fb:' + (this.fbConfig ? this.fbConfig.projectId : '') : this.apiUrl; },
+    get connLabel() { return this.isFirebase ? 'Firebase: ' + (this.fbConfig ? this.fbConfig.projectId : '—') : (this.apiUrl || '—'); },
+    fb() { return loadFirebaseBackend(this.fbConfig); },
+    /** البيانات كما هي على الخادم (بدون العمليات التي تنتظر الإرسال) — يعتمد عليها محرك Firebase */
+    serverData() {
+      const out = {};
+      Object.keys(this.data).forEach(n => { const a = this.data[n]; out[n] = a.some(r => r && r._pending) ? a.filter(r => !r._pending) : a; });
+      return out;
+    },
     async callApi(action, data = {}, url, requestId) {
+      if (this.isFirebase && !url) {
+        if (!this.fbConfig) { this.notify('اضبط إعدادات Firebase من إعدادات الاتصال أولاً', 'error'); return { success: false, error: 'no url' }; }
+        let json;
+        try {
+          const fb = await this.fb();
+          json = await fb.call(action, data, { versions: this.versions, since: this.since, requestId, cache: this.serverData() });
+        } catch (e) {
+          return { success: false, network: true, error: 'فشل الاتصال بـ Firebase. تأكد من الإنترنت.' };
+        }
+        if (json && json.authError) { this.notify(json.error, 'error'); this.logout(true); }
+        return json;
+      }
       const target = url || this.apiUrl;
       if (!target) { this.notify('اضبط رابط Google Apps Script من إعدادات الاتصال أولاً', 'error'); return { success: false, error: 'no url' }; }
       try {
@@ -232,18 +299,44 @@ function schoolApp() {
       return false;
     },
     validUrl(u) { return /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec\/?$/.test(String(u || '').trim()); },
-    openApiModal() { this.apiForm = { url: this.apiUrl, status: '', ok: false }; this.apiModal = true; },
+    openApiModal() {
+      this.apiForm = { mode: this.backend, url: this.apiUrl, fbText: this.fbConfig ? JSON.stringify(this.fbConfig, null, 1) : '', status: '', ok: false };
+      this.apiModal = true;
+    },
     saveApiUrl() {
+      if (this.apiForm.mode === 'firebase') {
+        const cfg = parseFbConfig(this.apiForm.fbText);
+        if (!cfg) { this.apiForm.status = 'الصق إعدادات Firebase (firebaseConfig) كما تظهر في Firebase Console'; this.apiForm.ok = false; return false; }
+        const changed = !this.isFirebase || !this.fbConfig || this.fbConfig.projectId !== cfg.projectId || this.fbConfig.apiKey !== cfg.apiKey;
+        if (changed && this.isLoggedIn) this.logout(true);
+        this.fbConfig = cfg; this.backend = 'firebase';
+        this.storageSet(FB_CONFIG_KEY, JSON.stringify(cfg)); this.storageSet(BACKEND_KEY, 'firebase');
+        this.apiForm.status = 'تم الحفظ'; this.apiForm.ok = true;
+        this.notify('تم حفظ إعدادات Firebase');
+        return true;
+      }
       const u = String(this.apiForm.url || '').trim();
       if (!this.validUrl(u)) { this.apiForm.status = 'الرابط غير صحيح. يجب أن يكون بالشكل: https://script.google.com/macros/s/.../exec'; this.apiForm.ok = false; return false; }
-      const changed = u !== this.apiUrl;
+      const changed = u !== this.apiUrl || this.isFirebase;
+      if (changed && this.isLoggedIn) this.logout(true);
       this.apiUrl = u; this.storageSet(API_URL_KEY, u);
+      this.backend = 'gas'; this.storageSet(BACKEND_KEY, 'gas');
       this.apiForm.status = 'تم حفظ الرابط'; this.apiForm.ok = true;
       this.notify('تم حفظ رابط السكريبت');
       if (changed && this.isLoggedIn) { this.notify('تم تغيير الرابط، سجّل الدخول مرة أخرى'); this.logout(); }
       return true;
     },
     async testApi() {
+      if (this.apiForm.mode === 'firebase') {
+        const cfg = parseFbConfig(this.apiForm.fbText);
+        if (!cfg) { this.apiForm.status = 'إعدادات Firebase غير صحيحة'; this.apiForm.ok = false; return; }
+        this.apiForm.status = 'جاري الاختبار...'; this.apiForm.ok = true;
+        let res;
+        try { res = await (await loadFirebaseBackend(cfg)).call('ping', {}); } catch (e) { res = { success: false, error: e.message }; }
+        this.apiForm.ok = !!(res && res.success);
+        this.apiForm.status = this.apiForm.ok ? 'تم الاتصال بنجاح ✓' : ('فشل الاتصال: ' + (res && res.error || '') + ' — تأكد من إنشاء Firestore ونشر قواعد الأمان');
+        return;
+      }
       const u = String(this.apiForm.url || '').trim();
       if (!this.validUrl(u)) { this.apiForm.status = 'الرابط غير صحيح'; this.apiForm.ok = false; return; }
       this.apiForm.status = 'جاري الاختبار...'; this.apiForm.ok = true;
@@ -253,11 +346,11 @@ function schoolApp() {
     },
 
     /* ================= الدخول ================= */
-    async login() {
-      if (!this.apiUrl) { this.openApiModal(); return; }
+    async login(action) {
+      if (!this.connected) { this.openApiModal(); return; }
       if (!this.loginForm.username || !this.loginForm.password) return this.notify('أدخل اسم المستخدم وكلمة المرور', 'error');
       this.loading = true;
-      const res = await this.callApi('login', this.loginForm);
+      const res = await this.callApi(action || 'login', this.loginForm);
       this.loading = false;
       if (res && res.success) {
         this.user = res.user; this.token = res.token; this.isLoggedIn = true; this.currentTab = 'home';
@@ -265,6 +358,10 @@ function schoolApp() {
         this.loginForm.password = '';
         await this.loadCache();
         this.fetchData();
+        if (action === 'setup') this.notify('تم إنشاء حساب المدير');
+      } else if (res && res.needsSetup) {
+        // Firebase أول مرة: لا يوجد مستخدمون بعد ← البيانات المدخلة تصبح حساب المدير
+        this.confirmBox = { show: true, ok: true, icon: 'fa-user-shield', message: 'قاعدة البيانات جديدة ولا يوجد حساب مدير بعد. إنشاء حساب مدير باسم "' + this.loginForm.username + '" وكلمة المرور المدخلة؟', fn: () => this.login('setup') };
       } else {
         this.notify(res && res.error || 'خطأ في تسجيل الدخول', 'error');
       }
@@ -275,6 +372,7 @@ function schoolApp() {
         return;
       }
       if (this.user.username) { idb.del(this.cacheKey()); idb.del(this.outboxKey()); }
+      if (this.isFirebase && this.fbConfig) this.fb().then(f => f.logout()).catch(() => {});
       this.outbox = []; this.since = '';
       this.storageRemove(SESSION_KEY);
       this.isLoggedIn = false; this.token = ''; this.user = { username: '', role: '', teacherId: '' };
@@ -282,8 +380,8 @@ function schoolApp() {
     },
 
     /* ================= المزامنة ================= */
-    cacheKey() { return 'data|' + this.apiUrl + '|' + this.user.username; },
-    outboxKey() { return 'outbox|' + this.apiUrl + '|' + this.user.username; },
+    cacheKey() { return 'data|' + this.connId + '|' + this.user.username; },
+    outboxKey() { return 'outbox|' + this.connId + '|' + this.user.username; },
     async loadCache() {
       const [c, ob] = await Promise.all([idb.get(this.cacheKey()), idb.get(this.outboxKey())]);
       if (!this.isLoggedIn) return;
@@ -353,6 +451,36 @@ function schoolApp() {
       this.afterData(names, false);
       this.saveCache();
     },
+    /* ---- نقل البيانات من Google Sheets إلى Firebase ---- */
+    openMigrate() { this.migrateModal = { show: true, url: this.apiUrl, username: 'admin', password: '', status: '' }; },
+    async migrateFromSheets() {
+      const m = this.migrateModal;
+      if (!this.validUrl(m.url)) { m.status = 'رابط Google Apps Script غير صحيح'; return; }
+      const post = async (action, data, token) => {
+        const r = await fetch(m.url.trim(), { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, data, token }) });
+        return r.json();
+      };
+      try {
+        m.status = 'جاري تسجيل الدخول في Google Sheets...';
+        const l = await post('login', { username: m.username, password: m.password });
+        if (!l.success) { m.status = l.error || 'فشل تسجيل الدخول'; return; }
+        m.status = 'جاري قراءة البيانات...';
+        const d = await post('getData', { force: true }, l.token);
+        if (!d.success) { m.status = d.error || 'تعذر قراءة البيانات'; return; }
+        const n = (d.data.Students || []).length, c = (d.data.Classes || []).length;
+        this.confirmBox = { show: true, message: 'سيتم استبدال بيانات Firebase الحالية بالكامل ببيانات الشيت (' + c + ' فصل، ' + n + ' طالب). المستخدمون لا يُنقلون وتضيفهم من جديد. متابعة؟', fn: async () => {
+          m.status = 'جاري النقل إلى Firebase...';
+          this.loading = true;
+          const res = await this.callApi('importAll', { data: d.data });
+          this.loading = false;
+          if (res && res.success) { m.show = false; this.notify('تم نقل البيانات إلى Firebase'); this.fetchData(true); }
+          else m.status = (res && res.error) || 'فشل النقل';
+        } };
+      } catch (e) {
+        m.status = 'تعذر الاتصال بـ Google Sheets: ' + e.message;
+      }
+    },
+
     /* ---- الحفظ الفوري + طابور الإرسال ---- */
     /** يحفظ على الجهاز فوراً ويضيف العملية للطابور، ثم يرسلها في الخلفية */
     enqueue(action, payload, okMsg) {

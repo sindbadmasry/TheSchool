@@ -1,0 +1,318 @@
+/**
+ * اختبار تشغيل التطبيق على Firebase (بدون سيرفر) على المحاكي الحقيقي لـ Firestore و Auth مع قواعد الأمان.
+ * التشغيل: npm run test:firebase   (يتطلب Java)
+ */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const firebase = require('firebase/compat/app');
+require('firebase/compat/auth');
+require('firebase/compat/firestore');
+firebase.firestore.setLogLevel('silent');
+const SchoolFirebase = require('../firebase-backend.js');
+
+const codeSource = fs.readFileSync(path.join(__dirname, '..', 'Code.gs'), 'utf8');
+const FS_HOST = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085').split(':');
+const AUTH_URL = 'http://' + (process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099');
+const PROJECT = process.env.GCLOUD_PROJECT || 'demo-school';
+const config = { apiKey: 'demo-key', authDomain: PROJECT + '.firebaseapp.com', projectId: PROJECT, appId: 'demo-app' };
+
+let n = 0;
+function newApp() {
+  const app = firebase.initializeApp(config, 'c' + (n++));
+  app.firestore().useEmulator(FS_HOST[0], Number(FS_HOST[1]));
+  app.auth().useEmulator(AUTH_URL, { disableWarnings: true });
+  return app;
+}
+
+/** عميل مبسّط يحاكي ما يفعله app.js: كاش البيانات + الإصدارات + تطبيق التغييرات */
+function client() {
+  const app = newApp();
+  const b = SchoolFirebase.create({ firebase, app, codeSource, emulatorAuth: AUTH_URL });
+  const c = {
+    b, app, versions: {}, data: {}, since: '',
+    call(action, data, requestId) { return b.call(action, data, { versions: c.versions, since: c.since, requestId, cache: c.data }); },
+    async sync(force) {
+      const r = await b.call('getData', { versions: force ? {} : c.versions, force: !!force }, { since: c.since, cache: c.data });
+      ok(r);
+      Object.assign(c.data, r.data);
+      c.versions = r.versions;
+      return r;
+    },
+    async run(action, data, requestId) {
+      const r = await c.call(action, data, requestId);
+      if (r.success) c.apply(r);
+      return r;
+    },
+    apply(res) {
+      Object.keys(res.changes || {}).forEach(name => {
+        const ch = res.changes[name];
+        if (ch.full) { c.data[name] = ch.full; return; }
+        const key = { Users: 'Username', Settings: 'Key' }[name] || 'ID';
+        let arr = (c.data[name] || []).slice();
+        (ch.rows || []).forEach(r => { const i = arr.findIndex(x => String(x[key]) === String(r[key])); if (i >= 0) arr[i] = r; else arr.push(r); });
+        const del = new Set((ch.deleted || []).map(String));
+        arr = arr.filter(r => !del.has(String(r[key])));
+        c.data[name] = arr;
+        if (res.versions && res.versions[name] !== undefined) c.versions[name] = res.versions[name];
+      });
+    }
+  };
+  return c;
+}
+const ok = r => { assert(r && r.success, JSON.stringify(r)); return r; };
+const fail = (r, re) => { assert(r && !r.success, 'expected failure: ' + JSON.stringify(r)); if (re) assert(re.test(r.error), r.error); return r; };
+const denied = async p => { try { await p; } catch (e) { assert.strictEqual(e.code, 'permission-denied', e.message); return; } assert.fail('expected permission-denied'); };
+
+async function clearEmulators() {
+  const http = require('http');
+  const del = url => new Promise((res, rej) => { const r = http.request(url, { method: 'DELETE' }, x => { x.resume(); x.on('end', res); }); r.on('error', rej); r.end(); });
+  await del(`http://${FS_HOST.join(':')}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`);
+  await del(`${AUTH_URL}/emulator/v1/projects/${PROJECT}/accounts`);
+}
+
+async function main() {
+  await clearEmulators();
+  const step = async (name, fn) => { process.stdout.write('• ' + name + ' ... '); await fn(); console.log('ok'); };
+
+  const A = client();
+  await step('أول تشغيل: إنشاء حساب المدير', async () => {
+    ok(await A.call('ping'));
+    const r = await A.call('login', { username: 'admin', password: 'secret1' });
+    assert(r.needsSetup, JSON.stringify(r));
+    fail(await A.call('setup', { username: 'admin', password: '123' }), /6 أحرف/);
+    ok(await A.call('setup', { username: 'admin', password: 'secret1' }));
+    fail(await client().call('setup', { username: 'x', password: 'secret2' }), /من قبل/);
+    const s = await A.sync();
+    assert.strictEqual(s.me.role, 'admin');
+    assert(A.data.Settings.find(x => x.Key === 'School_Name'));
+    assert.deepStrictEqual(A.data.Users.map(u => u.Username), ['admin']);
+  });
+
+  await step('تسجيل الدخول من جهاز آخر', async () => {
+    const X = client();
+    fail(await X.call('login', { username: 'admin', password: 'wrong12' }), /غير صحيحة/);
+    fail(await X.call('login', { username: 'nobody', password: 'wrong12' }), /غير صحيحة/);
+    ok(await X.call('login', { username: 'admin', password: 'secret1' }));
+  });
+
+  let cls, st;
+  await step('بيانات تجريبية + منطق Code.gs كما هو', async () => {
+    ok(await A.run('loadDemoData', {}));
+    assert.strictEqual(A.data.Students.length, 72);
+    assert.strictEqual(A.data.Classes.length, 6);
+    fail(await A.run('loadDemoData', {}), /فارغة/);
+    cls = A.data.Classes[0].ID;
+    st = A.data.Students.find(s => s.Class_ID === cls);
+    // جهاز آخر يقرأ نفس البيانات من Firestore
+    const B = client();
+    ok(await B.call('login', { username: 'admin', password: 'secret1' }));
+    await B.sync();
+    assert.strictEqual(B.data.Students.length, 72);
+    assert.strictEqual(B.data.Assignments.length, A.data.Assignments.length);
+    assert.strictEqual(B.data.Students.find(s => s.ID === st.ID).Guardian_Phone, st.Guardian_Phone, 'phones stay text');
+    assert(/^0/.test(st.Guardian_Phone));
+  });
+
+  await step('الحفظ يرجع ما تغيّر فقط + المزامنة التفاضلية', async () => {
+    const before = await A.sync();
+    assert.strictEqual(Object.keys(before.data).length, 0, 'nothing changed');
+    const w = ok(await A.run('saveAttendance', { Date: '2026-12-01', Kind: 'طلاب', Class_ID: cls, Records: { [st.ID]: 'غ' } }));
+    assert.deepStrictEqual(Object.keys(w.changes), ['Attendance']);
+    assert.strictEqual(w.changes.Attendance.rows.length, 1);
+    const row = w.changes.Attendance.rows[0];
+    assert.strictEqual(row.ID, 'ATT-2026-12-01-' + cls);
+    assert.strictEqual(row.Absent, 1); assert.strictEqual(row.Present, 11);
+    assert(w.versions.Attendance > 0);
+    assert.strictEqual(Object.keys((await A.sync()).data).length, 0, 'adopted version');
+    // مستخدم آخر يعدّل الحضور: المزامنة تجلب شيت الحضور فقط وتدمج الصفوف
+    const B = client();
+    ok(await B.call('login', { username: 'admin', password: 'secret1' }));
+    await B.sync();
+    ok(await B.run('saveAttendance', { Date: '2026-12-02', Kind: 'طلاب', Class_ID: cls, Records: {} }));
+    ok(await B.run('saveAttendance', { Date: '2026-12-01', Kind: 'طلاب', Class_ID: cls, Records: { [st.ID]: 'ت' } }));
+    const d = await A.sync();
+    assert.deepStrictEqual(Object.keys(d.data), ['Attendance']);
+    assert.strictEqual(A.data.Attendance.length, 2);
+    assert.strictEqual(A.data.Attendance.find(r => r.Date === '2026-12-01').Late, 1);
+    // حفظ من نسخة قديمة: الصف يرجع لكن بدون اعتماد الإصدار، فالمزامنة التالية تكمل الناقص
+    ok(await B.run('saveAttendance', { Date: '2026-12-03', Kind: 'طلاب', Class_ID: cls, Records: {} }));
+    const w2 = ok(await A.run('saveAttendance', { Date: '2026-12-04', Kind: 'طلاب', Class_ID: cls, Records: {} }));
+    assert.strictEqual(w2.versions.Attendance, undefined, 'stale -> no version');
+    await A.sync();
+    assert.strictEqual(A.data.Attendance.length, 4);
+    // الحذف
+    const del = ok(await A.run('deleteAttendance', { id: 'ATT-2026-12-04-' + cls }));
+    assert.deepStrictEqual(del.changes.Attendance.deleted, ['ATT-2026-12-04-' + cls]);
+    await B.sync();
+    assert.strictEqual(B.data.Attendance.length, 3);
+  });
+
+  await step('منع التكرار: نفس الطلب أو نفس رقم الإيصال', async () => {
+    await A.sync();
+    const pay = { ID: 'RCP-ABC123XYZ', Date: '2026-12-02', Student_ID: st.ID, Amount: 150 };
+    const r1 = ok(await A.run('saveFeePayment', pay, 'req12345abc'));
+    assert.strictEqual(r1.id, 'RCP-ABC123XYZ');
+    const r2 = ok(await A.call('saveFeePayment', pay, 'req12345abc'));
+    assert(r2.duplicate && r2.id === 'RCP-ABC123XYZ', JSON.stringify(r2));
+    const B = client();
+    ok(await B.call('login', { username: 'admin', password: 'secret1' }));
+    await B.sync();
+    const r3 = ok(await B.call('saveFeePayment', pay, 'other999999'));
+    assert(r3.duplicate, 'same receipt id');
+    // جهاز لم يرَ الإيصال بعد (كاش قديم) يرسل نفس الرقم: لا يتكرر في Firestore
+    const C = client();
+    ok(await C.call('login', { username: 'admin', password: 'secret1' }));
+    await C.sync();
+    C.data.FeePayments = [];
+    ok(await C.call('saveFeePayment', pay, 'third999999'));
+    await A.sync();
+    assert.strictEqual(A.data.FeePayments.filter(p => p.ID === pay.ID).length, 1);
+    assert.strictEqual(A.data.FeePayments.find(p => p.ID === pay.ID).Amount, 150);
+  });
+
+  let staff, teacher, tch;
+  await step('المستخدمين والصلاحيات', async () => {
+    tch = A.data.Teachers[0].ID;
+    fail(await A.call('addUser', { username: 'sara', password: '12', role: 'staff' }), /6 أحرف/);
+    ok(await A.run('addUser', { username: 'sara', password: 'pass123', role: 'staff' }));
+    ok(await A.run('addUser', { username: 'mona', password: 'pass123', role: 'teacher', teacherId: tch }));
+    fail(await A.call('addUser', { username: 'sara', password: 'pass123', role: 'staff' }), /موجود/);
+    await A.sync();
+    assert.deepStrictEqual(A.data.Users.map(u => u.Username).sort(), ['admin', 'mona', 'sara']);
+    staff = client(); ok(await staff.call('login', { username: 'sara', password: 'pass123' })); await staff.sync();
+    teacher = client(); const tl = ok(await teacher.call('login', { username: 'mona', password: 'pass123' })); await teacher.sync();
+    assert.strictEqual(tl.user.teacherId, tch);
+    // المعلم لا يرى المالية ولا المستخدمين
+    assert.strictEqual(teacher.data.FeePayments.length, 0);
+    assert.strictEqual(teacher.data.Users.length, 0);
+    assert.strictEqual(teacher.data.Students.length, 72);
+    await denied(teacher.app.firestore().collection('data').doc('FeePayments').collection('buckets').get());
+    await denied(teacher.app.firestore().collection('users').get());
+    // المعلم يسجل الحضور والدرجات فقط
+    ok(await teacher.run('saveAttendance', { Date: '2026-12-05', Kind: 'طلاب', Class_ID: cls, Records: {} }));
+    fail(await teacher.call('saveAttendance', { Date: '2026-12-05', Kind: 'معلمين', Records: {} }), /للإدارة فقط/);
+    fail(await teacher.call('saveStudent', { Name: 'x', Class_ID: cls }), /صلاحية/);
+    // حتى لو تجاوز التطبيق: قواعد الأمان تمنع الكتابة المباشرة
+    const tdb = teacher.app.firestore();
+    await denied(tdb.collection('data').doc('Students').collection('buckets').doc('h0').set({ v: 1, rows: {} }));
+    await denied(tdb.collection('data').doc('Attendance').collection('buckets').doc('2026-12_T').set({ v: 1, rows: {} }));
+    await denied(tdb.collection('logins').doc(teacher.app.auth().currentUser.uid).update({ role: 'admin' }));
+    await denied(tdb.collection('meta').doc('state').update({ counter: 999999 }));
+    // الموظف: طلاب ومالية، بدون حذف أو إعدادات
+    ok(await staff.run('saveStudent', { Name: 'طالب الموظف', Class_ID: cls, Guardian_Phone: '01001234567' }));
+    ok(await staff.run('saveFeePayment', { Date: '2026-12-06', Student_ID: st.ID, Amount: 50 }));
+    fail(await staff.call('saveClass', { Name: 'x' }), /صلاحية/);
+    fail(await staff.call('addUser', { username: 'z', password: 'pass123' }), /صلاحية/);
+    await denied(staff.app.firestore().collection('data').doc('Classes').collection('buckets').doc('all').set({ v: 1, rows: {} }));
+    // مستخدم غريب سجّل حساباً بنفسه لا يرى أي شيء
+    const stranger = newApp();
+    await stranger.auth().createUserWithEmailAndPassword('hacker@example.com', 'pass123');
+    await denied(stranger.firestore().collection('data').doc('Students').collection('buckets').get());
+    await denied(stranger.firestore().collection('logins').doc(stranger.auth().currentUser.uid).set({ username: 'h', role: 'admin', active: true }));
+    await denied(stranger.firestore().collection('meta').doc('state').update({ counter: 1 }));
+  });
+
+  await step('تغيير كلمات المرور وحذف المستخدم', async () => {
+    fail(await staff.call('changePassword', { oldPassword: 'bad', newPassword: 'newpass1' }), /الحالية/);
+    ok(await staff.call('changePassword', { oldPassword: 'pass123', newPassword: 'newpass1' }));
+    ok(await client().call('login', { username: 'sara', password: 'newpass1' }));
+    // المدير يغيّر كلمة مرور المعلم: الجلسة القديمة تنتهي فوراً
+    ok(await A.run('resetPassword', { username: 'mona', password: 'reset99' }));
+    const r = await teacher.call('getData', { versions: teacher.versions });
+    assert(r.authError, JSON.stringify(r));
+    fail(await client().call('login', { username: 'mona', password: 'pass123' }), /غير صحيحة/);
+    teacher = client(); ok(await teacher.call('login', { username: 'mona', password: 'reset99' }));
+    // حذف المستخدم ينهي جلسته فوراً
+    fail(await A.call('deleteUser', { username: 'admin' }), /حسابك الحالي/);
+    ok(await A.run('deleteUser', { username: 'sara' }));
+    assert((await staff.call('getData', {})).authError);
+    fail(await client().call('login', { username: 'sara', password: 'newpass1' }), /غير صحيحة/);
+    await A.sync();
+    assert.deepStrictEqual(A.data.Users.map(u => u.Username).sort(), ['admin', 'mona']);
+  });
+
+  await step('تعديل تاريخ امتحان ينقله لمستند الشهر الجديد', async () => {
+    const sub = A.data.Subjects[0].ID;
+    const x = ok(await A.run('saveExam', { Name: 'شهر نوفمبر', Term: 'الترم الأول', Class_ID: cls, Subject_ID: sub, Date: '2026-11-20', Max_Score: 20, Pass_Score: 10 }));
+    ok(await A.run('saveExam', { ID: x.id, Name: 'شهر نوفمبر', Term: 'الترم الأول', Class_ID: cls, Subject_ID: sub, Date: '2026-12-20', Max_Score: 20, Pass_Score: 10, Scores: { [st.ID]: 15 } }));
+    const db = A.app.firestore();
+    const nov = await db.collection('data').doc('Exams').collection('buckets').doc('2026-11').get();
+    const dec = await db.collection('data').doc('Exams').collection('buckets').doc('2026-12').get();
+    assert(!nov.data().rows[x.id] && dec.data().rows[x.id], 'moved');
+    await teacher.sync();
+    const ex = teacher.data.Exams.filter(e => e.ID === x.id);
+    assert(ex.length === 1 && JSON.parse(ex[0].Scores)[st.ID] === 15);
+  });
+
+  await step('الأرشفة: تحميل العام الحالي فقط', async () => {
+    ok(await A.run('saveAttendance', { Date: '2024-10-01', Kind: 'طلاب', Class_ID: cls, Records: {} }));
+    ok(await A.run('saveFeePayment', { Date: '2024-10-01', Student_ID: st.ID, Amount: 10 }));
+    const C = client();
+    ok(await C.call('login', { username: 'admin', password: 'secret1' }));
+    C.since = '2026-08-01';
+    await C.sync();
+    assert(!C.data.Attendance.some(r => r.Date < '2026-08-01'));
+    assert(C.data.FeePayments.every(r => r.Date >= '2026-08-01'));
+    assert.strictEqual(C.data.Students.length, A.data.Students.length);
+    C.since = '';
+    delete C.versions.Attendance; delete C.versions.FeePayments;
+    await C.sync();
+    assert(C.data.Attendance.some(r => r.Date === '2024-10-01'));
+  });
+
+  await step('الاستيراد من Excel والجدول والإعدادات', async () => {
+    const r = ok(await A.run('bulkImport', {
+      subjects: [{ _row: 2, Name: 'مادة جديدة' }],
+      teachers: [{ _row: 2, Name: 'معلم جديد', Phone: '01234567890' }],
+      classes: [{ _row: 2, Name: 'رابع أ', Homeroom: 'معلم جديد' }],
+      students: [{ _row: 2, Name: 'طالب مستورد', Class: 'رابع أ', Guardian_Phone: '01022223333', Birth_Date: '2016-01-02' }]
+    }));
+    assert.deepStrictEqual(r.result.students, { added: 1, updated: 0 });
+    const B = client();
+    ok(await B.call('login', { username: 'admin', password: 'secret1' }));
+    await B.sync();
+    const s = B.data.Students.find(x => x.Name === 'طالب مستورد');
+    assert(s && s.Guardian_Phone === '01022223333' && s.Birth_Date === '2016-01-02');
+    assert.strictEqual(B.data.Teachers.find(t => t.Name === 'معلم جديد').Phone, '01234567890');
+    const rows = A.data.Assignments.slice(0, 3).map((a, i) => ({ Class_ID: a.Class_ID, Day: 0, Period: i, Subject_ID: a.Subject_ID, Teacher_ID: a.Teacher_ID, Assignment_ID: a.ID, Locked: i === 0 }));
+    const t = ok(await A.run('saveTimetable', { rows }));
+    assert(Array.isArray(t.changes.Timetable.full) && t.changes.Timetable.full.length === 3);
+    ok(await A.run('saveSettings', { values: { School_Name: 'مدرسة النور', Periods_Per_Day: 6 } }));
+    await B.sync();
+    assert.strictEqual(B.data.Timetable.length, 3);
+    assert.strictEqual(B.data.Timetable.filter(x => x.Locked === 'نعم').length, 1);
+    assert.strictEqual(B.data.Settings.find(x => x.Key === 'School_Name').Value, 'مدرسة النور');
+    fail(await A.call('deleteClass', { id: cls }), /به طلاب/);
+  });
+
+  await step('نقل البيانات من Google Sheets', async () => {
+    const { createGas } = require('./gas-mock');
+    const gas = createGas();
+    const tok = gas.call({ action: 'login', data: { username: 'admin', password: 'admin' } }).token;
+    gas.call({ action: 'loadDemoData', token: tok, data: {} });
+    const sheetData = gas.call({ action: 'getData', token: tok, data: { force: true } }).data;
+    const M = client();
+    ok(await M.call('login', { username: 'admin', password: 'secret1' }));
+    ok(await M.call('importAll', { data: sheetData }));
+    await M.sync(true);
+    assert.strictEqual(M.data.Students.length, sheetData.Students.length);
+    assert.strictEqual(M.data.Classes.length, 6);
+    assert.strictEqual(M.data.Attendance.length, 0);
+    assert.deepStrictEqual(M.data.Users.map(u => u.Username).sort(), ['admin', 'mona'], 'users untouched');
+    await A.sync();
+    assert.strictEqual(A.data.Students.length, sheetData.Students.length, 'other devices see the import');
+    fail(await teacher.call('importAll', { data: sheetData }), /صلاحية/);
+  });
+
+  await step('المزامنة بدون تغييرات لا تجلب أي بيانات', async () => {
+    const before = await A.sync();
+    assert.strictEqual(Object.keys(before.data).length, 0);
+  });
+
+  console.log('all firebase tests passed');
+  await Promise.all(firebase.apps.map(a => a.delete()));
+  process.exit(0);
+}
+
+main().catch(e => { console.error(e); process.exit(1); });

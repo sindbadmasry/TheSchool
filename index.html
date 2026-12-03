@@ -63,9 +63,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <h2 class="text-3xl font-black text-slate-800">إدارة المدرسة</h2>
       <p class="text-slate-400 font-bold">تسجيل الدخول</p>
     </div>
-    <div x-show="!apiUrl" class="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-2xl text-amber-800 text-xs font-bold">
-      <i class="fa-solid fa-triangle-exclamation ml-1"></i> لم يتم ضبط رابط Google Apps Script بعد. اضغط على "إعدادات الاتصال" بالأسفل.
+    <div x-show="!connected" class="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-2xl text-amber-800 text-xs font-bold">
+      <i class="fa-solid fa-triangle-exclamation ml-1"></i> لم يتم ضبط الاتصال بعد (Google Sheets أو Firebase). اضغط على "إعدادات الاتصال" بالأسفل.
     </div>
+    <p x-show="isFirebase && connected" class="mb-3 text-center text-[11px] font-bold text-slate-400" x-text="connLabel"></p>
     <div class="space-y-4">
       <input type="text" x-model="loginForm.username" placeholder="اسم المستخدم" class="inp p-5 text-center" autocomplete="username">
       <input type="password" x-model="loginForm.password" @keyup.enter="login()" placeholder="كلمة المرور" class="inp p-5 text-center" autocomplete="current-password">
@@ -705,7 +706,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <p class="font-black text-sm">إضافة مستخدم</p>
           <div class="grid grid-cols-2 gap-2">
             <input type="text" x-model="userForm.username" placeholder="اسم المستخدم" class="inp inp-sm">
-            <input type="text" x-model="userForm.password" placeholder="كلمة المرور" class="inp inp-sm">
+            <input type="text" x-model="userForm.password" :placeholder="isFirebase ? 'كلمة المرور (6 أحرف على الأقل)' : 'كلمة المرور'" class="inp inp-sm">
             <select x-model="userForm.role" class="inp inp-sm"><option value="staff">موظف (شؤون طلاب)</option><option value="teacher">معلم</option><option value="admin">مدير</option></select>
             <select x-show="userForm.role === 'teacher'" x-model="userForm.teacherId" class="inp inp-sm"><option value="">-- المعلم --</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name"></option></template></select>
           </div>
@@ -767,8 +768,9 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         </div>
         <div class="card p-4 space-y-2">
           <p class="font-black text-sm">الاتصال بالخادم</p>
-          <p class="text-[11px] text-slate-500 font-bold break-all" dir="ltr" x-text="apiUrl"></p>
+          <p class="text-[11px] text-slate-500 font-bold break-all" dir="ltr" x-text="connLabel"></p>
           <button @click="openApiModal()" class="w-full btn btn-s"><i class="fa-solid fa-link ml-1"></i> إعدادات الاتصال</button>
+          <button x-show="isFirebase && isAdmin" @click="openMigrate()" class="w-full btn btn-s"><i class="fa-solid fa-right-left ml-1"></i> نقل البيانات من Google Sheets</button>
           <p class="text-[11px] text-slate-500 font-bold" x-text="lastSyncText"></p>
           <button @click="fetchData(true)" class="w-full btn btn-s"><i class="fa-solid fa-cloud-arrow-down ml-1"></i> إعادة تحميل كل البيانات</button>
           <p class="text-[10px] text-slate-400 font-bold">التطبيق يحفظ البيانات على الجهاز ويجلب التغييرات فقط. استخدم هذا الزر لو عدّلت في الشيت مباشرة ولم يظهر التعديل.</p>
@@ -1243,9 +1245,19 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 <!-- ===================== إعدادات الاتصال ===================== -->
 <div x-show="apiModal" x-cloak class="fixed inset-0 z-[2500] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
   <div class="bg-white w-full max-w-md rounded-[2rem] p-6 space-y-3">
-    <h3 class="font-black text-xl">رابط Google Apps Script</h3>
-    <p class="text-xs font-bold text-slate-500">انشر ملف Code.gs كـ Web app ثم الصق الرابط الذي ينتهي بـ /exec</p>
-    <input type="url" x-model="apiForm.url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" class="inp text-xs">
+    <h3 class="font-black text-xl">إعدادات الاتصال</h3>
+    <div class="seg">
+      <button :class="apiForm.mode === 'gas' ? 'on' : ''" @click="apiForm.mode = 'gas'; apiForm.status = ''">Google Sheets</button>
+      <button :class="apiForm.mode === 'firebase' ? 'on' : ''" @click="apiForm.mode = 'firebase'; apiForm.status = ''">Firebase</button>
+    </div>
+    <div x-show="apiForm.mode === 'gas'" class="space-y-2">
+      <p class="text-xs font-bold text-slate-500">انشر ملف Code.gs كـ Web app ثم الصق الرابط الذي ينتهي بـ /exec</p>
+      <input type="url" x-model="apiForm.url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" class="inp text-xs">
+    </div>
+    <div x-show="apiForm.mode === 'firebase'" class="space-y-2">
+      <p class="text-xs font-bold text-slate-500">من Firebase Console ← إعدادات المشروع ← تطبيق الويب، انسخ firebaseConfig والصقه هنا. (الخطوات كاملة في ملف README)</p>
+      <textarea x-model="apiForm.fbText" dir="ltr" rows="6" placeholder='{ apiKey: "...", authDomain: "...", projectId: "...", appId: "..." }' class="inp text-[11px] font-mono"></textarea>
+    </div>
     <p x-show="apiForm.status" class="text-xs font-black" :class="apiForm.ok ? 'text-emerald-600' : 'text-rose-600'" x-text="apiForm.status"></p>
     <div class="flex gap-2">
       <button @click="apiModal = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إغلاق</button>
@@ -1255,10 +1267,26 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   </div>
 </div>
 
+<!-- ===================== نقل البيانات من Google Sheets ===================== -->
+<div x-show="migrateModal.show" x-cloak class="fixed inset-0 z-[2500] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-white w-full max-w-md rounded-[2rem] p-6 space-y-3">
+    <h3 class="font-black text-xl">نقل البيانات من Google Sheets</h3>
+    <p class="text-xs font-bold text-slate-500">يقرأ كل البيانات من النسخة القديمة (Google Sheets) وينسخها إلى Firebase. حسابات المستخدمين لا تُنقل؛ أضفهم من جديد بعد النقل.</p>
+    <input type="url" x-model="migrateModal.url" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec" class="inp text-xs">
+    <input type="text" x-model="migrateModal.username" placeholder="اسم مستخدم المدير في Google Sheets" class="inp inp-sm">
+    <input type="password" x-model="migrateModal.password" placeholder="كلمة المرور في Google Sheets" class="inp inp-sm">
+    <p x-show="migrateModal.status" class="text-xs font-black text-indigo-700" x-text="migrateModal.status"></p>
+    <div class="flex gap-2">
+      <button @click="migrateModal.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إغلاق</button>
+      <button @click="migrateFromSheets()" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm">نقل البيانات</button>
+    </div>
+  </div>
+</div>
+
 <!-- ===================== نافذة التأكيد ===================== -->
 <div x-show="confirmBox.show" x-cloak class="fixed inset-0 z-[3500] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
   <div class="bg-white w-full max-w-sm rounded-[2rem] p-6 text-center">
-    <div class="w-16 h-16 rounded-full mx-auto flex items-center justify-center text-2xl mb-3" :class="confirmBox.ok ? 'bg-indigo-100 text-indigo-600' : 'bg-rose-100 text-rose-600'"><i class="fa-solid" :class="confirmBox.ok ? 'fa-print' : 'fa-triangle-exclamation'"></i></div>
+    <div class="w-16 h-16 rounded-full mx-auto flex items-center justify-center text-2xl mb-3" :class="confirmBox.ok ? 'bg-indigo-100 text-indigo-600' : 'bg-rose-100 text-rose-600'"><i class="fa-solid" :class="confirmBox.icon || (confirmBox.ok ? 'fa-print' : 'fa-triangle-exclamation')"></i></div>
     <p class="font-black mb-5" x-text="confirmBox.message"></p>
     <div class="flex gap-2">
       <button @click="confirmBox.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black" x-text="confirmBox.ok ? 'لا' : 'إلغاء'"></button>
