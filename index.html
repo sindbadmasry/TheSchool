@@ -555,9 +555,28 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <select x-model="cardForm.classId" class="inp inp-sm"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
           <select x-model="cardForm.term" class="inp inp-sm"><option value="">كل الفترات</option><template x-for="t in terms" :key="t"><option :value="t" x-text="t"></option></template></select>
         </div>
+        <div class="seg text-xs">
+          <button @click="cardForm.style = 'fancy'" :class="cardForm.style === 'fancy' && 'on'"><i class="fa-solid fa-award ml-1"></i>شهادة مزخرفة ملونة</button>
+          <button @click="cardForm.style = 'simple'" :class="cardForm.style === 'simple' && 'on'"><i class="fa-solid fa-file-lines ml-1"></i>بسيطة (توفير حبر)</button>
+        </div>
         <div class="flex gap-2">
-          <button @click="printCards(classStudents(cardForm.classId), cardForm.term)" class="flex-1 btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> شهادات الفصل</button>
+          <button @click="printCards(classStudents(cardForm.classId), cardForm.term)" class="flex-1 btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> شهادات الفصل كله</button>
           <button @click="printClassResults()" class="flex-1 btn btn-s text-xs"><i class="fa-solid fa-list-ol ml-1"></i> نتيجة الفصل مرتبة</button>
+        </div>
+        <div class="border-t pt-2 space-y-2">
+          <p class="text-xs font-black text-slate-500">شهادة طالب واحد</p>
+          <input type="search" x-model="cardForm.q" @input="cardLimit = 40" placeholder="ابحث باسم الطالب أو الكود في كل المدرسة" class="inp inp-sm">
+          <p class="text-[10px] font-bold text-slate-400" x-text="cardForm.q.trim() ? cardList.length + ' نتيجة' : 'أو اختر من طلاب الفصل المختار:'"></p>
+          <div class="max-h-80 overflow-y-auto divide-y">
+            <template x-for="s in cardList.slice(0, cardLimit)" :key="s.ID">
+              <div class="flex items-center gap-2 py-2">
+                <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="s.Name"></p><p class="text-[11px] text-slate-500 font-bold" x-text="'#' + s.Code + ' — ' + className(s.Class_ID) + (reportCard(s, cardForm.term).max ? ' — ' + reportCard(s, cardForm.term).percent + '%' : ' — لا درجات')"></p></div>
+                <button @click="printCards([s], cardForm.term)" class="chip bg-amber-50 text-amber-700"><i class="fa-solid fa-award ml-1"></i>طباعة الشهادة</button>
+              </div>
+            </template>
+            <p x-show="!cardList.length" class="text-xs text-slate-400 font-bold text-center py-3">لا يوجد طالب بهذا الاسم</p>
+          </div>
+          <button x-show="cardList.length > cardLimit" @click="cardLimit += 40" class="w-full btn btn-s text-xs">عرض المزيد</button>
         </div>
       </div>
     </div>

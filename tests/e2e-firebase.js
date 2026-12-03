@@ -226,6 +226,23 @@ function del(url) {
     assert(JSON.stringify(sc.sort()) === JSON.stringify([18, 7, 'غ'].sort()), JSON.stringify(sc));
   });
 
+  await step('شهادة فردية: بحث عن طالب وطباعة شهادة مزخرفة', async () => {
+    await tab('الدرجات');
+    const st = await page.evaluate(() => { const a = document.body._x_dataStack[0]; const x = a.data.Exams[0]; const id = Object.keys(x._scores)[0]; const s = a.data.Students.find(r => r.ID === id); a.cardForm.term = ''; return { name: s.Name, code: s.Code }; });
+    await page.fill('input[placeholder^="ابحث باسم الطالب"]', st.name);
+    const rows = page.locator('div.py-2:has(button:has-text("طباعة الشهادة"))');
+    assert(await rows.count() >= 1, 'search result');
+    const [pop] = await Promise.all([page.waitForEvent('popup'), rows.first().locator('button').click()]);
+    await pop.waitForLoadState();
+    const html = await pop.content();
+    assert(html.includes(st.name) && html.includes('شهادة نتيجة الطالب') && html.includes('الترتيب'), 'certificate content');
+    if (SHOTS) { await pop.setViewportSize({ width: 794, height: 1123 }); await pop.emulateMedia({ media: 'print' }); await pop.screenshot({ path: path.join(SHOTS, 'f11-certificate.png'), fullPage: true }); }
+    await pop.close();
+    await page.fill('input[placeholder^="ابحث باسم الطالب"]', 'لا يوجد اسم كهذا');
+    assert(await rows.count() === 0, 'no match');
+    await page.fill('input[placeholder^="ابحث باسم الطالب"]', '');
+  });
+
   await step('مصروفات حكومية: سدد / معفي بسبب / الكل سدد', async () => {
     await tab('المصروفات');
     const D = () => page.evaluate(() => document.body._x_dataStack[0]);

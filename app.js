@@ -20,6 +20,37 @@ const SUBJECT_COLORS = ['#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', '
 const ROLE_NAMES = { admin: 'مدير', staff: 'موظف', teacher: 'معلم' };
 const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 /** أوراق ملف Excel للاستيراد: [الحقل، عنوان العمود، إلزامي، نص؟] */
+/* تصميم الشهادة الفردية المزخرفة (A4 طولي) */
+const CERT_CSS = `<style>
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.cert{height:271mm;box-sizing:border-box;padding:3mm;border:3px solid #1e3a8a;border-radius:6px;font-family:Tahoma,Arial,sans-serif}
+.frame{position:relative;height:100%;box-sizing:border-box;border:1.5px solid #b8860b;border-radius:4px;padding:9mm 10mm;display:flex;flex-direction:column;
+  background:radial-gradient(circle at 50% 42%,rgba(30,58,138,.05),transparent 60%),repeating-linear-gradient(45deg,rgba(184,134,11,.035) 0 2px,transparent 2px 14px)}
+.corner{position:absolute;width:16mm;height:16mm;border:3px solid #b8860b}
+.tl{top:3mm;left:3mm;border-right:0;border-bottom:0}.tr{top:3mm;right:3mm;border-left:0;border-bottom:0}
+.bl{bottom:3mm;left:3mm;border-right:0;border-top:0}.br{bottom:3mm;right:3mm;border-left:0;border-top:0}
+.head{display:flex;align-items:center;justify-content:center;gap:10px;border-bottom:2px solid #1e3a8a;padding-bottom:6px}
+.logo{width:46px;height:46px;border-radius:50%;background:#1e3a8a;color:#fff;font-size:26px;display:flex;align-items:center;justify-content:center}
+.school{font-size:22px;font-weight:900;color:#1e3a8a}.meta{font-size:11px;color:#555}
+.title{margin:12px auto 0;font-size:28px;font-weight:900;color:#b8860b;letter-spacing:1px;text-align:center}
+.term{text-align:center;font-size:13px;color:#1e3a8a;font-weight:bold}
+.lead{text-align:center;font-size:13px;color:#444;margin-top:10px}
+.name{text-align:center;font-size:30px;font-weight:900;color:#111;margin:4px auto 0;padding:0 24px 4px;border-bottom:2px dotted #b8860b;width:fit-content}
+.chips{display:flex;justify-content:center;gap:8px;margin-top:10px;flex-wrap:wrap}
+.chips span{background:#eef2ff;border:1px solid #c7d2fe;border-radius:20px;padding:3px 12px;font-size:12px}
+table.grades{width:100%;border-collapse:separate;border-spacing:0;margin-top:12px;font-size:12px;border:1px solid #1e3a8a;border-radius:6px;overflow:hidden}
+.grades th{background:#1e3a8a;color:#fff;padding:6px;border:0}.grades td{padding:5px;border:0;border-top:1px solid #dbe2f3;text-align:center}
+.grades tr.alt td{background:#f5f7ff}.grades td.sub{text-align:right;font-weight:bold}.grades .sc{font-weight:bold;color:#065f46}.grades .bad{color:#b91c1c;font-weight:bold}
+.bar{display:inline-block;width:42px;height:6px;background:#e5e7eb;border-radius:3px;margin-left:5px;vertical-align:middle;overflow:hidden}.bar i{display:block;height:100%;background:#b8860b}
+.sum{display:flex;gap:8px;margin-top:12px}.sum div{flex:1;text-align:center;border:1.5px solid #1e3a8a;border-radius:8px;padding:6px}
+.sum small{display:block;color:#555;font-size:11px}.sum b{font-size:18px;color:#1e3a8a}.sum .g{background:#1e3a8a}.sum .g small,.sum .g b{color:#fff}
+.att{text-align:center;font-size:12px;color:#333;margin-top:10px}
+.praise{text-align:center;margin-top:10px;font-size:14px;font-weight:bold;color:#b8860b;font-style:italic}
+.signs{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;font-size:12px;font-weight:bold;color:#1e3a8a}
+.signs>div{text-align:center;width:23%}.signs span{display:block;border-bottom:1px dotted #555;height:26px}
+.stamp{width:22mm!important;height:22mm;border:2px dashed #b8860b;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#b8860b;font-size:11px}
+</style>`;
+
 const XLS_DEFS = [
   { key: 'subjects', sheet: 'المواد', title: 'المواد', cols: [['Name', 'اسم المادة', 1], ['Notes', 'ملاحظات']] },
   { key: 'teachers', sheet: 'المعلمين', title: 'المعلمين', cols: [['Name', 'اسم المعلم', 1], ['Specialty', 'التخصص'], ['Phone', 'الهاتف', 0, 1], ['Max_Per_Day', 'أقصى حصص في اليوم'], ['Notes', 'ملاحظات']] },
@@ -173,7 +204,7 @@ function schoolApp() {
     exClass: '', exTerm: '', exSubject: '',
     examModal: { show: false }, examForm: {},
     scoreModal: { show: false, id: '' }, scores: {},
-    cardForm: { classId: '', term: '' },
+    cardForm: { classId: '', term: '', q: '', style: 'fancy' }, cardLimit: 40,
 
     // المالية
     finView: 'collect', finFilter: { from: '', to: '' }, finSearch: '', finClass: '',
@@ -1492,9 +1523,62 @@ function schoolApp() {
         <p class="muted">أيام الغياب: ${att.absent} — التأخير: ${att.late} — بعذر: ${att.excused} — هروب: ${att.escaped} — خروج بإذن: ${att.permitted}</p>
         <div class="sign"><span>رائد الفصل: ............</span><span>شؤون الطلاب: ............</span><span>مدير المدرسة: ............</span></div>`;
     },
+    /** قائمة الشهادات: بحث بالاسم أو الكود في كل المدرسة، أو طلاب الفصل المختار */
+    get cardList() {
+      const q = String(this.cardForm.q || '').trim().toLowerCase();
+      const list = q ? this.activeStudents.filter(s => String(s.Name).toLowerCase().includes(q) || String(s.Code) === q)
+        : this.classStudents(this.cardForm.classId);
+      return list.slice().sort((a, b) => this.className(a.Class_ID).localeCompare(this.className(b.Class_ID), 'ar') || this.byName(a, b));
+    },
+    /** ترتيب الطالب في فصله (المتساوون في النسبة لهم نفس الترتيب) */
+    classRanks(classId, term) {
+      const list = this.classStudents(classId).map(s => ({ id: s.ID, rc: this.reportCard(s, term) })).filter(x => x.rc.max);
+      list.sort((a, b) => b.rc.percent - a.rc.percent);
+      const ranks = {};
+      list.forEach((x, i) => { ranks[x.id] = i && x.rc.percent === list[i - 1].rc.percent ? ranks[list[i - 1].id] : i + 1; });
+      return { ranks, size: list.length };
+    },
+    fancyCardHtml(s, term, rankInfo) {
+      const e = x => this.escape(x);
+      const rc = this.reportCard(s, term);
+      const att = this.studentAtt(s.ID);
+      const year = this.setting('Academic_Year', ''), phone = this.setting('School_Phone', '');
+      const rank = rankInfo && rankInfo.ranks[s.ID];
+      const grade = rc.max ? this.gradeLabel(rc.percent) : '';
+      const failed = rc.rows.filter(r => r.score < r.pass).length;
+      const medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : '';
+      const praise = !rc.max ? '' : failed ? 'نتمنى لك مزيداً من الجهد والتفوق في الفترة القادمة' : rc.percent >= 85 ? 'تهنئة بالتفوق والامتياز، مع خالص التمنيات بدوام النجاح' : rc.percent >= 65 ? 'أحسنت! نتمنى لك مزيداً من التقدم والنجاح' : 'نجاح موفق، ونتطلع إلى مستوى أفضل';
+      const rows = rc.rows.map((r, i) => {
+        const p = r.max ? Math.round(r.score / r.max * 100) : 0, low = r.score < r.pass;
+        return `<tr class="${i % 2 ? 'alt' : ''}"><td class="sub">${e(this.subjectName(r.subjectId))}</td><td>${r.max}</td><td>${this.num(r.pass)}</td><td class="${low ? 'bad' : 'sc'}">${this.fmt(r.score)}${r.absent ? ' <small>(غ' + r.absent + ')</small>' : ''}</td><td><div class="bar"><i style="width:${Math.min(p, 100)}%"></i></div>${p}%</td><td class="${low ? 'bad' : ''}">${low ? 'دون المستوى' : this.gradeLabel(p)}</td></tr>`;
+      }).join('');
+      return `<div class="cert"><div class="frame">
+        <div class="corner tl"></div><div class="corner tr"></div><div class="corner bl"></div><div class="corner br"></div>
+        <div class="head"><div class="logo">🎓</div><div><div class="school">${e(this.schoolName)}</div><div class="meta">${[phone, year ? 'العام الدراسي ' + year : ''].filter(Boolean).map(e).join(' • ')}</div></div></div>
+        <div class="title">شهادة نتيجة الطالب</div>
+        <div class="term">${e(term || 'كل الفترات')}</div>
+        <div class="lead">تشهد إدارة المدرسة بأن الطالب/ة</div>
+        <div class="name">${e(s.Name)}</div>
+        <div class="chips"><span>الفصل: <b>${e(this.className(s.Class_ID))}</b></span><span>الكود: <b>${e(s.Code)}</b></span>${rank ? `<span>الترتيب: <b>${medal} ${rank} من ${rankInfo.size}</b></span>` : ''}</div>
+        <table class="grades"><tr><th>المادة</th><th>النهائية</th><th>الصغرى</th><th>الدرجة</th><th>النسبة</th><th>التقدير</th></tr>
+          ${rows || '<tr><td colspan="6">لا توجد درجات مرصودة</td></tr>'}</table>
+        <div class="sum">
+          <div><small>المجموع</small><b>${this.fmt(rc.score)} / ${rc.max}</b></div>
+          <div><small>النسبة</small><b>${rc.percent}%</b></div>
+          <div class="g"><small>التقدير العام</small><b>${e(grade || '—')}</b></div>
+        </div>
+        <div class="att">الغياب: <b>${att.absent}</b> • التأخير: <b>${att.late}</b> • بعذر: <b>${att.excused}</b> • هروب: <b>${att.escaped}</b> • خروج بإذن: <b>${att.permitted}</b></div>
+        ${praise ? `<div class="praise">${praise}</div>` : ''}
+        <div class="signs"><div>رائد الفصل<span></span></div><div class="stamp">ختم<br>المدرسة</div><div>شؤون الطلاب<span></span></div><div>مدير المدرسة<span></span></div></div>
+      </div></div>`;
+    },
     printCards(students, term) {
       if (!students.length) return this.notify('لا يوجد طلاب', 'error');
-      this.printHtml('الشهادات', students.map(s => `<div class="page">${this.cardHtml(s, term)}</div>`).join(''));
+      if (this.cardForm.style === 'simple') return this.printHtml('الشهادات', students.map(s => `<div class="page">${this.cardHtml(s, term)}</div>`).join(''));
+      const ranks = {};
+      students.forEach(s => { if (!ranks[s.Class_ID]) ranks[s.Class_ID] = this.classRanks(s.Class_ID, term); });
+      const title = students.length === 1 ? 'شهادة ' + students[0].Name : 'شهادات ' + students.length + ' طالب';
+      this.printHtml(title, CERT_CSS + students.map(s => `<div class="page">${this.fancyCardHtml(s, term, ranks[s.Class_ID])}</div>`).join(''));
     },
     printClassResults() {
       const e = x => this.escape(x);
