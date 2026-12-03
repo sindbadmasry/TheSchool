@@ -227,6 +227,8 @@ function del(url) {
   });
 
   await step('شهادة فردية: بحث عن طالب وطباعة شهادة مزخرفة', async () => {
+    await page.evaluate(() => { const a = document.body._x_dataStack[0]; Object.assign(a.settingsForm, { Governorate: 'القاهرة', Edu_Admin: 'شرق مدينة نصر', Principal_Name: 'أ/ محمد علي' }); return a.saveSettings(); });
+    await idle();
     await tab('الدرجات');
     const st = await page.evaluate(() => { const a = document.body._x_dataStack[0]; const x = a.data.Exams[0]; const id = Object.keys(x._scores)[0]; const s = a.data.Students.find(r => r.ID === id); a.cardForm.term = ''; return { name: s.Name, code: s.Code }; });
     await page.fill('input[placeholder^="ابحث باسم الطالب"]', st.name);
@@ -236,6 +238,7 @@ function del(url) {
     await pop.waitForLoadState();
     const html = await pop.content();
     assert(html.includes(st.name) && html.includes('شهادة نتيجة الطالب') && html.includes('الترتيب'), 'certificate content');
+    assert(html.includes('محافظة القاهرة — إدارة شرق مدينة نصر التعليمية') && html.includes('أ/ محمد علي'), 'school info on certificate');
     if (SHOTS) { await pop.setViewportSize({ width: 794, height: 1123 }); await pop.emulateMedia({ media: 'print' }); await pop.screenshot({ path: path.join(SHOTS, 'f11-certificate.png'), fullPage: true }); }
     await pop.close();
     await page.fill('input[placeholder^="ابحث باسم الطالب"]', 'لا يوجد اسم كهذا');

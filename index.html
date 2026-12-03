@@ -804,6 +804,12 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <p class="font-black text-sm">بيانات المدرسة</p>
           <div><label class="lbl">اسم المدرسة</label><input type="text" x-model="settingsForm.School_Name" class="inp"></div>
           <div class="grid grid-cols-2 gap-2">
+            <div><label class="lbl">المحافظة</label><input type="text" x-model="settingsForm.Governorate" placeholder="مثال: القاهرة" class="inp"></div>
+            <div><label class="lbl">الإدارة التعليمية</label><input type="text" x-model="settingsForm.Edu_Admin" placeholder="مثال: شرق مدينة نصر" class="inp"></div>
+          </div>
+          <div><label class="lbl">اسم مدير المدرسة</label><input type="text" x-model="settingsForm.Principal_Name" class="inp"></div>
+          <p class="text-[10px] font-bold text-slate-400">تظهر تلقائياً في رأس كل المطبوعات (الشهادات، الكشوف، الجداول، التقارير) وتوقيع المدير.</p>
+          <div class="grid grid-cols-2 gap-2">
             <div><label class="lbl">الهاتف</label><input type="tel" x-model="settingsForm.School_Phone" class="inp"></div>
             <div><label class="lbl">العام الدراسي</label><input type="text" x-model="settingsForm.Academic_Year" placeholder="2026/2027" class="inp"></div>
           </div>

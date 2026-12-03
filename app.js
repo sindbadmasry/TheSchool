@@ -29,9 +29,9 @@ const CERT_CSS = `<style>
 .corner{position:absolute;width:16mm;height:16mm;border:3px solid #b8860b}
 .tl{top:3mm;left:3mm;border-right:0;border-bottom:0}.tr{top:3mm;right:3mm;border-left:0;border-bottom:0}
 .bl{bottom:3mm;left:3mm;border-right:0;border-top:0}.br{bottom:3mm;right:3mm;border-left:0;border-top:0}
-.head{display:flex;align-items:center;justify-content:center;gap:10px;border-bottom:2px solid #1e3a8a;padding-bottom:6px}
+.head{display:flex;align-items:center;justify-content:center;gap:10px;text-align:center;border-bottom:2px solid #1e3a8a;padding-bottom:6px}
 .logo{width:46px;height:46px;border-radius:50%;background:#1e3a8a;color:#fff;font-size:26px;display:flex;align-items:center;justify-content:center}
-.school{font-size:22px;font-weight:900;color:#1e3a8a}.meta{font-size:11px;color:#555}
+.gov{font-size:12px;font-weight:bold;color:#333}.school{font-size:22px;font-weight:900;color:#1e3a8a}.signs em{display:block;font-style:normal;color:#111;margin-top:3px}.meta{font-size:11px;color:#555}
 .title{margin:12px auto 0;font-size:28px;font-weight:900;color:#b8860b;letter-spacing:1px;text-align:center}
 .term{text-align:center;font-size:13px;color:#1e3a8a;font-weight:bold}
 .lead{text-align:center;font-size:13px;color:#444;margin-top:10px}
@@ -221,7 +221,7 @@ function schoolApp() {
     userForm: { username: '', password: '', role: 'staff', teacherId: '' },
     resetForm: { username: '', password: '' },
     pwForm: { oldPassword: '', newPassword: '' },
-    settingsForm: { School_Name: '', School_Phone: '', Academic_Year: '', days: [], Periods_Per_Day: 7, Period_Times: '', Absence_Alert: 5, Terms: '' },
+    settingsForm: { School_Name: '', School_Phone: '', Academic_Year: '', Governorate: '', Edu_Admin: '', Principal_Name: '', days: [], Periods_Per_Day: 7, Period_Times: '', Absence_Alert: 5, Terms: '' },
 
     /* ================= التهيئة ================= */
     init() {
@@ -609,6 +609,7 @@ function schoolApp() {
       if (!resetSettings) return;
       this.settingsForm = {
         School_Name: this.setting('School_Name', ''), School_Phone: this.setting('School_Phone', ''), Academic_Year: this.setting('Academic_Year', ''),
+        Governorate: this.setting('Governorate', ''), Edu_Admin: this.setting('Edu_Admin', ''), Principal_Name: this.setting('Principal_Name', ''),
         days: this.days.slice(), Periods_Per_Day: this.periodsPerDay, Period_Times: this.setting('Period_Times', ''),
         Absence_Alert: this.absenceAlert, Terms: this.terms.join(','), Fees_Mode: this.feesMode
       };
@@ -646,6 +647,14 @@ function schoolApp() {
     get isGovFees() { return this.feesMode === 'gov'; },
     get academicYear() { return this.setting('Academic_Year', ''); },
     get schoolName() { return this.setting('School_Name', '') || 'إدارة المدرسة'; },
+    /** "محافظة ... — إدارة ... التعليمية" كما تُكتب في رأس المطبوعات */
+    get govLine() {
+      const g = String(this.setting('Governorate', '')).trim(), a = String(this.setting('Edu_Admin', '')).trim();
+      return [g && !/^محافظة/.test(g) ? 'محافظة ' + g : g, a && !/^إدارة|^ادارة|^مديرية/.test(a) ? 'إدارة ' + a + (/التعليمية$/.test(a) ? '' : ' التعليمية') : a].filter(Boolean).join(' — ');
+    },
+    get principalName() { return String(this.setting('Principal_Name', '')).trim(); },
+    /** توقيع المدير: الاسم إن وُجد وإلا نقاط */
+    principalSign() { return 'مدير المدرسة: ' + (this.principalName ? this.escape(this.principalName) : '............'); },
     get days() { const d = parseJson(this.setting('Days', ''), null); return Array.isArray(d) && d.length ? d : ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس']; },
     get periodsPerDay() { return Math.max(1, Math.min(12, parseInt(this.setting('Periods_Per_Day', '7'), 10) || 7)); },
     get periodList() { return Array.from({ length: this.periodsPerDay }, (_, i) => i); },
@@ -1183,7 +1192,7 @@ function schoolApp() {
     async saveSettings() {
       const f = this.settingsForm;
       const structural = JSON.stringify(f.days) !== JSON.stringify(this.days) || this.num(f.Periods_Per_Day) !== this.periodsPerDay;
-      const go = () => this.run('saveSettings', { values: { School_Name: f.School_Name, School_Phone: f.School_Phone, Academic_Year: f.Academic_Year, Days: f.days, Periods_Per_Day: f.Periods_Per_Day, Period_Times: f.Period_Times, Absence_Alert: f.Absence_Alert, Terms: f.Terms, Fees_Mode: f.Fees_Mode } }, 'تم حفظ الإعدادات');
+      const go = () => this.run('saveSettings', { values: { School_Name: f.School_Name, School_Phone: f.School_Phone, Academic_Year: f.Academic_Year, Governorate: f.Governorate, Edu_Admin: f.Edu_Admin, Principal_Name: f.Principal_Name, Days: f.days, Periods_Per_Day: f.Periods_Per_Day, Period_Times: f.Period_Times, Absence_Alert: f.Absence_Alert, Terms: f.Terms, Fees_Mode: f.Fees_Mode } }, 'تم حفظ الإعدادات');
       if (structural && this.tt.length) this.confirmAction('تغيير أيام الدراسة أو عدد الحصص يتطلب إعادة توليد الجدول. متابعة؟', go);
       else go();
     },
@@ -1443,7 +1452,7 @@ function schoolApp() {
     },
     printHeader(sub) {
       const phone = this.setting('School_Phone', ''), year = this.setting('Academic_Year', '');
-      return `<h2>${this.escape(this.schoolName)}</h2><p class="muted">${[phone, year ? 'العام الدراسي ' + year : ''].filter(Boolean).map(x => this.escape(x)).join(' — ')}</p>${sub ? `<h3>${this.escape(sub)}</h3>` : ''}`;
+      return `${this.govLine ? `<p class="muted" style="margin:0;font-weight:bold">${this.escape(this.govLine)}</p>` : ''}<h2>${this.escape(this.schoolName)}</h2><p class="muted">${[phone, year ? 'العام الدراسي ' + year : ''].filter(Boolean).map(x => this.escape(x)).join(' — ')}</p>${sub ? `<h3>${this.escape(sub)}</h3>` : ''}`;
     },
     ttTableHtml(mode, id) {
       const e = s => this.escape(s);
@@ -1506,7 +1515,7 @@ function schoolApp() {
         <p class="muted">${e(this.subjectName(x.Subject_ID))} — فصل ${e(this.className(x.Class_ID))} — ${e(x.Term)} — ${e(x.Date)} — النهائية ${x.Max_Score}</p>
         <table><tr><th>#</th><th>الطالب</th><th>الدرجة</th><th>النتيجة</th></tr>${rows}</table>
         <p class="muted">المتوسط: ${st.avg} — نسبة النجاح: ${st.passRate}%</p>
-        <div class="sign"><span>المعلم: ............</span><span>رئيس القسم: ............</span><span>مدير المدرسة: ............</span></div>`);
+        <div class="sign"><span>المعلم: ............</span><span>رئيس القسم: ............</span><span>${this.principalSign()}</span></div>`);
     },
     cardHtml(s, term) {
       const e = x => this.escape(x);
@@ -1521,7 +1530,7 @@ function schoolApp() {
         <table><tr><th>المادة</th><th>النهائية</th><th>الدرجة</th><th>النسبة</th><th>التقدير</th></tr>${rows || '<tr><td colspan="5">لا توجد درجات</td></tr>'}
         <tr><th>المجموع</th><th>${rc.max}</th><th>${this.fmt(rc.score)}</th><th>${rc.percent}%</th><th>${rc.max ? this.gradeLabel(rc.percent) : ''}</th></tr></table>
         <p class="muted">أيام الغياب: ${att.absent} — التأخير: ${att.late} — بعذر: ${att.excused} — هروب: ${att.escaped} — خروج بإذن: ${att.permitted}</p>
-        <div class="sign"><span>رائد الفصل: ............</span><span>شؤون الطلاب: ............</span><span>مدير المدرسة: ............</span></div>`;
+        <div class="sign"><span>رائد الفصل: ............</span><span>شؤون الطلاب: ............</span><span>${this.principalSign()}</span></div>`;
     },
     /** قائمة الشهادات: بحث بالاسم أو الكود في كل المدرسة، أو طلاب الفصل المختار */
     get cardList() {
@@ -1554,7 +1563,7 @@ function schoolApp() {
       }).join('');
       return `<div class="cert"><div class="frame">
         <div class="corner tl"></div><div class="corner tr"></div><div class="corner bl"></div><div class="corner br"></div>
-        <div class="head"><div class="logo">🎓</div><div><div class="school">${e(this.schoolName)}</div><div class="meta">${[phone, year ? 'العام الدراسي ' + year : ''].filter(Boolean).map(e).join(' • ')}</div></div></div>
+        <div class="head"><div class="logo">🎓</div><div>${this.govLine ? `<div class="gov">${e(this.govLine)}</div>` : ''}<div class="school">${e(this.schoolName)}</div><div class="meta">${[phone, year ? 'العام الدراسي ' + year : ''].filter(Boolean).map(e).join(' • ')}</div></div></div>
         <div class="title">شهادة نتيجة الطالب</div>
         <div class="term">${e(term || 'كل الفترات')}</div>
         <div class="lead">تشهد إدارة المدرسة بأن الطالب/ة</div>
@@ -1569,7 +1578,7 @@ function schoolApp() {
         </div>
         <div class="att">الغياب: <b>${att.absent}</b> • التأخير: <b>${att.late}</b> • بعذر: <b>${att.excused}</b> • هروب: <b>${att.escaped}</b> • خروج بإذن: <b>${att.permitted}</b></div>
         ${praise ? `<div class="praise">${praise}</div>` : ''}
-        <div class="signs"><div>رائد الفصل<span></span></div><div class="stamp">ختم<br>المدرسة</div><div>شؤون الطلاب<span></span></div><div>مدير المدرسة<span></span></div></div>
+        <div class="signs"><div>رائد الفصل<span></span></div><div class="stamp">ختم<br>المدرسة</div><div>شؤون الطلاب<span></span></div><div>مدير المدرسة<span></span>${this.principalName ? `<em>${e(this.principalName)}</em>` : ''}</div></div>
       </div></div>`;
     },
     printCards(students, term) {

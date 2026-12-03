@@ -37,7 +37,7 @@ const PERMS = {
 
 /** حالات الحضور (الحاضر بدون رمز): هروب = خرج دون إذن أثناء اليوم، إ = خروج بإذن */
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
-const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode'];
+const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name'];
 /** مصروفات المدرسة الحكومية: حالة واحدة لكل طالب في العام الدراسي (المعفي بسبب إلزامي) */
 const FEE_STATUSES = ['سدد', 'لم يسدد', 'معفي'];
 const FEES_MODES = { gov: 1, private: 1 };

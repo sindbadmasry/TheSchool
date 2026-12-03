@@ -234,6 +234,8 @@ assert(ok(A('saveExpense', { ID: 'EXP-QQ1234', Date: '2026-12-02', Description: 
 // مصروفات المدرسة الحكومية: سدد / لم يسدد / معفي بسبب إلزامي، مرتبطة بالعام الدراسي
 ok(A('saveSettings', { values: { Academic_Year: '2026/2027', Fees_Mode: 'gov' } }));
 fail(A('saveSettings', { values: { Fees_Mode: 'x' } }), /نظام المصروفات/);
+ok(A('saveSettings', { values: { Governorate: 'الجيزة', Edu_Admin: 'الهرم', Principal_Name: 'أ/ سعيد' } }));
+assert.deepStrictEqual(['Governorate', 'Edu_Admin', 'Principal_Name'].map(k => (db.Settings.find(r => r.Key === k) || {}).Value), ['الجيزة', 'الهرم', 'أ/ سعيد']);
 fail(A('setFeeStatus', { ids: [st.ID], status: 'معفي' }), /سبب الإعفاء/);
 fail(A('setFeeStatus', { ids: [st.ID], status: 'نص' }), /الحالة/);
 fail(A('setFeeStatus', { ids: ['nope'], status: 'سدد' }), /غير موجود/);
