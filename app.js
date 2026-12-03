@@ -204,7 +204,7 @@ function schoolApp() {
     exClass: '', exTerm: '', exSubject: '',
     examModal: { show: false }, examForm: {},
     scoreModal: { show: false, id: '' }, scores: {},
-    clock: Date.now(),
+    clock: Date.now(), nowSel: { d: null, p: null },
     cardForm: { classId: '', term: '', q: '', style: 'fancy' }, cardLimit: 40,
 
     // المالية
@@ -727,20 +727,63 @@ function schoolApp() {
         return v;
       });
     },
+    /** اليوم الدراسي المعروض: اليوم، أو أقرب يوم دراسة قادم لو اليوم إجازة */
+    get schoolDay() {
+      if (!this.days.length) return null;
+      const now = new Date(this.clock);
+      for (let i = 0; i < 7; i++) {
+        const d = this.days.indexOf(JS_DAY_NAMES[(now.getDay() + i) % 7]);
+        if (d >= 0) return { d, isToday: i === 0, label: i === 0 ? 'اليوم' : i === 1 ? 'غداً' : 'يوم ' + this.days[d] };
+      }
+      return null;
+    },
+    /** الحصة الجارية الآن حسب المواعيد: -1 قبل اليوم الدراسي، periodsPerDay بعده، null لو المواعيد غير مكتوبة */
+    get currentPeriod() {
+      const st = this.periodStarts;
+      if (!st.some(x => x !== null)) return null;
+      const now = new Date(this.clock), mins = now.getHours() * 60 + now.getMinutes();
+      const first = st.find(x => x !== null);
+      if (mins < first) return -1;
+      for (let p = st.length - 1; p >= 0; p--) {
+        if (st[p] === null || mins < st[p]) continue;
+        const end = st[p + 1] !== null && st[p + 1] !== undefined ? st[p + 1] : st[p] + 45;
+        return mins < end ? p : p === st.length - 1 ? st.length : p;
+      }
+      return null;
+    },
+    /** لوحة المدير: كل الفصول في حصة واحدة (الحالية تلقائياً، مع السابقة والتالية) */
+    get nowBoard() {
+      const sd = this.schoolDay;
+      if (!sd || !this.classes.length || !this.data.Timetable.length) return null;
+      const cur = sd.isToday ? this.currentPeriod : null;
+      const n = this.periodsPerDay;
+      const autoP = cur === null || cur < 0 ? 0 : Math.min(cur, n - 1);
+      const d = this.nowSel.d === null ? sd.d : this.nowSel.d;
+      const p = this.nowSel.p === null ? autoP : this.nowSel.p;
+      const isAuto = this.nowSel.p === null && this.nowSel.d === null;
+      let status = '';
+      if (d === sd.d && sd.isToday && cur !== null) status = p === cur ? 'الآن' : p < cur ? 'انتهت' : cur < 0 && p === 0 ? 'لم يبدأ اليوم الدراسي بعد' : 'لم تبدأ';
+      if (cur !== null && cur >= n && d === sd.d && sd.isToday) status = 'انتهى اليوم الدراسي';
+      const busy = new Set();
+      const rows = this.classes.map(c => { const e = this.cellAt(c.ID, d, p); if (e) busy.add(String(e.teacherId)); return { c, e }; });
+      const free = this.teachers.filter(t => !busy.has(String(t.ID)) && this.teacherLoad(t.ID) > 0);
+      return { d, p, day: this.days[d], dayLabel: d === sd.d ? sd.label : 'يوم ' + this.days[d], time: this.periodTimes[p] || '', status, isAuto, rows,
+        filled: rows.filter(r => r.e).length, free, hasPrev: d > 0 || p > 0, hasNext: d < this.days.length - 1 || p < n - 1 };
+    },
+    moveNow(step) {
+      const b = this.nowBoard; if (!b) return;
+      let d = b.d, p = b.p + step;
+      if (p < 0) { if (d === 0) return; d--; p = this.periodsPerDay - 1; }
+      if (p >= this.periodsPerDay) { if (d >= this.days.length - 1) return; d++; p = 0; }
+      this.nowSel = { d, p };
+    },
     /** جدول المعلم المسجل: اليوم، أو أقرب يوم دراسة قادم لو اليوم إجازة */
     get myDay() {
       const tid = this.user.teacherId;
       if (!tid || !this.days.length) return null;
-      const now = new Date(this.clock);
-      let d = this.todayDayIndex, label = 'اليوم';
-      if (d < 0) {
-        for (let i = 1; i <= 7 && d < 0; i++) {
-          d = this.days.indexOf(JS_DAY_NAMES[(now.getDay() + i) % 7]);
-          if (d >= 0) label = i === 1 ? 'غداً' : 'يوم ' + this.days[d];
-        }
-      }
-      if (d < 0) return null;
-      const isToday = label === 'اليوم';
+      const sd = this.schoolDay;
+      if (!sd) return null;
+      const now = new Date(this.clock), d = sd.d, label = sd.label, isToday = sd.isToday;
       const mins = now.getHours() * 60 + now.getMinutes(), st = this.periodStarts;
       const rows = this.periodList.map(p => ({ p, e: (this.ttIndex.t[tid + '|' + d + '|' + p] || [])[0], time: this.periodTimes[p] || '', state: '' }));
       let lastP = -1;

@@ -124,6 +124,42 @@ function del(url) {
     assert(n === 1, 'locked saved ' + n);
   });
 
+  await step('الرئيسية للمدير: الحصة الحالية في كل الفصول مع السابقة والتالية', async () => {
+    await tab('الرئيسية');
+    await page.evaluate(() => {
+      const a = document.body._x_dataStack[0];
+      const row = a.data.Settings.find(r => r.Key === 'Period_Times');
+      if (row) row.Value = '8:00,8:45,9:30,10:15,11:00,11:45,12:30'; else a.data.Settings.push({ Key: 'Period_Times', Value: '8:00,8:45,9:30,10:15,11:00,11:45,12:30' });
+      const t = new Date(); t.setDate(t.getDate() + ((7 - t.getDay()) % 7)); t.setHours(9, 40, 0, 0); a.clock = t.getTime(); // يوم الأحد 9:40
+    });
+    await page.waitForSelector('#nowBoard', { state: 'visible' });
+    const check = () => page.evaluate(() => {
+      const a = document.body._x_dataStack[0], b = a.nowBoard;
+      const ok = b.rows.every(r => { const t = a.data.Timetable.find(x => x.Class_ID === r.c.ID && +x.Day === b.d && +x.Period === b.p); return t ? r.e && r.e.subjectId === t.Subject_ID && r.e.teacherId === t.Teacher_ID : !r.e; });
+      return { p: b.p, d: b.d, status: b.status, rows: b.rows.length, classes: a.classes.length, ok, cards: document.querySelectorAll('#nowBoard .grid > button').length };
+    });
+    let b = await check();
+    assert(b.p === 2 && b.d === 0 && b.status === 'الآن' && b.rows === b.classes && b.cards === b.classes && b.ok, JSON.stringify(b));
+    await shot('f12-now-board');
+    await page.click('#nowBoard button:has-text("التالية")');
+    b = await check();
+    assert(b.p === 3 && b.status === 'لم تبدأ' && b.ok, JSON.stringify(b));
+    await page.click('#nowBoard button:has-text("السابقة")');
+    await page.click('#nowBoard button:has-text("السابقة")');
+    b = await check();
+    assert(b.p === 1 && b.status === 'انتهت' && b.ok, JSON.stringify(b));
+    await page.click('#nowBoard button:has-text("الآن")');
+    b = await check();
+    assert(b.p === 2 && b.status === 'الآن', JSON.stringify(b));
+    await page.evaluate(() => { const a = document.body._x_dataStack[0]; a.nowSel = { d: 0, p: 0 }; a.moveNow(-1); });
+    b = await check();
+    assert(b.p === 0 && b.d === 0, 'no move before first period ' + JSON.stringify(b));
+    await page.evaluate(() => { const a = document.body._x_dataStack[0]; a.nowSel = { d: 0, p: a.periodsPerDay - 1 }; a.moveNow(1); });
+    b = await check();
+    assert(b.p === 0 && b.d === 1, 'next day ' + JSON.stringify(b));
+    await page.evaluate(() => { document.body._x_dataStack[0].nowSel = { d: null, p: null }; });
+  });
+
   await step('تسجيل الحضور (حفظ فوري ثم إرسال)', async () => {
     await tab('الحضور');
     const cards = page.locator('div.card:has(button:has-text("غائب"))');
