@@ -12,32 +12,44 @@
 const SHEETS = {
   Classes:     ['ID', 'Name', 'Grade', 'Section', 'Room', 'Homeroom_Teacher_ID', 'Notes', 'Created_At'],
   Subjects:    ['ID', 'Name', 'Color', 'Notes', 'Created_At'],
-  Teachers:    ['ID', 'Name', 'Phone', 'Specialty', 'Max_Per_Day', 'Unavailable', 'Notes', 'Created_At'],
-  Students:    ['ID', 'Code', 'Name', 'Class_ID', 'Gender', 'Birth_Date', 'Guardian_Name', 'Guardian_Phone', 'Address', 'Discount', 'Status', 'Notes', 'Created_At', 'Fee_Status', 'Fee_Note', 'Fee_Year'],
+  Teachers:    ['ID', 'Name', 'Phone', 'Specialty', 'Max_Per_Day', 'Unavailable', 'Notes', 'Created_At', 'Quota'],
+  Students:    ['ID', 'Code', 'Name', 'Class_ID', 'Gender', 'Birth_Date', 'Guardian_Name', 'Guardian_Phone', 'Address', 'Discount', 'Status', 'Notes', 'Created_At', 'Fee_Status', 'Fee_Note', 'Fee_Year', 'Transfer_To', 'Transfer_Date', 'Transfer_Reason'],
   Assignments: ['ID', 'Class_ID', 'Subject_ID', 'Teacher_ID', 'Periods', 'Max_Per_Day', 'Notes'],
   Timetable:   ['Class_ID', 'Day', 'Period', 'Subject_ID', 'Teacher_ID', 'Assignment_ID', 'Locked'],
   Attendance:  ['ID', 'Date', 'Kind', 'Class_ID', 'Records', 'Present', 'Absent', 'Late', 'Excused', 'User', 'Updated_At', 'Escaped', 'Permitted'],
-  Exams:       ['ID', 'Name', 'Term', 'Class_ID', 'Subject_ID', 'Date', 'Max_Score', 'Pass_Score', 'Scores', 'User', 'Created_At'],
+  Exams:       ['ID', 'Name', 'Term', 'Class_ID', 'Subject_ID', 'Date', 'Max_Score', 'Pass_Score', 'Scores', 'User', 'Created_At', 'Category'],
   FeePlans:    ['ID', 'Name', 'Grade', 'Amount', 'Notes', 'Created_At'],
   FeePayments: ['ID', 'Date', 'Student_ID', 'Amount', 'Notes', 'User'],
   Expenses:    ['ID', 'Date', 'Description', 'Category', 'Amount', 'Notes', 'User'],
   Users:       ['Username', 'Role', 'Teacher_ID', 'Created_At'],
+  /** الاحتياط: من يدخل حصة معلم غائب (ID = SBS-تاريخ-فصل-حصة) */
+  Substitutes: ['ID', 'Date', 'Day', 'Period', 'Class_ID', 'Subject_ID', 'Absent_Teacher_ID', 'Sub_Teacher_ID', 'User', 'Created_At'],
+  /** إنذارات الغياب الرسمية (ID = WRN-طالب-عام-مستوى) */
+  Warnings:    ['ID', 'Date', 'Student_ID', 'Level', 'Absent_Days', 'Year', 'User', 'Created_At'],
+  /** جدول الإشراف اليومي (المناوبة) */
+  Duties:      ['ID', 'Day', 'Place', 'Teacher_ID', 'Notes'],
   Settings:    ['Key', 'Value']
 };
 
 /** أعمدة تُحفظ كنص دائماً (حتى لا يضيع الصفر من أول رقم الهاتف أو يتحول التاريخ) */
-const TEXT_COLS = { Date: 1, Birth_Date: 1, Phone: 1, Guardian_Phone: 1, Code: 1, Username: 1, Value: 1, Name: 1, Section: 1, Room: 1, Grade: 1, Key: 1 };
+const TEXT_COLS = { Year: 1, Place: 1, Transfer_Date: 1, Date: 1, Birth_Date: 1, Phone: 1, Guardian_Phone: 1, Code: 1, Username: 1, Value: 1, Name: 1, Section: 1, Room: 1, Grade: 1, Key: 1 };
 
 const ROLES = ['admin', 'staff', 'teacher'];
 /** العمليات المسموحة لغير المدير (المدير مسموح له بكل شيء) */
 const PERMS = {
-  staff:   ['saveStudent', 'importStudents', 'bulkImport', 'saveAttendance', 'saveExam', 'saveFeePayment', 'saveExpense', 'setFeeStatus', 'changePassword'],
+  staff:   ['saveStudent', 'importStudents', 'bulkImport', 'saveAttendance', 'saveExam', 'saveFeePayment', 'saveExpense', 'setFeeStatus', 'changePassword',
+    'saveSubstitutes', 'issueWarnings', 'saveDuties', 'transferStudent'],
   teacher: ['saveAttendance', 'saveExam', 'bulkImport', 'changePassword']
 };
 
 /** حالات الحضور (الحاضر بدون رمز): هروب = خرج دون إذن أثناء اليوم، إ = خروج بإذن */
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
-const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name'];
+const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name',
+  'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places'];
+/** أنواع التقييم (لكشف أعمال السنة بالأوزان) */
+const EXAM_CATEGORIES = ['امتحان', 'شهري', 'أعمال سنة', 'شفوي', 'واجبات', 'مواظبة وسلوك'];
+/** حالات الطالب غير النشط */
+const INACTIVE = { 'منقول': 1, 'متخرج': 1 };
 /** مصروفات المدرسة الحكومية: حالة واحدة لكل طالب في العام الدراسي (المعفي بسبب إلزامي) */
 const FEE_STATUSES = ['سدد', 'لم يسدد', 'معفي'];
 const FEES_MODES = { gov: 1, private: 1 };
@@ -53,9 +65,9 @@ function fmtDate_(d, tz, fmt) {
 /* ---- ما تغيّر في العملية الحالية: { جدول: { ids: {}, deleted: {}, full: bool } } ---- */
 let TOUCH_ = {};
 const KEY_COLS = { Users: 'Username', Settings: 'Key' };
-const FULL_SHEETS = { Timetable: 1, Users: 1 };
+const FULL_SHEETS = { Timetable: 1, Users: 1, Duties: 1 };
 /** جداول بتاريخ: الجهاز يحمّل منها العام الحالي فقط (من تاريخ since)، والأقدم عند الطلب */
-const DATED_SHEETS = { Attendance: 1, Exams: 1, FeePayments: 1, Expenses: 1 };
+const DATED_SHEETS = { Attendance: 1, Exams: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1 };
 
 function touch_(name, ids, deleted) {
   const t = TOUCH_[name] = TOUCH_[name] || { ids: {}, deleted: {}, full: !!FULL_SHEETS[name] };
@@ -128,7 +140,10 @@ const FB_ACTIONS_ = {
   saveFeePlan: d => saveFeePlan_(d), deleteFeePlan: d => deleteById_('FeePlans', d.id),
   saveFeePayment: (d, u) => saveFeePayment_(d, u), deleteFeePayment: d => deleteById_('FeePayments', d.id),
   saveExpense: (d, u) => saveExpense_(d, u), deleteExpense: d => deleteById_('Expenses', d.id),
-  setFeeStatus: (d, u) => setFeeStatus_(d, u), saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_()
+  setFeeStatus: (d, u) => setFeeStatus_(d, u),
+  saveSubstitutes: (d, u) => saveSubstitutes_(d, u), issueWarnings: (d, u) => issueWarnings_(d, u), saveDuties: d => saveDuties_(d),
+  transferStudent: d => transferStudent_(d), promoteStudents: d => promoteStudents_(d),
+  saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_()
 };
 function fbRun_(action, data, user, cache) {
   const fn = FB_ACTIONS_[action];
@@ -242,7 +257,8 @@ function saveTeacher_(data) {
   const obj = {
     Name: name, Phone: clean_(data.Phone), Specialty: clean_(data.Specialty),
     Max_Per_Day: Math.max(0, Math.floor(num_(data.Max_Per_Day))),
-    Unavailable: JSON.stringify(unavailable), Notes: clean_(data.Notes)
+    Unavailable: JSON.stringify(unavailable), Notes: clean_(data.Notes),
+    Quota: data.Quota === '' || data.Quota === undefined || data.Quota === null ? '' : Math.max(0, Math.floor(num_(data.Quota)))
   };
   if (data.ID) {
     const row = findById_('Teachers', data.ID);
@@ -383,7 +399,7 @@ function saveAttendance_(data, user) {
   let total;
   if (kind === 'طلاب') {
     if (!findById_('Classes', classId)) throw new Error('الفصل غير موجود');
-    total = readSheet_('Students').filter(s => String(s.Class_ID) === classId && s.Status !== 'منقول').length;
+    total = readSheet_('Students').filter(s => String(s.Class_ID) === classId && !INACTIVE[s.Status]).length;
   } else {
     total = readSheet_('Teachers').length;
   }
@@ -411,8 +427,10 @@ function saveExam_(data, user) {
     Subject_ID: requireField_(data.Subject_ID, 'اختر المادة'),
     Date: dateKey_(data.Date),
     Max_Score: num_(data.Max_Score),
-    Pass_Score: num_(data.Pass_Score)
+    Pass_Score: num_(data.Pass_Score),
+    Category: clean_(data.Category) || 'امتحان'
   };
+  if (EXAM_CATEGORIES.indexOf(obj.Category) < 0) throw new Error('نوع التقييم غير صحيح');
   if (obj.Max_Score <= 0) throw new Error('أدخل الدرجة النهائية');
   if (obj.Pass_Score < 0 || obj.Pass_Score > obj.Max_Score) throw new Error('درجة النجاح غير صحيحة');
   if (data.Scores !== undefined) {
@@ -619,7 +637,7 @@ function bulkImport_(data, user) {
       const classId = classByName[nameKey_(it.Class)];
       if (!classId) return clean_(it.Class) ? 'الفصل "' + clean_(it.Class) + '" غير موجود' : 'الفصل مطلوب';
       if (clean_(it.Gender) && !genders[clean_(it.Gender).toLowerCase()]) return 'النوع يجب أن يكون ذكر أو أنثى';
-      if (clean_(it.Status) && ['نشط', 'منقول'].indexOf(clean_(it.Status)) < 0) return 'الحالة يجب أن تكون نشط أو منقول';
+      if (clean_(it.Status) && ['نشط', 'منقول', 'متخرج'].indexOf(clean_(it.Status)) < 0) return 'الحالة يجب أن تكون نشط أو منقول أو متخرج';
       if (clean_(it.Discount) !== '' && !(Number(it.Discount) >= 0)) return 'الخصم يجب أن يكون رقماً';
       if (clean_(it.Birth_Date) && !isDate_(it.Birth_Date)) return 'تاريخ الميلاد يجب أن يكون بالشكل 2015-09-30';
       if (clean_(it.Fee_Status) && FEE_STATUSES.indexOf(clean_(it.Fee_Status)) < 0) return 'حالة المصروفات يجب أن تكون: ' + FEE_STATUSES.join(' / ');
@@ -937,6 +955,18 @@ function saveSettings_(data) {
       v = JSON.stringify(arr);
     }
     if (k === 'Fees_Mode' && !FEES_MODES[clean_(v)]) throw new Error('نظام المصروفات غير صحيح');
+    if (k === 'Warn_Levels') {
+      const lv = String(v || '').split(/[,،\s]+/).filter(Boolean).map(Number);
+      if (lv.length > 3 || lv.some((x, i) => !(x >= 1 && x <= 365) || (i && x <= lv[i - 1]))) throw new Error('حدود الإنذارات: حتى 3 أرقام تصاعدية مثل 5, 10, 15');
+      v = lv.join(',');
+    }
+    if (k === 'Grade_Weights') {
+      const w = parseJson_(v, {});
+      const out = {};
+      Object.keys(w).forEach(c => { const n = num_(w[c]); if (EXAM_CATEGORIES.indexOf(c) < 0 || n < 0 || n > 100) throw new Error('أوزان التقييم غير صحيحة'); if (n) out[c] = n; });
+      v = Object.keys(out).length ? JSON.stringify(out) : '';
+    }
+    if (k === 'Default_Quota') { const n = Math.floor(num_(v)); if (n < 0 || n > 60) throw new Error('النصاب يجب أن يكون من 0 إلى 60'); v = n ? String(n) : ''; }
     if (k === 'Periods_Per_Day') {
       const n = Math.floor(num_(v));
       if (n < 1 || n > 12) throw new Error('عدد الحصص اليومية يجب أن يكون من 1 إلى 12');
@@ -945,6 +975,111 @@ function saveSettings_(data) {
     saveSetting_(k, clean_(v));
   });
   return { success: true };
+}
+
+/* ====================== الاحتياط ====================== */
+const WEEK_DAYS_ = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+function dayIndexOf_(date) {
+  const days = parseJson_(setting_('Days'), []);
+  return days.indexOf(WEEK_DAYS_[new Date(date + 'T12:00:00').getDay()]);
+}
+/** حفظ احتياط يوم كامل (يستبدل احتياط هذا اليوم) */
+function saveSubstitutes_(data, user) {
+  const date = dateKey_(requireField_(data.Date, 'اختر التاريخ'));
+  const d = dayIndexOf_(date);
+  if (d < 0) throw new Error('هذا اليوم ليس من أيام الدراسة');
+  const items = Array.isArray(data.items) ? data.items : [];
+  if (items.length > 300) throw new Error('عدد الحصص كبير جداً');
+  const teachers = {}; readSheet_('Teachers').forEach(t => { teachers[String(t.ID)] = t; });
+  const classes = {}; readSheet_('Classes').forEach(c => { classes[String(c.ID)] = c; });
+  const busy = {}; readSheet_('Timetable').forEach(t => { if (+t.Day === d) busy[t.Teacher_ID + '|' + t.Period] = 1; });
+  const seen = {}, now = new Date();
+  const rows = items.filter(it => clean_(it.Sub_Teacher_ID)).map(it => {
+    const p = Math.floor(num_(it.Period)), cls = clean_(it.Class_ID), sub = clean_(it.Sub_Teacher_ID), abs = clean_(it.Absent_Teacher_ID);
+    if (!classes[cls]) throw new Error('الفصل غير موجود');
+    if (!teachers[sub]) throw new Error('المعلم البديل غير موجود');
+    if (sub === abs) throw new Error('المعلم البديل هو نفسه الغائب');
+    if (busy[sub + '|' + p]) throw new Error(teachers[sub].Name + ' لديه حصة في الحصة ' + (p + 1));
+    if (seen[sub + '|' + p]) throw new Error(teachers[sub].Name + ' مكرر في الحصة ' + (p + 1));
+    if (seen[cls + '#' + p]) throw new Error('فصل مكرر في نفس الحصة');
+    seen[sub + '|' + p] = seen[cls + '#' + p] = 1;
+    return { ID: 'SBS-' + date + '-' + cls + '-' + p, Date: date, Day: d, Period: p, Class_ID: cls, Subject_ID: clean_(it.Subject_ID), Absent_Teacher_ID: abs, Sub_Teacher_ID: sub, User: user.username, Created_At: now };
+  });
+  readSheet_('Substitutes').filter(r => r.Date === date).forEach(r => deleteRow_('Substitutes', r));
+  appendRows_('Substitutes', rows);
+  return { success: true, count: rows.length };
+}
+
+/* ====================== إنذارات الغياب ====================== */
+function issueWarnings_(data, user) {
+  const items = Array.isArray(data.items) ? data.items : [];
+  if (!items.length) throw new Error('لا يوجد طلاب');
+  if (items.length > 500) throw new Error('الحد الأقصى 500 إنذار في المرة الواحدة');
+  const year = clean_(setting_('Academic_Year')) || dateKey_(new Date()).slice(0, 4);
+  const students = {}; readSheet_('Students').forEach(r => { students[String(r.ID)] = r; });
+  const have = {}; readSheet_('Warnings').forEach(r => { have[r.ID] = 1; });
+  const now = new Date(), date = dateKey_(data.Date || now);
+  let added = 0;
+  const rows = [];
+  items.forEach(it => {
+    const sid = clean_(it.Student_ID), lv = Math.floor(num_(it.Level));
+    if (!students[sid]) throw new Error('الطالب غير موجود');
+    if (lv < 1 || lv > 3) throw new Error('مستوى الإنذار من 1 إلى 3');
+    const id = 'WRN-' + sid + '-' + year.replace(/[^\w-]/g, '_') + '-' + lv;
+    if (have[id]) return;
+    have[id] = 1; added++;
+    rows.push({ ID: id, Date: date, Student_ID: sid, Level: lv, Absent_Days: Math.max(0, Math.floor(num_(it.Absent_Days))), Year: year, User: user.username, Created_At: now });
+  });
+  appendRows_('Warnings', rows);
+  return { success: true, count: added, skipped: items.length - added };
+}
+
+/* ====================== الإشراف اليومي ====================== */
+function saveDuties_(data) {
+  const items = Array.isArray(data.items) ? data.items : [];
+  const days = parseJson_(setting_('Days'), []).length || 5;
+  const teachers = {}; readSheet_('Teachers').forEach(t => { teachers[String(t.ID)] = 1; });
+  const seen = {};
+  const rows = items.filter(it => clean_(it.Teacher_ID) && clean_(it.Place)).map((it, i) => {
+    const d = Math.floor(num_(it.Day)), place = clean_(it.Place).slice(0, 60), tid = clean_(it.Teacher_ID);
+    if (d < 0 || d >= days) throw new Error('يوم غير صحيح');
+    if (!teachers[tid]) throw new Error('المعلم غير موجود');
+    if (seen[d + '|' + tid]) throw new Error('المعلم له أكثر من مكان إشراف في نفس اليوم');
+    seen[d + '|' + tid] = 1;
+    return { ID: 'DTY-' + d + '-' + i, Day: d, Place: place, Teacher_ID: tid, Notes: clean_(it.Notes).slice(0, 100) };
+  });
+  writeAll_('Duties', rows);
+  return { success: true, count: rows.length };
+}
+
+/* ====================== نقل الطالب وترحيل آخر العام ====================== */
+function transferStudent_(data) {
+  const row = findById_('Students', data.id);
+  if (!row) throw new Error('الطالب غير موجود');
+  if (data.undo) {
+    updateRow_('Students', row._row, { Status: 'نشط', Transfer_To: '', Transfer_Date: '', Transfer_Reason: '' });
+    return { success: true };
+  }
+  const to = requireField_(data.To, 'اكتب اسم المدرسة المنقول إليها');
+  updateRow_('Students', row._row, { Status: 'منقول', Transfer_To: to.slice(0, 120), Transfer_Date: dateKey_(data.Date || new Date()), Transfer_Reason: clean_(data.Reason).slice(0, 200) });
+  return { success: true };
+}
+/** items: [{ID, Class_ID}] نقل لفصل آخر، graduate: [ID] تخرج */
+function promoteStudents_(data) {
+  const items = Array.isArray(data.items) ? data.items : [], grads = Array.isArray(data.graduate) ? data.graduate.map(String) : [];
+  if (!items.length && !grads.length) throw new Error('لا يوجد طلاب للترحيل');
+  if (items.length + grads.length > 5000) throw new Error('عدد كبير جداً');
+  const students = {}; readSheet_('Students').forEach(r => { students[String(r.ID)] = r; });
+  const classes = {}; readSheet_('Classes').forEach(c => { classes[String(c.ID)] = 1; });
+  items.forEach(it => {
+    const r = students[String(it.ID)];
+    if (!r) throw new Error('الطالب غير موجود');
+    if (!classes[String(it.Class_ID)]) throw new Error('الفصل غير موجود');
+  });
+  grads.forEach(id => { if (!students[id]) throw new Error('الطالب غير موجود'); });
+  items.forEach(it => { const r = students[String(it.ID)]; if (String(r.Class_ID) !== String(it.Class_ID)) updateRow_('Students', r._row, { Class_ID: String(it.Class_ID) }); });
+  grads.forEach(id => updateRow_('Students', students[id]._row, { Status: 'متخرج' }));
+  return { success: true, moved: items.length, graduated: grads.length };
 }
 
 /* ====================== بيانات تجريبية ====================== */
@@ -1005,7 +1140,7 @@ function loadDemoData_() {
   return { success: true };
 }
 
-const api = { IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_ };
+const api = { EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_ };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else root.SchoolEngine = api;
 })(typeof self !== 'undefined' ? self : this);

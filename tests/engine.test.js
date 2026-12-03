@@ -252,6 +252,73 @@ ok(A('bulkImport', { students: [{ _row: 2, Name: stR.Name, Code: stR.Code, Class
 stR = db.Students.find(s => s.ID === st.ID);
 assert.deepStrictEqual([stR.Fee_Status, stR.Fee_Note], ['سدد', '']);
 
+// ===== الاحتياط =====
+{
+  const T = (a, d) => run({ username: 't1', role: 'teacher', teacherId: db.Teachers[0].ID }, a, d);
+  ok(A('saveSettings', { values: { Days: ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'] } }));
+  // جدول بسيط: يوم الأحد (0) الحصة 0: المعلم 1 في الفصل 1، المعلم 2 في الفصل 2
+  ok(A('saveTimetable', { rows: [
+    { Class_ID: db.Classes[0].ID, Day: 0, Period: 0, Subject_ID: db.Subjects[0].ID, Teacher_ID: db.Teachers[0].ID },
+    { Class_ID: db.Classes[1].ID, Day: 0, Period: 0, Subject_ID: db.Subjects[0].ID, Teacher_ID: db.Teachers[1].ID }] }));
+  const sun = '2026-11-29'; // أحد
+  const item = { Period: 0, Class_ID: db.Classes[0].ID, Subject_ID: db.Subjects[0].ID, Absent_Teacher_ID: db.Teachers[0].ID };
+  fail(S('saveSubstitutes', { Date: sun, items: [Object.assign({}, item, { Sub_Teacher_ID: db.Teachers[1].ID })] }), /لديه حصة/);
+  fail(S('saveSubstitutes', { Date: sun, items: [Object.assign({}, item, { Sub_Teacher_ID: db.Teachers[0].ID })] }), /نفسه الغائب/);
+  fail(S('saveSubstitutes', { Date: '2026-11-27', items: [] }), /ليس من أيام الدراسة/); // جمعة
+  fail(T('saveSubstitutes', { Date: sun, items: [] }), /صلاحية/);
+  ok(S('saveSubstitutes', { Date: sun, items: [Object.assign({}, item, { Sub_Teacher_ID: db.Teachers[2].ID })] }));
+  assert.strictEqual(db.Substitutes.length, 1);
+  assert.deepStrictEqual([db.Substitutes[0].Sub_Teacher_ID, db.Substitutes[0].Day, db.Substitutes[0].Date], [db.Teachers[2].ID, 0, sun]);
+  // إعادة الحفظ تستبدل احتياط اليوم
+  ok(S('saveSubstitutes', { Date: sun, items: [Object.assign({}, item, { Sub_Teacher_ID: db.Teachers[3].ID })] }));
+  assert.strictEqual(db.Substitutes.length, 1); assert.strictEqual(db.Substitutes[0].Sub_Teacher_ID, db.Teachers[3].ID);
+  ok(S('saveSubstitutes', { Date: sun, items: [] }));
+  assert.strictEqual(db.Substitutes.length, 0);
+
+  // ===== الإنذارات =====
+  const sid = db.Students[1].ID;
+  fail(S('issueWarnings', { items: [{ Student_ID: sid, Level: 4 }] }), /من 1 إلى 3/);
+  assert.strictEqual(ok(S('issueWarnings', { items: [{ Student_ID: sid, Level: 1, Absent_Days: 6 }] })).count, 1);
+  const again = ok(S('issueWarnings', { items: [{ Student_ID: sid, Level: 1, Absent_Days: 7 }, { Student_ID: sid, Level: 2, Absent_Days: 11 }] }));
+  assert.deepStrictEqual([again.count, again.skipped, db.Warnings.length], [1, 1, 2]);
+  fail(T('issueWarnings', { items: [{ Student_ID: sid, Level: 3 }] }), /صلاحية/);
+  ok(A('saveSettings', { values: { Warn_Levels: '3, 6 ,9' } }));
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Warn_Levels').Value, '3,6,9');
+  fail(A('saveSettings', { values: { Warn_Levels: '9,3' } }), /تصاعدية/);
+
+  // ===== الإشراف =====
+  ok(S('saveDuties', { items: [{ Day: 0, Place: 'الفسحة', Teacher_ID: db.Teachers[0].ID }, { Day: 0, Place: 'الطابور', Teacher_ID: db.Teachers[1].ID }] }));
+  assert.strictEqual(db.Duties.length, 2);
+  fail(S('saveDuties', { items: [{ Day: 0, Place: 'أ', Teacher_ID: db.Teachers[0].ID }, { Day: 0, Place: 'ب', Teacher_ID: db.Teachers[0].ID }] }), /أكثر من مكان/);
+  fail(S('saveDuties', { items: [{ Day: 9, Place: 'أ', Teacher_ID: db.Teachers[0].ID }] }), /يوم/);
+
+  // ===== أنواع التقييم والأوزان والنصاب =====
+  const ex2 = ok(A('saveExam', { Name: 'سلوك', Category: 'مواظبة وسلوك', Class_ID: cls, Subject_ID: db.Subjects[0].ID, Date: '2026-11-01', Max_Score: 10, Term: 'الترم الأول' }));
+  assert.strictEqual(db.Exams.find(x => x.ID === ex2.id).Category, 'مواظبة وسلوك');
+  fail(A('saveExam', { Name: 'x', Category: 'نوع غريب', Class_ID: cls, Subject_ID: db.Subjects[0].ID, Max_Score: 10 }), /نوع التقييم/);
+  ok(A('saveSettings', { values: { Grade_Weights: { 'امتحان': 60, 'أعمال سنة': 30, 'مواظبة وسلوك': 10, 'شفوي': 0 }, Default_Quota: 24 } }));
+  assert.deepStrictEqual(JSON.parse(db.Settings.find(r => r.Key === 'Grade_Weights').Value), { 'امتحان': 60, 'أعمال سنة': 30, 'مواظبة وسلوك': 10 });
+  fail(A('saveSettings', { values: { Grade_Weights: { 'امتحان': 160 } } }), /أوزان/);
+  const t0 = db.Teachers[0];
+  ok(A('saveTeacher', { ID: t0.ID, Name: t0.Name, Quota: 18 }));
+  assert.strictEqual(db.Teachers.find(t => t.ID === t0.ID).Quota, 18);
+
+  // ===== النقل والترحيل =====
+  const mv = db.Students[2];
+  fail(S('transferStudent', { id: mv.ID }), /المدرسة المنقول إليها/);
+  ok(S('transferStudent', { id: mv.ID, To: 'مدرسة النور', Reason: 'تغيير السكن', Date: '2026-12-01' }));
+  let r = db.Students.find(x => x.ID === mv.ID);
+  assert.deepStrictEqual([r.Status, r.Transfer_To, r.Transfer_Date], ['منقول', 'مدرسة النور', '2026-12-01']);
+  ok(S('transferStudent', { id: mv.ID, undo: true }));
+  assert.strictEqual(db.Students.find(x => x.ID === mv.ID).Status, 'نشط');
+  const p1 = db.Students.filter(x => x.Class_ID === db.Classes[0].ID).slice(0, 2);
+  fail(S('promoteStudents', { items: [{ ID: p1[0].ID, Class_ID: db.Classes[2].ID }] }), /صلاحية/);
+  const pr = ok(A('promoteStudents', { items: [{ ID: p1[0].ID, Class_ID: db.Classes[2].ID }], graduate: [p1[1].ID] }));
+  assert.deepStrictEqual([pr.moved, pr.graduated], [1, 1]);
+  assert.strictEqual(db.Students.find(x => x.ID === p1[0].ID).Class_ID, db.Classes[2].ID);
+  assert.strictEqual(db.Students.find(x => x.ID === p1[1].ID).Status, 'متخرج');
+}
+
 // الحذف يسجّل المحذوف
 const del = ok(A('deleteAttendance', { id: 'ATT-2026-11-28-' + cls }));
 assert.deepStrictEqual(Object.keys(del.touched.Attendance.deleted), ['ATT-2026-11-28-' + cls]);

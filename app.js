@@ -119,7 +119,9 @@ function loadXlsx() {
   }
   return xlsxPromise;
 }
-const EMPTY_DATA = () => ({ Classes: [], Subjects: [], Teachers: [], Students: [], Assignments: [], Timetable: [], Attendance: [], Exams: [], FeePlans: [], FeePayments: [], Expenses: [], Users: [], Settings: [] });
+const EMPTY_DATA = () => ({ Classes: [], Subjects: [], Teachers: [], Students: [], Assignments: [], Timetable: [], Attendance: [], Exams: [], FeePlans: [], FeePayments: [], Expenses: [], Users: [], Settings: [], Substitutes: [], Warnings: [], Duties: [] });
+/** حالات الطالب غير النشط */
+const INACTIVE = { 'منقول': 1, 'متخرج': 1 };
 
 /* ---- ذاكرة محلية على الجهاز (IndexedDB): التطبيق يفتح فوراً بآخر بيانات ثم يحدّث في الخلفية ---- */
 const idb = {
@@ -160,7 +162,7 @@ function parseJson(v, def) {
 }
 
 function schoolApp() {
-  return {
+  return withTools({
     loading: false,
     isLoggedIn: false,
     user: { username: '', role: '', teacherId: '' },
@@ -222,11 +224,12 @@ function schoolApp() {
     userForm: { username: '', password: '', role: 'staff', teacherId: '' },
     resetForm: { username: '', password: '' },
     pwForm: { oldPassword: '', newPassword: '' },
-    settingsForm: { School_Name: '', School_Phone: '', Academic_Year: '', Governorate: '', Edu_Admin: '', Principal_Name: '', days: [], Periods_Per_Day: 7, Period_Times: '', Absence_Alert: 5, Terms: '' },
+    settingsForm: { School_Name: '', School_Phone: '', Academic_Year: '', Governorate: '', Edu_Admin: '', Principal_Name: '', Warn_Levels: '', Default_Quota: '', Duty_Places: '', weights: {}, days: [], Periods_Per_Day: 7, Period_Times: '', Absence_Alert: 5, Terms: '' },
 
     /* ================= التهيئة ================= */
     init() {
       this.fbConfig = parseFbConfig(this.storageGet(FB_CONFIG_KEY));
+      this.initTools();
       const t = this.today();
       this.attForm.date = t;
       this.rep.day = t;
@@ -490,7 +493,7 @@ function schoolApp() {
         const kind = d.Kind === 'معلمين' ? 'معلمين' : 'طلاب';
         const recs = {};
         Object.keys(d.Records || {}).forEach(k => { if (ATT_NAMES[d.Records[k]] && d.Records[k] && !(kind === 'معلمين' && d.Records[k] === 'ه')) recs[k] = d.Records[k]; });
-        const total = kind === 'طلاب' ? this.data.Students.filter(x => String(x.Class_ID) === String(d.Class_ID) && x.Status !== 'منقول').length : this.data.Teachers.length;
+        const total = kind === 'طلاب' ? this.data.Students.filter(x => String(x.Class_ID) === String(d.Class_ID) && !INACTIVE[x.Status]).length : this.data.Teachers.length;
         const cnt = c => Object.keys(recs).filter(k => recs[k] === c).length;
         row = { ID: 'ATT-' + d.Date + '-' + (kind === 'طلاب' ? d.Class_ID : 'TEACHERS'), Date: d.Date, Kind: kind, Class_ID: kind === 'طلاب' ? d.Class_ID : '', Records: JSON.stringify(recs),
           Present: Math.max(0, total - cnt('غ') - cnt('ع')), Absent: cnt('غ'), Late: cnt('ت'), Excused: cnt('ع'), Escaped: cnt('ه'), Permitted: cnt('إ'), User: me, Updated_At: new Date().toISOString() };
@@ -612,6 +615,7 @@ function schoolApp() {
       this.settingsForm = {
         School_Name: this.setting('School_Name', ''), School_Phone: this.setting('School_Phone', ''), Academic_Year: this.setting('Academic_Year', ''),
         Governorate: this.setting('Governorate', ''), Edu_Admin: this.setting('Edu_Admin', ''), Principal_Name: this.setting('Principal_Name', ''),
+        Warn_Levels: this.warnLevels.join(', '), Default_Quota: this.setting('Default_Quota', ''), Duty_Places: this.dutyPlaces.join('، '), weights: Object.assign({}, this.gradeWeights || {}),
         days: this.days.slice(), Periods_Per_Day: this.periodsPerDay, Period_Times: this.setting('Period_Times', ''),
         Absence_Alert: this.absenceAlert, Terms: this.terms.join(','), Fees_Mode: this.feesMode
       };
@@ -696,9 +700,9 @@ function schoolApp() {
     teacherName(id) { const t = this.teacherById(id); return t ? t.Name : (id ? '؟' : '-'); },
     studentById(id) { return this.data.Students.find(s => String(s.ID) === String(id)); },
     classStudents(classId, all) {
-      return this.data.Students.filter(s => String(s.Class_ID) === String(classId) && (all || s.Status !== 'منقول')).sort(this.byName);
+      return this.data.Students.filter(s => String(s.Class_ID) === String(classId) && (all || !INACTIVE[s.Status])).sort(this.byName);
     },
-    get activeStudents() { return this.data.Students.filter(s => s.Status !== 'منقول'); },
+    get activeStudents() { return this.data.Students.filter(s => !INACTIVE[s.Status]); },
     teacherLoad(id) { return this.data.Assignments.filter(a => String(a.Teacher_ID) === String(id)).reduce((s, a) => s + this.num(a.Periods), 0); },
     classLoad(id) { return this.data.Assignments.filter(a => String(a.Class_ID) === String(id)).reduce((s, a) => s + this.num(a.Periods), 0); },
     get totalSlots() { return this.days.length * this.periodsPerDay; },
@@ -815,7 +819,7 @@ function schoolApp() {
       const q = this.stuSearch.trim().toLowerCase();
       return this.data.Students.filter(s =>
         (!this.stuClass || String(s.Class_ID) === this.stuClass) &&
-        (!this.stuStatus || (this.stuStatus === 'نشط' ? s.Status !== 'منقول' : s.Status === 'منقول')) &&
+        (!this.stuStatus || (this.stuStatus === 'نشط' ? !INACTIVE[s.Status] : s.Status === this.stuStatus)) &&
         (!q || String(s.Name).toLowerCase().includes(q) || String(s.Code) === q || String(s.Guardian_Phone).includes(q))
       ).sort(this.byName);
     },
@@ -1100,8 +1104,8 @@ function schoolApp() {
       return { entered: Object.keys(sc).length, students: this.classStudents(x.Class_ID).length, avg: Math.round(avg * 10) / 10, passRate: this.pct(pass, vals.length) };
     },
     openExamModal(x) {
-      this.examForm = x ? { ID: x.ID, Name: x.Name, Term: x.Term, Class_ID: x.Class_ID, Subject_ID: x.Subject_ID, Date: x.Date, Max_Score: x.Max_Score, Pass_Score: x.Pass_Score }
-        : { Name: '', Term: this.exTerm || this.terms[0] || '', Class_ID: this.exClass || (this.classes[0] ? this.classes[0].ID : ''), Subject_ID: this.exSubject || '', Date: this.today(), Max_Score: 20, Pass_Score: 10 };
+      this.examForm = x ? { ID: x.ID, Name: x.Name, Term: x.Term, Class_ID: x.Class_ID, Subject_ID: x.Subject_ID, Date: x.Date, Max_Score: x.Max_Score, Pass_Score: x.Pass_Score, Category: x.Category || 'امتحان' }
+        : { Name: '', Term: this.exTerm || this.terms[0] || '', Class_ID: this.exClass || (this.classes[0] ? this.classes[0].ID : ''), Subject_ID: this.exSubject || '', Date: this.today(), Max_Score: 20, Pass_Score: 10, Category: 'امتحان' };
       this.examModal.show = true;
     },
     async saveExamInfo() {
@@ -1133,13 +1137,22 @@ function schoolApp() {
     gradeLabel(p) { return p >= 85 ? 'ممتاز' : p >= 75 ? 'جيد جداً' : p >= 65 ? 'جيد' : p >= 50 ? 'مقبول' : 'ضعيف'; },
     reportCard(student, term) {
       const exams = this.data.Exams.filter(x => String(x.Class_ID) === String(student.Class_ID) && (!term || x.Term === term));
-      const bySub = {};
+      const bySub = {}, w = this.gradeWeights;
       exams.forEach(x => {
         const v = x._scores ? x._scores[student.ID] : undefined;
         if (v === undefined) return;
-        const r = bySub[x.Subject_ID] = bySub[x.Subject_ID] || { subjectId: x.Subject_ID, score: 0, max: 0, absent: 0, pass: 0 };
+        const r = bySub[x.Subject_ID] = bySub[x.Subject_ID] || { subjectId: x.Subject_ID, score: 0, max: 0, absent: 0, pass: 0, cats: {} };
         r.max += this.num(x.Max_Score); r.pass += this.passMark(x);
-        if (v === 'غ') r.absent++; else r.score += this.num(v);
+        const c = r.cats[this.examCategory(x)] = r.cats[this.examCategory(x)] || { sc: 0, mx: 0, ps: 0 };
+        c.mx += this.num(x.Max_Score); c.ps += this.passMark(x);
+        if (v === 'غ') r.absent++; else { r.score += this.num(v); c.sc += this.num(v); }
+      });
+      // أوزان أعمال السنة: درجة كل مادة من 100 = متوسط موزون لنِسَب أنواع التقييم
+      if (w) Object.values(bySub).forEach(r => {
+        const pct = this.weightedPct(r.cats, w);
+        if (pct === null) return;
+        const pp = {}; Object.keys(r.cats).forEach(k => { pp[k] = { sc: r.cats[k].ps, mx: r.cats[k].mx }; });
+        r.score = pct; r.max = 100; r.pass = this.weightedPct(pp, w);
       });
       const rows = Object.values(bySub).sort((a, b) => this.subjectName(a.subjectId).localeCompare(this.subjectName(b.subjectId), 'ar'));
       const score = rows.reduce((s, r) => s + r.score, 0), max = rows.reduce((s, r) => s + r.max, 0);
@@ -1241,7 +1254,7 @@ function schoolApp() {
     async saveSubject() { if (await this.run('saveSubject', this.subForm, 'تم الحفظ')) this.subModal.show = false; },
     deleteSubject(s) { this.confirmAction('حذف المادة "' + s.Name + '"؟', () => this.run('deleteSubject', { id: s.ID }, 'تم الحذف')); },
     openTeacherModal(t) {
-      this.tchForm = t ? Object.assign({}, t, { Unavailable: (t._unav || []).slice() }) : { Name: '', Phone: '', Specialty: '', Max_Per_Day: 0, Unavailable: [], Notes: '' };
+      this.tchForm = t ? Object.assign({}, t, { Unavailable: (t._unav || []).slice() }) : { Name: '', Phone: '', Specialty: '', Max_Per_Day: 0, Quota: '', Unavailable: [], Notes: '' };
       this.tchModal.show = true;
     },
     isUnav(d, p) { return (this.tchForm.Unavailable || []).indexOf(d + '-' + p) >= 0; },
@@ -1277,7 +1290,8 @@ function schoolApp() {
     async saveSettings() {
       const f = this.settingsForm;
       const structural = JSON.stringify(f.days) !== JSON.stringify(this.days) || this.num(f.Periods_Per_Day) !== this.periodsPerDay;
-      const go = () => this.run('saveSettings', { values: { School_Name: f.School_Name, School_Phone: f.School_Phone, Academic_Year: f.Academic_Year, Governorate: f.Governorate, Edu_Admin: f.Edu_Admin, Principal_Name: f.Principal_Name, Days: f.days, Periods_Per_Day: f.Periods_Per_Day, Period_Times: f.Period_Times, Absence_Alert: f.Absence_Alert, Terms: f.Terms, Fees_Mode: f.Fees_Mode } }, 'تم حفظ الإعدادات');
+      const go = () => this.run('saveSettings', { values: { School_Name: f.School_Name, School_Phone: f.School_Phone, Academic_Year: f.Academic_Year, Governorate: f.Governorate, Edu_Admin: f.Edu_Admin, Principal_Name: f.Principal_Name,
+        Warn_Levels: f.Warn_Levels, Default_Quota: f.Default_Quota, Duty_Places: f.Duty_Places, Grade_Weights: JSON.stringify(f.weights || {}), Days: f.days, Periods_Per_Day: f.Periods_Per_Day, Period_Times: f.Period_Times, Absence_Alert: f.Absence_Alert, Terms: f.Terms, Fees_Mode: f.Fees_Mode } }, 'تم حفظ الإعدادات');
       if (structural && this.tt.length) this.confirmAction('تغيير أيام الدراسة أو عدد الحصص يتطلب إعادة توليد الجدول. متابعة؟', go);
       else go();
     },
@@ -1355,7 +1369,7 @@ function schoolApp() {
         [''],
         ['القيم المسموحة:'],
         ['• الفصل / المادة / المعلم: الاسم كما هو في البرنامج أو في الورقة الخاصة به بنفس الملف.'],
-        ['• النوع: ذكر / أنثى — حالة الطالب: نشط / منقول — التواريخ: 2026-10-30 (أو 30/10/2026)'],
+        ['• النوع: ذكر / أنثى — حالة الطالب: نشط / منقول / متخرج — التواريخ: 2026-10-30 (أو 30/10/2026)'],
         ['• حالة المصروفات: سدد / لم يسدد / معفي (المعفي يحتاج سبب الإعفاء). تُسجل للعام الدراسي الحالي.'],
         ['• حالة الحضور: حاضر / غائب / متأخر / بعذر / هروب / خروج بإذن'],
         ['• أرقام الهواتف: تُكتب كما هي بالصفر في أولها (الأعمدة مضبوطة كنص).'],
@@ -1698,5 +1712,5 @@ function schoolApp() {
       this.printHtml('كشف الطلاب', `${this.printHeader('كشف أسماء الطلاب' + (this.stuClass ? ' — فصل ' + this.className(this.stuClass) : ''))}
         <table><tr><th>#</th><th>الكود</th><th>الاسم</th><th>الفصل</th><th>هاتف ولي الأمر</th><th>ملاحظات</th></tr>${rows}</table>`);
     }
-  };
+  });
 }

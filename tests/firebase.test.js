@@ -216,6 +216,19 @@ async function main() {
     await denied(tdb.collection('data').doc('Attendance').collection('buckets').doc('2026-12_T').set({ v: 1, rows: {} }));
     await denied(tdb.collection('logins').doc(teacher.app.auth().currentUser.uid).update({ role: 'admin' }));
     await denied(tdb.collection('meta').doc('state').update({ counter: 999999 }));
+    // الأدوات الجديدة: الموظف يكتب الاحتياط والإنذارات والإشراف (قواعد الأمان الجديدة)، والمعلم لا
+    ok(await staff.run('saveDuties', { items: [{ Day: 0, Place: 'الفسحة', Teacher_ID: tch }] }));
+    ok(await staff.run('issueWarnings', { Date: '2026-12-01', items: [{ Student_ID: st.ID, Level: 1, Absent_Days: 5 }] }));
+    ok(await staff.run('saveSubstitutes', { Date: '2026-12-06', items: [] }));
+    ok(await staff.run('transferStudent', { id: st.ID, To: 'مدرسة أخرى' }));
+    ok(await staff.run('transferStudent', { id: st.ID, undo: true }));
+    fail(await staff.call('promoteStudents', { items: [{ ID: st.ID, Class_ID: cls }] }), /صلاحية/);
+    fail(await teacher.call('saveDuties', { items: [] }), /صلاحية/);
+    await denied(tdb.collection('data').doc('Duties').collection('buckets').doc('all').set({ v: 1, rows: {} }));
+    await denied(tdb.collection('data').doc('Warnings').collection('buckets').doc('2026-12').set({ v: 1, rows: {} }));
+    await teacher.sync();
+    assert.strictEqual(teacher.data.Duties.length, 1);
+    assert.strictEqual(teacher.data.Warnings.length, 1);
     // الموظف: طلاب ومالية، بدون حذف أو إعدادات
     ok(await staff.run('saveStudent', { Name: 'طالب الموظف', Class_ID: cls, Guardian_Phone: '01001234567' }));
     ok(await staff.run('saveFeePayment', { Date: '2026-12-06', Student_ID: st.ID, Amount: 50 }));

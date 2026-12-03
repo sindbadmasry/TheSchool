@@ -1,0 +1,628 @@
+/**
+ * أدوات إدارية إضافية تُدمج في مكوّن التطبيق (schoolApp):
+ * الاحتياط، الرسائل الجماعية، إنذارات الغياب، أعمال السنة والتحليل، اللجان وأرقام الجلوس،
+ * بطاقة الطالب (QR) والمسح، إفادة القيد والنقل، ترحيل آخر العام، النسخة الاحتياطية، النصاب، الإشراف اليومي.
+ */
+const QR_URL = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
+const JSQR_URL = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+const BACKUP_KEY = 'school_last_backup';
+const EXAM_CATEGORIES = ['امتحان', 'شهري', 'أعمال سنة', 'شفوي', 'واجبات', 'مواظبة وسلوك'];
+const WARN_NAMES = ['', 'الأول', 'الثاني', 'الثالث (الأخير)'];
+const DEFAULT_DUTY_PLACES = 'الطابور الصباحي,الفسحة - الفناء,الفسحة - الممرات,الانصراف';
+const ORDINALS = ['الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس', 'السابع', 'الثامن', 'التاسع', 'العاشر', 'الحادي عشر', 'الثاني عشر'];
+const scriptOnce = {};
+function loadScriptOnce(src, global) {
+  if (window[global]) return Promise.resolve(window[global]);
+  if (!scriptOnce[src]) {
+    scriptOnce[src] = new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = src;
+      sc.onload = () => resolve(window[global]);
+      sc.onerror = () => { delete scriptOnce[src]; reject(new Error('تعذر تحميل المكتبة. تأكد من الاتصال بالإنترنت.')); };
+      document.head.appendChild(sc);
+    });
+  }
+  return scriptOnce[src];
+}
+/** رقم الصف الدراسي من اسمه (الصف الأول / الثاني الإعدادي / 3) لاقتراح الترحيل */
+function gradeRank(g) {
+  const s = String(g || '');
+  const d = /(\d+)/.exec(s);
+  if (d) return +d[1];
+  for (let i = ORDINALS.length - 1; i >= 0; i--) if (s.includes(ORDINALS[i])) return i + 1;
+  return 0;
+}
+
+function schoolTools() {
+  return {
+    /* ================= الحالة ================= */
+    subState: { date: '', absent: [], items: [], loaded: '' },
+    msg: { show: false, audience: 'absent', classId: '', examId: '', text: '', sent: {} },
+    warnClass: '',
+    anaTerm: '', cwForm: { classId: '', subjectId: '', term: '' },
+    gradesView: 'exams',
+    seat: { grades: [], size: 20, start: 1, committeeStart: 1, order: 'name', title: '' },
+    scan: { show: false, status: '', last: '', count: 0, error: '' },
+    enroll: { show: false, to: '' },
+    trf: { show: false, To: '', Reason: '', Date: '' },
+    prom: { term: '', keepFailed: true, map: {}, newYear: '', done: '' },
+    duty: { grid: {}, dirty: false },
+    backupAt: 0,
+
+    initTools() {
+      this.backupAt = Number(this.storageGet(BACKUP_KEY)) || 0;
+      this.subState.date = this.today();
+      const open = () => {
+        const m = /^#s=([^&]+)/.exec(location.hash || '');
+        if (!m || !this.isLoggedIn) return;
+        const code = decodeURIComponent(m[1]);
+        const s = this.data.Students.find(x => String(x.Code) === code);
+        if (!s) return;
+        history.replaceState(null, '', location.pathname + location.search);
+        this.goTab('students');
+        this.openProfile(s);
+      };
+      window.addEventListener('hashchange', open);
+      this.$watch('data.Students', () => open());
+    },
+
+    /* ================= عام ================= */
+    dateDayIndex(date) { return this.days.indexOf(this.dayName(date)); },
+    isUnavailable(t, d, p) { return !!t && (t._unav || []).indexOf(d + '-' + p) >= 0; },
+    signRow(extra) {
+      const p = this.principalName;
+      return `<div class="sign">${(extra || []).map(x => `<span>${x}: ............</span>`).join('')}<span>مدير المدرسة: ${p ? this.escape(p) : '............'}</span></div>`;
+    },
+
+    /* ================= 1) الاحتياط ================= */
+    teacherAbsentOn(date) {
+      const r = this.data.Attendance.find(x => x.Kind === 'معلمين' && x.Date === date);
+      const rec = r ? (r._rec || parseJson(r.Records, {})) : {};
+      return Object.keys(rec).filter(id => rec[id] === 'غ' || rec[id] === 'ع');
+    },
+    loadSubs() {
+      const date = this.subState.date || this.today();
+      const saved = this.data.Substitutes.filter(r => r.Date === date);
+      const absent = new Set(this.teacherAbsentOn(date).concat(saved.map(r => String(r.Absent_Teacher_ID))));
+      this.subState.absent = Array.from(absent).filter(id => this.teacherById(id));
+      this.subState.loaded = date;
+      this.buildSubItems(saved);
+    },
+    buildSubItems(saved) {
+      const date = this.subState.date, d = this.dateDayIndex(date);
+      const old = {};
+      (saved || this.subState.items).forEach(r => { old[r.Class_ID + '|' + r.Period] = r.Sub_Teacher_ID; });
+      const items = [];
+      if (d >= 0) {
+        this.subState.absent.forEach(tid => {
+          this.periodList.forEach(p => {
+            (this.ttIndex.t[tid + '|' + d + '|' + p] || []).forEach(e => {
+              items.push({ Period: p, Class_ID: e.classId, Subject_ID: e.subjectId, Absent_Teacher_ID: tid, Sub_Teacher_ID: old[e.classId + '|' + p] || '' });
+            });
+          });
+        });
+      }
+      this.subState.items = items.sort((a, b) => a.Period - b.Period || this.className(a.Class_ID).localeCompare(this.className(b.Class_ID), 'ar'));
+    },
+    toggleSubAbsent(tid) {
+      const a = this.subState.absent.slice(), i = a.indexOf(tid);
+      if (i >= 0) a.splice(i, 1); else a.push(tid);
+      this.subState.absent = a;
+      this.buildSubItems();
+    },
+    get subDayIndex() { return this.dateDayIndex(this.subState.date || this.today()); },
+    /** عدد مرات الاحتياط لكل معلم في شهر التاريخ المختار (المحفوظ + الحالي) */
+    get subMonthCounts() {
+      const date = this.subState.date || this.today(), month = date.slice(0, 7), c = {};
+      this.data.Substitutes.forEach(r => { if (String(r.Date).slice(0, 7) === month && r.Date !== date) c[r.Sub_Teacher_ID] = (c[r.Sub_Teacher_ID] || 0) + 1; });
+      this.subState.items.forEach(r => { if (r.Sub_Teacher_ID) c[r.Sub_Teacher_ID] = (c[r.Sub_Teacher_ID] || 0) + 1; });
+      return c;
+    },
+    dayLoad(tid, d) { return this.periodList.filter(p => (this.ttIndex.t[tid + '|' + d + '|' + p] || []).length).length; },
+    /** المعلمون المتاحون لحصة: ليس غائباً، ولا يدرّس، ولا غير متاح، ولا محجوز احتياطاً في نفس الحصة — الأقل احتياطاً أولاً */
+    subCandidates(it) {
+      const d = this.subDayIndex, absent = new Set(this.subState.absent);
+      const taken = new Set(this.subState.items.filter(x => x !== it && x.Period === it.Period && x.Sub_Teacher_ID).map(x => x.Sub_Teacher_ID));
+      const counts = this.subMonthCounts, subj = this.subjectName(it.Subject_ID);
+      return this.teachers.filter(t => !absent.has(t.ID) && !taken.has(t.ID) && !(this.ttIndex.t[t.ID + '|' + d + '|' + it.Period] || []).length && !this.isUnavailable(t, d, it.Period))
+        .map(t => ({ t, n: (counts[t.ID] || 0) - (it.Sub_Teacher_ID === t.ID ? 1 : 0), load: this.dayLoad(t.ID, d), spec: this.hasSpec(t, subj) }))
+        .sort((a, b) => a.n - b.n || (b.spec - a.spec) || a.load - b.load || this.byName(a.t, b.t));
+    },
+    autoSubs(all) {
+      if (all) this.subState.items.forEach(it => { it.Sub_Teacher_ID = ''; });
+      this.subState.items.forEach(it => {
+        if (it.Sub_Teacher_ID) return;
+        const c = this.subCandidates(it)[0];
+        if (c) it.Sub_Teacher_ID = c.t.ID;
+      });
+      this.subState.items = this.subState.items.slice();
+      const miss = this.subState.items.filter(x => !x.Sub_Teacher_ID).length;
+      this.notify(miss ? 'تم التوزيع، وبقيت ' + miss + ' حصة بدون معلم متاح' : 'تم توزيع الاحتياط');
+    },
+    async saveSubs() {
+      const items = this.subState.items.filter(x => x.Sub_Teacher_ID);
+      return this.run('saveSubstitutes', { Date: this.subState.date, items }, 'تم حفظ الاحتياط (' + items.length + ' حصة)');
+    },
+    printSubs() {
+      const e = x => this.escape(x), date = this.subState.date;
+      const rows = this.subState.items.map((it, i) => `<tr><td>${i + 1}</td><td>${it.Period + 1}</td><td>${e(this.className(it.Class_ID))}</td><td>${e(this.subjectName(it.Subject_ID))}</td><td>${e(this.teacherName(it.Absent_Teacher_ID))}</td><td><b>${e(this.teacherName(it.Sub_Teacher_ID) || '—')}</b></td><td></td></tr>`).join('');
+      this.printHtml('جدول الاحتياط', `${this.printHeader('جدول الاحتياط — ' + this.dayName(date) + ' ' + date)}
+        <table><tr><th>#</th><th>الحصة</th><th>الفصل</th><th>المادة</th><th>المعلم الغائب</th><th>المعلم البديل</th><th>التوقيع بالعلم</th></tr>${rows || '<tr><td colspan="7">لا توجد حصص احتياط</td></tr>'}</table>
+        ${this.signRow(['وكيل المدرسة'])}`);
+    },
+    /** حصص الاحتياط للمعلم المسجل اليوم */
+    get mySubsToday() {
+      const tid = this.user.teacherId, t = this.today();
+      if (!tid) return [];
+      return this.data.Substitutes.filter(r => r.Sub_Teacher_ID === tid && r.Date === t).sort((a, b) => a.Period - b.Period);
+    },
+
+    /* ================= 2) الرسائل الجماعية ================= */
+    get msgAudiences() {
+      return [['absent', 'غائبو اليوم'], ['alert', 'تجاوزوا حد الغياب'], ['unpaid', this.isGovFees ? 'لم يسدد المصروفات' : 'عليهم متأخرات'], ['failed', 'راسبون في امتحان'], ['class', 'كل أولياء أمور فصل']];
+    },
+    msgTemplate(a) {
+      const t = {
+        absent: 'السيد ولي أمر الطالب/ {الطالب}\nنحيطكم علماً بغياب الطالب اليوم {التاريخ}.\n{المدرسة}',
+        alert: 'السيد ولي أمر الطالب/ {الطالب}\nنحيطكم علماً بأن عدد أيام غياب الطالب هذا الشهر {الأيام} يوم. نرجو المتابعة.\n{المدرسة}',
+        unpaid: this.isGovFees ? 'السيد ولي أمر الطالب/ {الطالب} — فصل {الفصل}\nنرجو التكرم بسداد المصروفات الدراسية للعام {العام}.\n{المدرسة}' : 'السيد ولي أمر الطالب/ {الطالب}\nنرجو سداد المتبقي من الرسوم: {المبلغ} جنيه.\n{المدرسة}',
+        failed: 'السيد ولي أمر الطالب/ {الطالب}\nحصل الطالب على {الدرجة} في {الامتحان}. نرجو المتابعة والاهتمام.\n{المدرسة}',
+        class: 'السيد ولي أمر الطالب/ {الطالب} — فصل {الفصل}\n\n{المدرسة}'
+      };
+      return t[a] || '';
+    },
+    openMsg(audience) {
+      this.msg = { show: true, audience: audience || 'absent', classId: this.classes[0] ? this.classes[0].ID : '', examId: '', text: this.msgTemplate(audience || 'absent'), sent: {} };
+    },
+    setMsgAudience(a) { this.msg.audience = a; this.msg.text = this.msgTemplate(a); this.msg.sent = {}; },
+    get msgExams() { return this.data.Exams.slice().sort((a, b) => String(b.Date).localeCompare(String(a.Date))); },
+    get msgTargets() {
+      const m = this.msg, today = this.today();
+      let list = [];
+      if (m.audience === 'absent') {
+        this.data.Attendance.filter(r => r.Kind !== 'معلمين' && r.Date === today).forEach(r => {
+          Object.keys(r._rec || {}).forEach(id => { if (r._rec[id] === 'غ') { const s = this.studentById(id); if (s) list.push({ s }); } });
+        });
+      } else if (m.audience === 'alert') list = this.alertStudents.map(x => ({ s: x.s, days: x.n }));
+      else if (m.audience === 'unpaid') {
+        list = this.activeStudents.filter(s => this.isGovFees ? this.feeStatus(s) === 'لم يسدد' : this.studentRemaining(s) > 0)
+          .map(s => ({ s, amount: this.isGovFees ? '' : this.fmt(this.studentRemaining(s)) }));
+      } else if (m.audience === 'failed') {
+        const x = this.examById(m.examId);
+        if (x) this.classStudents(x.Class_ID).forEach(s => {
+          const v = (x._scores || {})[s.ID];
+          if (v === 'غ' || (v !== undefined && this.num(v) < this.passMark(x))) list.push({ s, score: v === 'غ' ? 'غياب' : v + ' من ' + x.Max_Score, exam: x.Name + ' (' + this.subjectName(x.Subject_ID) + ')' });
+        });
+      } else if (m.audience === 'class') list = this.classStudents(m.classId).map(s => ({ s }));
+      const fill = x => String(m.text || '')
+        .replace(/{الطالب}/g, x.s.Name).replace(/{الفصل}/g, this.className(x.s.Class_ID)).replace(/{المدرسة}/g, this.schoolName)
+        .replace(/{التاريخ}/g, today).replace(/{العام}/g, this.academicYear).replace(/{الأيام}/g, x.days || '')
+        .replace(/{المبلغ}/g, x.amount || '').replace(/{الدرجة}/g, x.score || '').replace(/{الامتحان}/g, x.exam || '');
+      return list.sort((a, b) => this.className(a.s.Class_ID).localeCompare(this.className(b.s.Class_ID), 'ar') || this.byName(a.s, b.s))
+        .map(x => ({ s: x.s, phone: x.s.Guardian_Phone, text: fill(x), key: m.audience + '|' + x.s.ID }));
+    },
+    sendMsg(x) {
+      if (!x.phone) return;
+      this.msg.sent = Object.assign({}, this.msg.sent, { [x.key]: 1 });
+      window.open(this.waLink(x.phone, x.text), '_blank');
+    },
+    sendNextMsg() {
+      const x = this.msgTargets.find(t => t.phone && !this.msg.sent[t.key]);
+      if (!x) return this.notify('تم فتح كل الرسائل');
+      this.sendMsg(x);
+    },
+    copyMsgPhones() {
+      const phones = this.msgTargets.filter(x => x.phone).map(x => x.phone).join('\n');
+      if (navigator.clipboard) navigator.clipboard.writeText(phones).then(() => this.notify('تم نسخ ' + phones.split('\n').filter(Boolean).length + ' رقم'), () => this.notify('تعذر النسخ', 'error'));
+    },
+
+    /* ================= 3) إنذارات الغياب ================= */
+    get warnLevels() {
+      const v = String(this.setting('Warn_Levels', '5,10,15')).split(/[,،\s]+/).map(Number).filter(n => n > 0);
+      return v.length ? v.slice(0, 3) : [5, 10, 15];
+    },
+    get warnYear() { return this.academicYear || this.today().slice(0, 4); },
+    issuedLevels(sid) {
+      return this.data.Warnings.filter(w => w.Student_ID === sid && String(w.Year) === String(this.warnYear)).map(w => +w.Level);
+    },
+    /** الطلاب المستحقون لإنذار لم يُصدر بعد (أقل مستوى لم يصدر من المستويات التي وصلوا لها) */
+    get warnDue() {
+      const lv = this.warnLevels;
+      return this.activeStudents.filter(s => !this.warnClass || s.Class_ID === this.warnClass).map(s => {
+        const n = this.absCount(s.ID), issued = this.issuedLevels(s.ID);
+        let level = 0;
+        lv.forEach((x, i) => { if (n >= x && !level && issued.indexOf(i + 1) < 0) level = i + 1; });
+        return { s, n, level };
+      }).filter(x => x.level).sort((a, b) => b.n - a.n);
+    },
+    get warnIssued() {
+      return this.data.Warnings.filter(w => String(w.Year) === String(this.warnYear)).map(w => ({ w, s: this.studentById(w.Student_ID) }))
+        .filter(x => x.s && (!this.warnClass || x.s.Class_ID === this.warnClass)).sort((a, b) => String(b.w.Date).localeCompare(String(a.w.Date)) || b.w.Level - a.w.Level);
+    },
+    async issueWarn(list) {
+      if (!list.length) return this.notify('لا يوجد طلاب مستحقون', 'error');
+      const res = await this.run('issueWarnings', { Date: this.today(), items: list.map(x => ({ Student_ID: x.s.ID, Level: x.level, Absent_Days: x.n })) }, 'تم إصدار ' + list.length + ' إنذار');
+      if (res) this.printWarnLetters(list.map(x => ({ s: x.s, level: x.level, days: x.n, date: this.today() })));
+    },
+    printWarnLetters(list) {
+      const e = x => this.escape(x), last = this.warnLevels.length;
+      const pages = list.map(x => {
+        const final = x.level >= last;
+        return `<div class="page">${this.printHeader('إنذار غياب ' + WARN_NAMES[x.level] + (final && x.level < 3 ? ' (الأخير)' : ''))}
+          <p class="muted">التاريخ: ${e(x.date)}</p>
+          <p style="font-size:15px;line-height:2.1;margin-top:18px">السيد / ولي أمر الطالب: <b>${e(x.s.Name)}</b> &nbsp; المقيد بفصل: <b>${e(this.className(x.s.Class_ID))}</b></p>
+          <p style="font-size:15px;line-height:2.1">تحية طيبة وبعد،<br>نحيط سيادتكم علماً بأن نجلكم قد تغيب عن المدرسة <b>${x.days}</b> يوماً بدون عذر مقبول حتى تاريخه،
+          وهذا هو <b>الإنذار ${e(WARN_NAMES[x.level])}</b>.
+          ${final ? 'وفي حالة استمرار الغياب ستضطر المدرسة لاتخاذ الإجراءات المقررة طبقاً للوائح والقرارات الوزارية المنظمة لذلك.' : 'نرجو التكرم بالحضور إلى المدرسة لمتابعة انتظام الطالب، حرصاً على مستقبله الدراسي.'}</p>
+          <p style="font-size:15px">وتفضلوا بقبول فائق الاحترام،</p>
+          ${this.signRow(['شؤون الطلاب', 'الأخصائي الاجتماعي'])}
+          <div style="margin-top:40px;border-top:2px dashed #888;padding-top:14px;font-size:13px">
+            <b>إقرار استلام</b> — استلمت أنا ولي أمر الطالب/ ${e(x.s.Name)} (${e(this.className(x.s.Class_ID))}) إنذار الغياب ${e(WARN_NAMES[x.level])} بتاريخ ......../......../........
+            <div class="sign"><span>الاسم: ......................</span><span>التوقيع: ..............</span><span>الهاتف: ..............</span></div>
+          </div></div>`;
+      }).join('');
+      this.printHtml('إنذارات الغياب', pages);
+    },
+    warnWa(x) {
+      return this.waLink(x.s.Guardian_Phone, 'السيد ولي أمر الطالب/ ' + x.s.Name + '\nنحيطكم علماً بصدور إنذار الغياب ' + WARN_NAMES[x.level || x.w.Level] + ' لنجلكم لغيابه ' + (x.n || x.w.Absent_Days) + ' يوماً. نرجو الحضور للمدرسة.\n' + this.schoolName);
+    },
+
+    /* ================= 4) أعمال السنة والأوزان ================= */
+    get gradeWeights() {
+      const w = parseJson(this.setting('Grade_Weights', ''), {});
+      return w && typeof w === 'object' && Object.keys(w).length ? w : null;
+    },
+    examCategory(x) { return x.Category || 'امتحان'; },
+    /** كشف أعمال السنة لفصل ومادة: لكل طالب مجموع كل نوع تقييم ثم النسبة الموزونة */
+    get courseworkSheet() {
+      const f = this.cwForm;
+      if (!f.classId || !f.subjectId) return null;
+      const exams = this.data.Exams.filter(x => x.Class_ID === f.classId && x.Subject_ID === f.subjectId && (!f.term || x.Term === f.term));
+      const cats = EXAM_CATEGORIES.filter(c => exams.some(x => this.examCategory(x) === c));
+      const w = this.gradeWeights;
+      const rows = this.classStudents(f.classId).map(s => {
+        const per = {};
+        cats.forEach(c => {
+          let sc = 0, mx = 0, has = false;
+          exams.filter(x => this.examCategory(x) === c).forEach(x => { const v = (x._scores || {})[s.ID]; if (v === undefined) return; has = true; mx += this.num(x.Max_Score); if (v !== 'غ') sc += this.num(v); });
+          per[c] = has ? { sc, mx } : null;
+        });
+        const pct = this.weightedPct(per, w);
+        return { s, per, pct };
+      });
+      return { cats, rows, exams: exams.length, weighted: !!w };
+    },
+    weightedPct(per, w) {
+      let num = 0, den = 0;
+      Object.keys(per).forEach(c => {
+        const x = per[c]; if (!x || !x.mx) return;
+        const wt = w ? this.num(w[c]) : x.mx;
+        if (!wt) return;
+        num += wt * x.sc / x.mx; den += wt;
+      });
+      return den ? Math.round(num / den * 1000) / 10 : null;
+    },
+    printCoursework() {
+      const cw = this.courseworkSheet, e = x => this.escape(x), f = this.cwForm;
+      if (!cw) return;
+      const w = this.gradeWeights;
+      const head = cw.cats.map(c => `<th>${e(c)}${w && w[c] ? '<br><small>' + w[c] + '%</small>' : ''}</th>`).join('');
+      const rows = cw.rows.map((r, i) => `<tr><td>${i + 1}</td><td class="left">${e(r.s.Name)}</td>${cw.cats.map(c => `<td>${r.per[c] ? this.fmt(r.per[c].sc) + ' / ' + r.per[c].mx : '—'}</td>`).join('')}<td><b>${r.pct === null ? '—' : r.pct + '%'}</b></td><td>${r.pct === null ? '' : this.gradeLabel(r.pct)}</td></tr>`).join('');
+      this.printHtml('كشف أعمال السنة', `${this.printHeader('كشف أعمال السنة — ' + this.subjectName(f.subjectId) + ' — فصل ' + this.className(f.classId) + (f.term ? ' — ' + f.term : ''))}
+        <table><tr><th>#</th><th>الطالب</th>${head}<th>النسبة</th><th>التقدير</th></tr>${rows}</table>
+        <p class="muted">${w ? 'النسبة موزونة حسب أوزان التقييم في الإعدادات' : 'النسبة = مجموع الدرجات ÷ مجموع النهايات (لم تُحدد أوزان في الإعدادات)'}</p>
+        ${this.signRow(['معلم المادة', 'الموجه'])}`, cw.cats.length > 4);
+    },
+
+    /* ================= 6) تحليل ومقارنة النتائج ================= */
+    /** نتيجة كل طالب في كل مادة لفترة: [{s, classId, subjectId, pct, passed}] */
+    subjectResults(term) {
+      const out = [];
+      this.activeStudents.forEach(s => {
+        this.reportCard(s, term).rows.forEach(r => { if (r.max) out.push({ s, classId: s.Class_ID, subjectId: r.subjectId, pct: r.score / r.max * 100, passed: r.score >= r.pass }); });
+      });
+      return out;
+    },
+    groupStats(list, keyFn) {
+      const g = {};
+      list.forEach(x => { const k = keyFn(x); if (k === null || k === undefined) return; const a = g[k] = g[k] || { n: 0, sum: 0, pass: 0 }; a.n++; a.sum += x.pct; if (x.passed) a.pass++; });
+      return Object.keys(g).map(k => ({ key: k, n: g[k].n, avg: Math.round(g[k].sum / g[k].n * 10) / 10, rate: Math.round(g[k].pass / g[k].n * 100) }));
+    },
+    get analytics() {
+      const term = this.anaTerm, res = this.subjectResults(term);
+      if (!res.length) return null;
+      const teacherOf = {};
+      this.data.Assignments.forEach(a => { teacherOf[a.Class_ID + '|' + a.Subject_ID] = a.Teacher_ID; });
+      // الفصل: نسبة الطالب الكلية، والناجح من نجح في كل المواد
+      const perStudent = {};
+      res.forEach(x => { const p = perStudent[x.s.ID] = perStudent[x.s.ID] || { s: x.s, sum: 0, n: 0, fail: 0 }; p.sum += x.pct; p.n++; if (!x.passed) p.fail++; });
+      const studs = Object.values(perStudent).map(p => ({ s: p.s, classId: p.s.Class_ID, pct: p.sum / p.n, passed: !p.fail }));
+      const byClass = this.groupStats(studs, x => x.classId).map(r => {
+        const top = studs.filter(x => x.classId === r.key).sort((a, b) => b.pct - a.pct)[0];
+        return Object.assign(r, { name: this.className(r.key), top: top ? top.s.Name : '' });
+      }).sort((a, b) => b.avg - a.avg);
+      const bySubject = this.groupStats(res, x => x.subjectId).map(r => Object.assign(r, { name: this.subjectName(r.key) })).sort((a, b) => b.avg - a.avg);
+      const byTeacher = this.groupStats(res, x => teacherOf[x.classId + '|' + x.subjectId] || null).map(r => Object.assign(r, { name: this.teacherName(r.key) })).sort((a, b) => b.avg - a.avg);
+      const weak = studs.filter(x => !x.passed).sort((a, b) => a.pct - b.pct);
+      let compare = null;
+      if (this.terms.length >= 2 && !term) {
+        const [t1, t2] = this.terms;
+        const a = this.groupStats(this.subjectResults(t1), x => x.classId), b = this.groupStats(this.subjectResults(t2), x => x.classId);
+        const bm = {}; b.forEach(r => { bm[r.key] = r; });
+        compare = { t1, t2, rows: a.filter(r => bm[r.key]).map(r => ({ name: this.className(r.key), a: r.avg, b: bm[r.key].avg, diff: Math.round((bm[r.key].avg - r.avg) * 10) / 10 })) };
+      }
+      return { byClass, bySubject, byTeacher, weak, compare, students: studs.length, rate: Math.round(studs.filter(x => x.passed).length / studs.length * 100) };
+    },
+    printAnalytics() {
+      const a = this.analytics, e = x => this.escape(x);
+      if (!a) return this.notify('لا توجد درجات', 'error');
+      const tbl = (title, list, extra) => `<h3 style="margin-top:14px">${title}</h3><table><tr><th>#</th><th>الاسم</th><th>عدد النتائج</th><th>المتوسط</th><th>نسبة النجاح</th>${extra ? '<th>' + extra[0] + '</th>' : ''}</tr>${list.map((r, i) => `<tr><td>${i + 1}</td><td class="left">${e(r.name)}</td><td>${r.n}</td><td>${r.avg}%</td><td>${r.rate}%</td>${extra ? '<td>' + e(r[extra[1]]) + '</td>' : ''}</tr>`).join('')}</table>`;
+      let cmp = '';
+      if (a.compare && a.compare.rows.length) cmp = `<h3 style="margin-top:14px">مقارنة ${e(a.compare.t1)} و${e(a.compare.t2)}</h3><table><tr><th>الفصل</th><th>${e(a.compare.t1)}</th><th>${e(a.compare.t2)}</th><th>التغير</th></tr>${a.compare.rows.map(r => `<tr><td>${e(r.name)}</td><td>${r.a}%</td><td>${r.b}%</td><td>${r.diff > 0 ? '+' : ''}${r.diff}</td></tr>`).join('')}</table>`;
+      this.printHtml('تحليل النتائج', `${this.printHeader('تحليل النتائج' + (this.anaTerm ? ' — ' + this.anaTerm : ''))}
+        <p class="muted">عدد الطلاب: ${a.students} — نسبة النجاح العامة: ${a.rate}%</p>
+        ${tbl('الفصول', a.byClass, ['الأول على الفصل', 'top'])}${tbl('المواد', a.bySubject)}${tbl('المعلمون', a.byTeacher)}${cmp}`);
+    },
+
+    /* ================= 5) اللجان وأرقام الجلوس ================= */
+    get gradeNames() { return Array.from(new Set(this.classes.map(c => c.Grade).filter(Boolean))); },
+    toggleSeatGrade(g) { const a = this.seat.grades.slice(), i = a.indexOf(g); if (i >= 0) a.splice(i, 1); else a.push(g); this.seat.grades = a; },
+    get seatList() {
+      const f = this.seat, set = new Set(f.grades), size = Math.max(1, Math.floor(this.num(f.size)) || 20);
+      const cls = this.classes.filter(c => set.has(c.Grade)).map(c => c.ID);
+      const list = this.activeStudents.filter(s => cls.includes(s.Class_ID));
+      list.sort((a, b) => (f.order === 'class' ? this.className(a.Class_ID).localeCompare(this.className(b.Class_ID), 'ar') : 0) || this.byName(a, b));
+      const start = Math.floor(this.num(f.start)) || 1, cs = Math.floor(this.num(f.committeeStart)) || 1;
+      return list.map((s, i) => ({ s, seat: start + i, committee: cs + Math.floor(i / size) }));
+    },
+    get committees() {
+      const g = {};
+      this.seatList.forEach(x => { (g[x.committee] = g[x.committee] || []).push(x); });
+      return Object.keys(g).map(k => ({ no: +k, list: g[k], from: g[k][0].seat, to: g[k][g[k].length - 1].seat }));
+    },
+    printCommittees() {
+      const e = x => this.escape(x), title = this.seat.title || 'الامتحانات';
+      if (!this.seatList.length) return this.notify('اختر الصف الدراسي أولاً', 'error');
+      const pages = this.committees.map(c => `<div class="page">${this.printHeader(e(title) + ' — لجنة رقم ' + c.no)}
+        <p class="muted">أرقام الجلوس من ${c.from} إلى ${c.to} — عدد الطلاب ${c.list.length}</p>
+        <table><tr><th>م</th><th>رقم الجلوس</th><th>اسم الطالب</th><th>الفصل</th><th>توقيع الطالب</th><th>ملاحظات</th></tr>
+        ${c.list.map((x, i) => `<tr><td>${i + 1}</td><td><b>${x.seat}</b></td><td class="left">${e(x.s.Name)}</td><td>${e(this.className(x.s.Class_ID))}</td><td></td><td></td></tr>`).join('')}</table>
+        <div class="sign"><span>الملاحظ الأول: ............</span><span>الملاحظ الثاني: ............</span><span>رئيس اللجنة: ............</span></div></div>`).join('');
+      const summary = `<div class="page">${this.printHeader(e(title) + ' — توزيع اللجان')}<table><tr><th>اللجنة</th><th>من رقم</th><th>إلى رقم</th><th>العدد</th></tr>${this.committees.map(c => `<tr><td>${c.no}</td><td>${c.from}</td><td>${c.to}</td><td>${c.list.length}</td></tr>`).join('')}</table>${this.signRow(['رئيس الكنترول'])}</div>`;
+      this.printHtml('كشوف اللجان', summary + pages);
+    },
+    printSeatCards() {
+      const e = x => this.escape(x), title = this.seat.title || 'الامتحانات';
+      if (!this.seatList.length) return this.notify('اختر الصف الدراسي أولاً', 'error');
+      const card = x => `<div class="seat"><div class="sn">${e(this.schoolName)}</div><div class="st">${e(title)}</div><div class="no">${x.seat}</div><div class="nm">${e(x.s.Name)}</div><div class="cl">${e(this.className(x.s.Class_ID))} — لجنة ${x.committee}</div></div>`;
+      const css = `<style>.seats{display:grid;grid-template-columns:1fr 1fr;gap:4mm}.seat{border:2px solid #1e3a8a;border-radius:8px;padding:3mm;text-align:center;height:34mm;box-sizing:border-box;page-break-inside:avoid;font-family:Tahoma,Arial}
+        .sn{font-size:11px;font-weight:bold}.st{font-size:10px;color:#555}.no{font-size:30px;font-weight:900;color:#1e3a8a;line-height:1.1}.nm{font-size:13px;font-weight:bold}.cl{font-size:10px;color:#333}</style>`;
+      this.printHtml('بطاقات أرقام الجلوس', css + `<div class="seats">${this.seatList.map(card).join('')}</div>`);
+    },
+
+    /* ================= 7) بطاقة الطالب (QR) والمسح ================= */
+    studentLink(s) { return location.origin + location.pathname + '#s=' + encodeURIComponent(s.Code); },
+    async printIdCards(students) {
+      if (!students.length) return this.notify('لا يوجد طلاب', 'error');
+      let qr;
+      try { qr = await loadScriptOnce(QR_URL, 'qrcode'); } catch (err) { return this.notify(err.message, 'error'); }
+      const e = x => this.escape(x), year = this.academicYear;
+      const svg = s => { const q = qr(0, 'M'); q.addData(this.studentLink(s)); q.make(); return q.createSvgTag({ cellSize: 2, margin: 0, scalable: true }); };
+      const css = `<style>*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.cards{display:grid;grid-template-columns:repeat(2,85.6mm);gap:5mm;justify-content:center}
+        .idc{width:85.6mm;height:54mm;border-radius:3mm;border:1px solid #c7d2fe;overflow:hidden;box-sizing:border-box;page-break-inside:avoid;font-family:Tahoma,Arial;display:flex;flex-direction:column}
+        .idh{background:#1e3a8a;color:#fff;padding:2mm 3mm;font-size:10px;font-weight:bold;display:flex;justify-content:space-between}.idb{display:flex;gap:3mm;padding:3mm;flex:1;align-items:center}
+        .idq{width:24mm;height:24mm;flex-shrink:0}.idq svg{width:100%;height:100%}.idi{flex:1;font-size:10px;line-height:1.7}.idi b{font-size:13px;display:block;color:#111}.idf{background:#b8860b;height:2mm}</style>`;
+      const cards = students.map(s => `<div class="idc"><div class="idh"><span>${e(this.schoolName)}</span><span>بطاقة طالب ${e(year)}</span></div>
+        <div class="idb"><div class="idi"><b>${e(s.Name)}</b>الكود: ${e(s.Code)}<br>الفصل: ${e(this.className(s.Class_ID))}${s.Guardian_Phone ? '<br>ولي الأمر: <span dir="ltr">' + e(s.Guardian_Phone) + '</span>' : ''}</div><div class="idq">${svg(s)}</div></div><div class="idf"></div></div>`).join('');
+      this.printHtml('بطاقات الطلاب', css + `<div class="cards">${cards}</div>`);
+    },
+    /** نتيجة المسح: رابط الطالب أو كوده ← حاضر في كشف الحضور المفتوح */
+    scanHit(text) {
+      const m = /#s=([^&]+)/.exec(String(text)), code = m ? decodeURIComponent(m[1]) : String(text).trim();
+      const s = this.data.Students.find(x => String(x.Code) === code);
+      if (!s) { this.scan.status = 'بطاقة غير معروفة'; return false; }
+      if (this.attForm.kind !== 'طلاب' || String(s.Class_ID) !== String(this.attForm.classId)) { this.scan.status = s.Name + ' ليس من فصل ' + this.className(this.attForm.classId); return false; }
+      if (this.scan.last === s.ID) return true;
+      this.scan.last = s.ID;
+      this.setMark(s.ID, '');
+      this.scan.count++;
+      this.scan.status = '✓ ' + s.Name;
+      if (navigator.vibrate) navigator.vibrate(80);
+      return true;
+    },
+    async openScan() {
+      if (this.attForm.kind !== 'طلاب' || !this.attForm.classId) return this.notify('اختر فصلاً أولاً', 'error');
+      this.scan = { show: true, status: 'وجّه الكاميرا إلى بطاقة الطالب', last: '', count: 0, error: '' };
+      this.confirmAction('بدء التسجيل بالمسح: هل نبدأ بتسجيل كل طلاب الفصل "غائب" ثم يصبح كل من تُمسح بطاقته "حاضر"؟', () => this.markAll('غ'));
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        this._scanStream = stream;
+        const v = document.getElementById('scanVideo');
+        v.srcObject = stream; await v.play();
+        let detect;
+        if ('BarcodeDetector' in window) { const bd = new window.BarcodeDetector({ formats: ['qr_code'] }); detect = async () => { const r = await bd.detect(v); return r[0] && r[0].rawValue; }; }
+        else {
+          const jsQR = await loadScriptOnce(JSQR_URL, 'jsQR');
+          const c = document.createElement('canvas'), ctx = c.getContext('2d', { willReadFrequently: true });
+          detect = async () => { c.width = v.videoWidth; c.height = v.videoHeight; if (!c.width) return null; ctx.drawImage(v, 0, 0); const r = jsQR(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height); return r && r.data; };
+        }
+        const loop = async () => {
+          if (!this.scan.show) return;
+          try { const t = await detect(); if (t) this.scanHit(t); } catch (err) { /* إطار غير جاهز */ }
+          setTimeout(loop, 250);
+        };
+        loop();
+      } catch (err) { this.scan.error = 'تعذر فتح الكاميرا: اسمح للتطبيق باستخدام الكاميرا (يتطلب https).'; }
+    },
+    closeScan() {
+      this.scan.show = false;
+      if (this._scanStream) { this._scanStream.getTracks().forEach(t => t.stop()); this._scanStream = null; }
+    },
+
+    /* ================= 8) إفادة القيد والنقل ================= */
+    openEnroll() { this.enroll = { show: true, to: '' }; },
+    printEnroll() {
+      const s = this.profileStudent, e = x => this.escape(x);
+      if (!s) return;
+      const cls = this.classById ? this.classById(s.Class_ID) : this.data.Classes.find(c => c.ID === s.Class_ID);
+      const to = String(this.enroll.to || '').trim();
+      this.enroll.show = false;
+      this.printHtml('إفادة قيد', `${this.printHeader('إفادة قيد')}
+        <p class="muted">التاريخ: ${e(this.today())}</p>
+        <p style="font-size:16px;line-height:2.3;margin-top:24px;text-align:justify">تفيد إدارة ${e(this.schoolName)} بأن الطالب/ة: <b>${e(s.Name)}</b>
+        ${s.Birth_Date ? '— المولود/ة بتاريخ <b>' + e(s.Birth_Date) + '</b> ' : ''}مقيد/ة بالمدرسة بالصف <b>${e((cls && cls.Grade) || '')}</b> فصل <b>${e(this.className(s.Class_ID))}</b>
+        ${this.academicYear ? 'للعام الدراسي <b>' + e(this.academicYear) + '</b>' : ''}، برقم كود (${e(s.Code)})، وحالته: <b>${e(s.Status || 'نشط')}</b>.</p>
+        <p style="font-size:16px;line-height:2.3">وقد أُعطيت له هذه الإفادة بناءً على طلبه${to ? ' لتقديمها إلى: <b>' + e(to) + '</b>' : ''}، دون أدنى مسؤولية على المدرسة.</p>
+        ${this.signRow(['شؤون الطلاب'])}<p class="muted" style="margin-top:30px">خاتم المدرسة</p>`);
+    },
+    openTransfer() { this.trf = { show: true, To: '', Reason: '', Date: this.today() }; },
+    async saveTransfer() {
+      const s = this.profileStudent, f = this.trf;
+      const res = await this.run('transferStudent', { id: s.ID, To: f.To, Reason: f.Reason, Date: f.Date }, 'تم نقل الطالب');
+      if (res) { this.trf.show = false; this.confirmBox = { show: true, ok: true, message: 'طباعة ملف الطالب (بيان النقل)؟', fn: () => this.printTransferFile(this.studentById(s.ID)) }; }
+    },
+    undoTransfer() {
+      const s = this.profileStudent;
+      this.confirmAction('إلغاء نقل ' + s.Name + ' وإعادته طالباً نشطاً؟', () => this.run('transferStudent', { id: s.ID, undo: true }, 'تمت إعادة الطالب'));
+    },
+    printTransferFile(s) {
+      if (!s) return;
+      const e = x => this.escape(x), att = this.studentAtt(s.ID);
+      const info = [['الاسم', s.Name], ['الكود', s.Code], ['الفصل', this.className(s.Class_ID)], ['النوع', s.Gender], ['تاريخ الميلاد', s.Birth_Date], ['ولي الأمر', s.Guardian_Name], ['هاتف ولي الأمر', s.Guardian_Phone], ['العنوان', s.Address],
+        ['منقول إلى', s.Transfer_To], ['تاريخ النقل', s.Transfer_Date], ['سبب النقل', s.Transfer_Reason], ['المصروفات', this.isGovFees ? this.feeStatus(s) + (this.feeNote(s) ? ' (' + this.feeNote(s) + ')' : '') : 'المتبقي ' + this.fmt(this.studentRemaining(s))]];
+      const terms = (this.terms.length ? this.terms : ['']).map(t => {
+        const rc = this.reportCard(s, t);
+        if (!rc.rows.length) return '';
+        return `<h3 style="margin-top:12px">الدرجات${t ? ' — ' + e(t) : ''}</h3><table><tr><th>المادة</th><th>الدرجة</th><th>النهائية</th><th>النسبة</th></tr>${rc.rows.map(r => `<tr><td class="left">${e(this.subjectName(r.subjectId))}</td><td>${this.fmt(r.score)}</td><td>${r.max}</td><td>${r.max ? Math.round(r.score / r.max * 100) : 0}%</td></tr>`).join('')}<tr><th>المجموع</th><th>${this.fmt(rc.score)}</th><th>${rc.max}</th><th>${rc.percent}%</th></tr></table>`;
+      }).join('');
+      this.printHtml('ملف الطالب', `${this.printHeader('بيان حالة طالب (ملف نقل)')}
+        <table>${info.filter(x => x[1]).map(x => `<tr><th style="width:30%">${x[0]}</th><td class="left">${e(x[1])}</td></tr>`).join('')}</table>
+        <h3 style="margin-top:12px">الحضور</h3><table><tr><th>أيام مسجلة</th><th>غياب</th><th>بعذر</th><th>تأخير</th><th>نسبة الحضور</th></tr><tr><td>${att.days}</td><td>${att.absent}</td><td>${att.excused}</td><td>${att.late}</td><td>${att.rate}%</td></tr></table>
+        ${terms}${this.signRow(['شؤون الطلاب'])}`);
+    },
+
+    /* ================= 9) ترحيل آخر العام ================= */
+    openPromotion() {
+      const map = {};
+      const cls = this.classes;
+      cls.forEach(c => {
+        const r = gradeRank(c.Grade);
+        if (!r) { map[c.ID] = ''; return; }
+        const nextRank = cls.map(x => gradeRank(x.Grade)).filter(x => x > r).sort((a, b) => a - b)[0];
+        if (!nextRank) { map[c.ID] = 'grad'; return; }
+        const options = cls.filter(x => gradeRank(x.Grade) === nextRank);
+        const same = options.find(x => x.Section && x.Section === c.Section);
+        map[c.ID] = (same || options[0]).ID;
+      });
+      this.prom = { term: this.terms[this.terms.length - 1] || '', keepFailed: true, map, newYear: '', done: '' };
+      this.admView = 'yearEnd';
+    },
+    failedStudent(s, term) { return this.reportCard(s, term).rows.some(r => r.score < r.pass); },
+    get promPlan() {
+      const p = this.prom;
+      return this.classes.map(c => {
+        const target = p.map[c.ID] || '';
+        const list = this.classStudents(c.ID);
+        const failed = p.keepFailed ? list.filter(s => this.failedStudent(s, p.term)) : [];
+        const fset = new Set(failed.map(s => s.ID));
+        const moving = target ? list.filter(s => !fset.has(s.ID)) : [];
+        return { c, target, total: list.length, moving, failed };
+      });
+    },
+    runPromotion() {
+      const plan = this.promPlan;
+      const items = [], graduate = [];
+      plan.forEach(r => r.moving.forEach(s => { if (r.target === 'grad') graduate.push(s.ID); else items.push({ ID: s.ID, Class_ID: r.target }); }));
+      if (!items.length && !graduate.length) return this.notify('لا يوجد طلاب للترحيل. اختر الفصل التالي لكل فصل.', 'error');
+      const stay = plan.reduce((n, r) => n + (r.target ? r.failed.length : 0), 0);
+      this.confirmAction('ترحيل ' + items.length + ' طالب للصف التالي وتخرج ' + graduate.length + (stay ? '، ويبقى ' + stay + ' راسب في فصولهم' : '') + '. لا يمكن التراجع تلقائياً. متابعة؟', async () => {
+        const res = await this.run('promoteStudents', { items, graduate }, 'تم الترحيل');
+        // منع الترحيل مرتين بالخطأ: كل الفصول ترجع "يبقى كما هو"
+        if (res) { this.prom.map = {}; this.prom.done = 'تم ترحيل ' + items.length + ' طالب وتخرج ' + graduate.length + ' بتاريخ ' + this.today() + '. لا تنفّذ الترحيل مرة أخرى لنفس العام.'; }
+        if (res && String(this.prom.newYear || '').trim()) await this.run('saveSettings', { values: { Academic_Year: this.prom.newYear.trim() } }, 'تم تغيير العام الدراسي');
+      });
+    },
+
+    /* ================= 10) النسخة الاحتياطية ================= */
+    get backupDue() { return this.isAdmin && this.data.Students.length > 0 && this.clock - this.backupAt > 7 * 86400000; },
+    async doBackup() {
+      await this.downloadTemplate(true);
+      this.backupAt = Date.now();
+      this.storageSet(BACKUP_KEY, String(this.backupAt));
+    },
+    get backupText() {
+      if (!this.backupAt) return 'لم تُنزّل نسخة احتياطية من هذا الجهاز بعد';
+      return 'آخر نسخة: ' + this.dateKey(new Date(this.backupAt));
+    },
+
+    /* ================= 11) النصاب ================= */
+    get defaultQuota() { return Math.floor(this.num(this.setting('Default_Quota', ''))) || 0; },
+    teacherQuota(t) { return t && t.Quota !== '' && t.Quota !== undefined && t.Quota !== null ? this.num(t.Quota) : this.defaultQuota; },
+    get quotaRows() {
+      return this.teachers.map(t => {
+        const load = this.teacherLoad(t.ID), q = this.teacherQuota(t), diff = q ? load - q : 0;
+        return { t, load, q, diff, state: !q ? 'غير محدد' : diff > 0 ? 'زيادة' : diff < 0 ? 'عجز' : 'مكتمل' };
+      }).sort((a, b) => b.diff - a.diff || this.byName(a.t, b.t));
+    },
+    get quotaSummary() {
+      const c = { 'زيادة': 0, 'عجز': 0, 'مكتمل': 0, 'غير محدد': 0 };
+      this.quotaRows.forEach(r => { c[r.state]++; });
+      return c;
+    },
+    quotaChip(st) { return { 'زيادة': 'bg-rose-100 text-rose-700', 'عجز': 'bg-amber-100 text-amber-800', 'مكتمل': 'bg-emerald-100 text-emerald-700' }[st] || 'bg-slate-100 text-slate-500'; },
+    printQuota() {
+      const e = x => this.escape(x);
+      const rows = this.quotaRows.map((r, i) => `<tr><td>${i + 1}</td><td class="left">${e(r.t.Name)}</td><td>${e(r.t.Specialty)}</td><td>${r.q || '—'}</td><td>${r.load}</td><td>${r.q ? (r.diff > 0 ? '+' : '') + r.diff : ''}</td><td>${r.state}</td></tr>`).join('');
+      this.printHtml('نصاب المعلمين', `${this.printHeader('بيان نصاب المعلمين من الحصص الأسبوعية')}
+        <table><tr><th>#</th><th>المعلم</th><th>التخصص</th><th>النصاب المقرر</th><th>الحصص الفعلية</th><th>الفرق</th><th>الحالة</th></tr>${rows}</table>${this.signRow(['وكيل المدرسة'])}`);
+    },
+
+    /* ================= 12) الإشراف اليومي ================= */
+    get dutyPlaces() { return String(this.setting('Duty_Places', DEFAULT_DUTY_PLACES)).split(/[,،]/).map(x => x.trim()).filter(Boolean); },
+    loadDuty() {
+      const g = {};
+      this.data.Duties.forEach(r => { g[r.Day + '|' + r.Place] = r.Teacher_ID; });
+      this.duty = { grid: g, dirty: false };
+    },
+    setDuty(d, place, tid) { this.duty.grid = Object.assign({}, this.duty.grid, { [d + '|' + place]: tid }); this.duty.dirty = true; },
+    dutyCount(tid) { return Object.values(this.duty.grid).filter(x => x === tid).length; },
+    dutyBusyDay(tid, d, place) { return this.dutyPlaces.some(pl => pl !== place && this.duty.grid[d + '|' + pl] === tid); },
+    autoDuty() {
+      const g = {}, cnt = {};
+      this.days.forEach((dn, d) => {
+        const used = new Set();
+        this.dutyPlaces.forEach(pl => {
+          const cand = this.teachers.filter(t => !used.has(t.ID) && !this.periodList.every(p => this.isUnavailable(t, d, p)) && this.teacherLoad(t.ID) > 0)
+            .sort((a, b) => (cnt[a.ID] || 0) - (cnt[b.ID] || 0) || this.dayLoad(a.ID, d) - this.dayLoad(b.ID, d) || this.byName(a, b));
+          if (!cand.length) return;
+          const t = cand[0];
+          g[d + '|' + pl] = t.ID; used.add(t.ID); cnt[t.ID] = (cnt[t.ID] || 0) + 1;
+        });
+      });
+      this.duty = { grid: g, dirty: true };
+      this.notify('تم التوزيع. راجعه ثم اضغط حفظ');
+    },
+    async saveDuty() {
+      const items = [];
+      Object.keys(this.duty.grid).forEach(k => { const [d, ...pl] = k.split('|'); const tid = this.duty.grid[k]; if (tid && this.dutyPlaces.includes(pl.join('|'))) items.push({ Day: +d, Place: pl.join('|'), Teacher_ID: tid }); });
+      const res = await this.run('saveDuties', { items }, 'تم حفظ جدول الإشراف');
+      if (res) this.duty.dirty = false;
+    },
+    printDuty() {
+      const e = x => this.escape(x);
+      const head = this.dutyPlaces.map(p => `<th>${e(p)}</th>`).join('');
+      const rows = this.days.map((dn, d) => `<tr><th>${e(dn)}</th>${this.dutyPlaces.map(p => `<td>${e(this.teacherName(this.duty.grid[d + '|' + p]) || '')}</td>`).join('')}</tr>`).join('');
+      this.printHtml('جدول الإشراف', `${this.printHeader('جدول الإشراف اليومي (المناوبة)')}<table><tr><th>اليوم</th>${head}</tr>${rows}</table>${this.signRow(['وكيل المدرسة'])}`, this.dutyPlaces.length > 4);
+    },
+    /** إشراف المعلم المسجل اليوم */
+    get myDutyToday() {
+      const tid = this.user.teacherId, sd = this.schoolDay;
+      if (!tid || !sd || !sd.isToday) return [];
+      return this.data.Duties.filter(r => r.Teacher_ID === tid && +r.Day === sd.d).map(r => r.Place);
+    }
+  };
+}
+/** دمج الأدوات في المكوّن مع الحفاظ على الـ getters */
+function withTools(base) {
+  return Object.defineProperties(base, Object.getOwnPropertyDescriptors(schoolTools()));
+}

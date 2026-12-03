@@ -37,7 +37,7 @@
     switch (name) {
       case 'Students': return 'h' + (hashStr(String(row.ID)) % STUDENT_BUCKETS);
       case 'Attendance': return safeId((monthOf(row.Date) || 'nodate') + '_' + (row.Kind === 'معلمين' ? 'T' : row.Class_ID));
-      case 'Exams': case 'FeePayments': case 'Expenses': return monthOf(row.Date) || 'nodate';
+      case 'Exams': case 'FeePayments': case 'Expenses': case 'Substitutes': case 'Warnings': return monthOf(row.Date) || 'nodate';
       default: return 'all';
     }
   }
@@ -47,7 +47,7 @@
   function friendlyError(e) {
     const code = e && e.code;
     if (code && NETWORK_CODES[code]) return { success: false, network: true, error: 'فشل الاتصال بالخادم. تأكد من الإنترنت.' };
-    if (code === 'permission-denied') return { success: false, error: 'ليس لديك صلاحية لهذه العملية' };
+    if (code === 'permission-denied') return { success: false, error: 'ليس لديك صلاحية لهذه العملية. لو كان يجب أن تكون مسموحة: أعد نشر قواعد الأمان (firestore.rules) من آخر تحديث.' };
     if (code === 'auth/too-many-requests') return { success: false, error: 'محاولات كثيرة. انتظر قليلاً ثم حاول مرة أخرى' };
     if (code === 'auth/weak-password') return { success: false, error: 'كلمة المرور ضعيفة (6 أحرف على الأقل)' };
     if (code === 'auth/operation-not-allowed') return { success: false, error: 'فعّل تسجيل الدخول بالبريد وكلمة المرور (Email/Password) من Firebase Console ← Authentication' };

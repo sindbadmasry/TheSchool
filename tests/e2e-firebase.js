@@ -53,7 +53,9 @@ function del(url) {
     await ctx.route('https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css', r => r.fulfill({ contentType: 'text/css', body: fs.readFileSync(path.join(nm, '@fortawesome/fontawesome-free/css/all.min.css'), 'utf8').replace(/\.\.\/webfonts\//g, 'https://fa.local/webfonts/') }));
     await ctx.route('https://fa.local/webfonts/*', r => r.fulfill({ body: fs.readFileSync(path.join(nm, '@fortawesome/fontawesome-free/webfonts', path.basename(new URL(r.request().url()).pathname))) }));
     await ctx.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
+    await ctx.route('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(nm, 'qrcode-generator/qrcode.js')) }));
   }
+  await ctx.route('https://wa.me/**', r => r.fulfill({ contentType: 'text/html', body: '<p>wa</p>' }));
 
   const shot = async name => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name + '.png') }); };
   const step = async (name, fn) => { process.stdout.write('• ' + name + ' ... '); await fn(); console.log('ok'); };
@@ -63,6 +65,16 @@ function del(url) {
   const sent = () => page.waitForFunction(() => { const a = document.body._x_dataStack[0]; return !a.outbox.length && !a.flushing && !a.syncing; }, null, { timeout: 15000 });
   const synced = () => page.waitForFunction(() => { const a = document.body._x_dataStack[0]; return !a.syncing && a.lastSync > 0; }, null, { timeout: 15000 });
   const assert = (c, m) => { if (!c) throw new Error(m); };
+  const D = fn => page.evaluate(fn);
+  /** يضغط ويرجع نافذة الطباعة المفتوحة ومحتواها */
+  const printed = async (click, shotName) => {
+    const [pop] = await Promise.all([page.waitForEvent('popup'), click()]);
+    await pop.waitForLoadState();
+    const html = await pop.content();
+    if (SHOTS && shotName) { await pop.setViewportSize({ width: 794, height: 1123 }); await pop.emulateMedia({ media: 'print' }); await pop.screenshot({ path: path.join(SHOTS, shotName + '.png'), fullPage: true }); }
+    await pop.close();
+    return html;
+  };
   const login = async (u, p) => {
     await page.fill('input[placeholder="اسم المستخدم"]', u);
     await page.fill('input[placeholder="كلمة المرور"]', p);
@@ -427,6 +439,222 @@ function del(url) {
     await sent();
     const got = await page.evaluate(cs => { const a = document.body._x_dataStack[0]; const x = a.data.Exams.find(e => e.Name === 'اختبار نوفمبر'); return cs.map(c => x._scores[a.data.Students.find(s => String(s.Code) === c).ID]); }, codes);
     assert(JSON.stringify(got) === JSON.stringify([15, 'غ', 12]), JSON.stringify(got));
+  });
+
+  await step('الاحتياط: توزيع حصص معلم غائب بالعدل', async () => {
+    await tab('الحضور');
+    await page.click('.seg button:text-is("الاحتياط")');
+    const info = await D(() => {
+      const a = document.body._x_dataStack[0];
+      // أقرب يوم دراسة من اليوم
+      const d = new Date();
+      for (let i = 0; i < 7; i++) { const k = a.dateKey(d); if (a.days.includes(a.dayName(k))) break; d.setDate(d.getDate() + 1); }
+      a.subState.date = a.dateKey(d); a.loadSubs();
+      const di = a.subDayIndex;
+      const t = a.teachers.find(t => a.dayLoad(t.ID, di) >= 3);
+      return { date: a.subState.date, tid: t.ID, load: a.dayLoad(t.ID, di) };
+    });
+    await page.locator('button.chip', { hasText: await D(() => { const a = document.body._x_dataStack[0]; return a.teacherName(a.teachers.find(t => a.dayLoad(t.ID, a.subDayIndex) >= 3).ID); }) }).first().click();
+    let st = await D(() => document.body._x_dataStack[0].subState.items.length);
+    assert(st === info.load, 'items ' + st + ' vs load ' + info.load);
+    await page.click('button:has-text("توزيع تلقائي بالعدل")');
+    const chk = await D(() => {
+      const a = document.body._x_dataStack[0], di = a.subDayIndex;
+      const its = a.subState.items;
+      const busy = its.filter(it => it.Sub_Teacher_ID && (a.ttIndex.t[it.Sub_Teacher_ID + '|' + di + '|' + it.Period] || []).length).length;
+      const subs = its.map(it => it.Sub_Teacher_ID).filter(Boolean);
+      return { all: its.every(it => it.Sub_Teacher_ID), busy, distinct: new Set(subs).size, n: subs.length };
+    });
+    assert(chk.all && chk.busy === 0 && chk.distinct === chk.n, JSON.stringify(chk)); // كل حصة لمعلم مختلف فاضٍ
+    await page.click('button:has-text("حفظ الاحتياط")');
+    await idle();
+    const saved = await D(() => document.body._x_dataStack[0].data.Substitutes.length);
+    assert(saved === info.load, 'saved ' + saved);
+    const html = await printed(() => page.locator('button:has-text("طباعة"):visible').first().click(), 'f13-substitutes');
+    assert(html.includes('جدول الاحتياط') && html.includes('المعلم البديل'), 'subs print');
+    await shot('f14-subs-screen');
+  });
+
+  await step('إنذارات الغياب: الاستحقاق والإصدار وعدم التكرار', async () => {
+    await D(() => { const a = document.body._x_dataStack[0]; Object.assign(a.settingsForm, { Warn_Levels: '1, 2, 3' }); return a.saveSettings(); });
+    await idle();
+    await page.click('.seg button:text-is("الإنذارات")');
+    const due = await D(() => document.body._x_dataStack[0].warnDue.map(x => ({ n: x.n, level: x.level })));
+    assert(due.length >= 1 && due.every(x => x.level === Math.min(x.n, 3) || x.level === 1), JSON.stringify(due));
+    const name = await D(() => document.body._x_dataStack[0].warnDue[0].s.Name);
+    const html = await printed(() => page.locator('.card:has(button:text-is("إصدار"))').first().locator('button:text-is("إصدار")').click(), 'f15-warning');
+    assert(html.includes('إنذار غياب الأول') && html.includes(name) && html.includes('إقرار استلام'), 'warning letter');
+    const w = await D(() => ({ n: document.body._x_dataStack[0].data.Warnings.length }));
+    assert(w.n === 1, JSON.stringify(w));
+    const stillLevel1 = await D(() => { const a = document.body._x_dataStack[0], sid = a.data.Warnings[0].Student_ID; const x = a.warnDue.find(x => x.s.ID === sid); return x ? x.level : 0; });
+    assert(stillLevel1 !== 1, 'level 1 not due again');
+  });
+
+  await step('أعمال السنة بالأوزان وتحليل النتائج', async () => {
+    const r = await D(async () => {
+      const a = document.body._x_dataStack[0];
+      const x = a.data.Exams[0];
+      const studs = a.classStudents(x.Class_ID);
+      const sc = {}; studs.forEach((s, i) => { sc[s.ID] = i % 2 ? 10 : 6; });
+      await a.run('saveExam', { Name: 'سلوك الترم', Category: 'مواظبة وسلوك', Class_ID: x.Class_ID, Subject_ID: x.Subject_ID, Term: x.Term, Date: x.Date, Max_Score: 10, Pass_Score: 5, Scores: JSON.stringify(sc) });
+      Object.assign(a.settingsForm.weights, { 'امتحان': 80, 'مواظبة وسلوك': 20 });
+      await a.saveSettings();
+      return { cls: x.Class_ID, sub: x.Subject_ID, sid: Object.keys(x._scores)[0] };
+    });
+    await idle();
+    await tab('الدرجات');
+    await page.click('.seg button:has-text("التحليل")');
+    const cw = await D(() => {
+      const a = document.body._x_dataStack[0], x = a.data.Exams[0];
+      a.cwForm = { classId: x.Class_ID, subjectId: x.Subject_ID, term: '' };
+      const sh = a.courseworkSheet, s = a.studentById(Object.keys(x._scores).find(k => x._scores[k] !== 'غ'));
+      const row = sh.rows.find(r => r.s.ID === s.ID), rc = a.reportCard(s, '').rows.find(r => r.subjectId === x.Subject_ID);
+      const exPct = x._scores[s.ID] / x.Max_Score, behav = a.data.Exams.find(e => e.Name === 'سلوك الترم')._scores[s.ID] / 10;
+      return { cats: sh.cats, pct: row.pct, expected: Math.round((0.8 * exPct + 0.2 * behav) * 1000) / 10, rcMax: rc.max, rcScore: rc.score, weighted: sh.weighted };
+    });
+    assert(cw.cats.join() === 'امتحان,مواظبة وسلوك' && cw.weighted && cw.pct === cw.expected && cw.rcMax === 100 && cw.rcScore === cw.expected, JSON.stringify(cw));
+    const html = await printed(() => page.click('button:has-text("طباعة كشف أعمال السنة")'));
+    assert(html.includes('كشف أعمال السنة') && html.includes('80%'), 'coursework print');
+    const an = await D(() => { const a = document.body._x_dataStack[0].analytics; return a && { c: a.byClass.length, s: a.bySubject.length, t: a.byTeacher.length }; });
+    assert(an && an.c >= 1 && an.s >= 1 && an.t >= 1, JSON.stringify(an));
+    await shot('f16-analysis');
+    const h2 = await printed(() => page.click('button:has-text("طباعة التحليل")'));
+    assert(h2.includes('تحليل النتائج') && h2.includes('المعلمون'), 'analysis print');
+    // الرجوع للجمع العادي حتى لا تتأثر الخطوات التالية
+    await D(() => { const a = document.body._x_dataStack[0]; a.settingsForm.weights = {}; return a.saveSettings(); });
+    await idle();
+  });
+
+  await step('اللجان وأرقام الجلوس', async () => {
+    await page.click('.seg button:text-is("اللجان")');
+    const g = await D(() => document.body._x_dataStack[0].gradeNames[0]);
+    await page.locator('button.chip', { hasText: g }).first().click();
+    await page.locator('input[x-model="seat.size"]').fill('5');
+    await page.locator('input[x-model="seat.start"]').fill('1001');
+    const c = await D(() => { const a = document.body._x_dataStack[0]; return { n: a.seatList.length, com: a.committees.length, first: a.seatList[0].seat, last: a.seatList[a.seatList.length - 1].seat, sorted: a.seatList.every((x, i, l) => !i || l[i - 1].s.Name.localeCompare(x.s.Name, 'ar') <= 0) }; });
+    assert(c.n > 0 && c.com === Math.ceil(c.n / 5) && c.first === 1001 && c.last === 1000 + c.n && c.sorted, JSON.stringify(c));
+    const html = await printed(() => page.click('button:has-text("كشوف اللجان")'));
+    assert(html.includes('لجنة رقم 1') && html.includes('1001'), 'committees');
+    const cards = await printed(() => page.click('button:has-text("بطاقات أرقام الجلوس")'), 'f17-seat-cards');
+    assert((cards.match(/class="seat"/g) || []).length === c.n, 'seat cards');
+  });
+
+  await step('بطاقة الطالب بالباركود والتسجيل بالمسح', async () => {
+    await tab('الطلاب');
+    await page.locator('select[x-model="stuClass"]').selectOption({ index: 1 });
+    const n = await D(() => document.body._x_dataStack[0].filteredStudents.length);
+    const html = await printed(() => page.click('button[title^="طباعة بطاقات الطلاب"]'), 'f18-id-cards');
+    assert((html.match(/<svg/g) || []).length >= n && (html.match(/class="idc"/g) || []).length === n, 'id cards ' + n);
+    const r = await D(() => {
+      const a = document.body._x_dataStack[0];
+      a.attForm.kind = 'طلاب'; a.attForm.classId = a.classes[0].ID; a.attForm.date = a.today(); a.loadAttForm(); a.markAll('غ');
+      const s = a.classStudents(a.classes[0].ID)[0], other = a.classStudents(a.classes[1].ID)[0];
+      const ok1 = a.scanHit(a.studentLink(s)), present = !a.attMarks[s.ID];
+      const ok2 = a.scanHit(String(other.Code)), absentOther = a.attMarks[other.ID] === undefined;
+      const ok3 = a.scanHit('غير موجود');
+      a.loadAttForm();
+      return { ok1, present, ok2, ok3, count: a.scan.count };
+    });
+    assert(r.ok1 && r.present && !r.ok2 && !r.ok3 && r.count === 1, JSON.stringify(r));
+    // رابط البطاقة يفتح ملف الطالب
+    const code = await D(() => document.body._x_dataStack[0].activeStudents[3].Code);
+    await page.evaluate(c => { location.hash = '#s=' + c; }, code);
+    await page.waitForFunction(c => { const a = document.body._x_dataStack[0]; return a.profile.show && a.profileStudent.Code === c; }, code);
+    await D(() => { document.body._x_dataStack[0].profile.show = false; });
+  });
+
+  await step('إفادة قيد ونقل طالب وإلغاء النقل', async () => {
+    const s = await D(() => { const a = document.body._x_dataStack[0], s = a.activeStudents[5]; a.openProfile(s); return { id: s.ID, name: s.Name }; });
+    await page.click('button:has-text("إفادة قيد")');
+    await page.fill('input[x-model="enroll.to"]', 'التأمينات');
+    const html = await printed(() => page.click('.fixed:visible button:text-is("طباعة")'), 'f19-enrollment');
+    assert(html.includes('إفادة قيد') && html.includes(s.name) && html.includes('التأمينات'), 'enrollment');
+    await page.click('button:has-text("نقل الطالب")');
+    await page.fill('input[x-model="trf.To"]', 'مدرسة النور');
+    await page.click('.fixed:visible button:text-is("نقل")');
+    await idle();
+    const file = await printed(() => page.click('.fixed:visible button:text-is("نعم")'));
+    assert(file.includes('بيان حالة طالب') && file.includes('مدرسة النور'), 'transfer file');
+    let st = await D(() => { const a = document.body._x_dataStack[0]; const x = a.data.Students.find(x => x.ID === a.profile.id || x.Name === a.profileStudent.Name); return [x.Status, x.Transfer_To]; });
+    assert(st[0] === 'منقول' && st[1] === 'مدرسة النور', JSON.stringify(st));
+    await page.click('button:has-text("إلغاء النقل")');
+    await page.click('.fixed:visible button:text-is("تأكيد")');
+    await idle();
+    st = await D(() => document.body._x_dataStack[0].profileStudent.Status);
+    assert(st === 'نشط', st);
+    await D(() => { document.body._x_dataStack[0].profile.show = false; });
+  });
+
+  await step('النصاب والإشراف اليومي', async () => {
+    await D(() => { const a = document.body._x_dataStack[0]; a.settingsForm.Default_Quota = 20; return a.saveSettings(); });
+    await idle();
+    await tab('الجدول');
+    await page.click('.seg button:text-is("النصاب")');
+    const q = await D(() => { const a = document.body._x_dataStack[0], s = a.quotaSummary; return { sum: s['زيادة'] + s['عجز'] + s['مكتمل'] + s['غير محدد'], n: a.teachers.length, undef: s['غير محدد'], over: a.quotaRows.filter(r => r.load > 20).length, sOver: s['زيادة'] }; });
+    assert(q.sum === q.n && q.undef === 0 && q.over === q.sOver, JSON.stringify(q));
+    await page.click('.seg button:text-is("الإشراف")');
+    await page.click('button:has-text("توزيع تلقائي بالعدل")');
+    const d = await D(() => {
+      const a = document.body._x_dataStack[0], g = a.duty.grid, cells = a.days.length * a.dutyPlaces.length;
+      const filled = Object.values(g).filter(Boolean).length;
+      const dup = a.days.some((dn, di) => { const ids = a.dutyPlaces.map(p => g[di + '|' + p]).filter(Boolean); return new Set(ids).size !== ids.length; });
+      const counts = a.teachers.map(t => a.dutyCount(t.ID)).filter(n => n > 0);
+      return { cells, filled, dup, spread: Math.max(...counts) - Math.min(...counts) };
+    });
+    assert(d.filled === d.cells && !d.dup && d.spread <= 1, JSON.stringify(d));
+    await page.locator('button:has-text("حفظ"):visible').first().click();
+    await idle();
+    const saved = await D(() => document.body._x_dataStack[0].data.Duties.length);
+    assert(saved === d.cells, 'duties ' + saved);
+    await shot('f20-duty');
+  });
+
+  await step('رسائل أولياء الأمور (واتساب) ونسخة احتياطية', async () => {
+    await tab('الرئيسية');
+    await page.click('button:has-text("رسائل أولياء الأمور")');
+    const t = await D(() => { const a = document.body._x_dataStack[0]; return { n: a.msgTargets.length, absent: a.todayAtt.absent, txt: (a.msgTargets[0] || {}).text || '' }; });
+    assert(t.n === t.absent && t.n > 0 && !/{الطالب}/.test(t.txt) && t.txt.includes('نحيطكم'), JSON.stringify(t));
+    const [wa] = await Promise.all([page.waitForEvent('popup'), page.click('button:has-text("إرسال التالي")')]);
+    assert(/wa\.me|api\.whatsapp/.test(wa.url()), wa.url()); await wa.close();
+    const sentN = await D(() => Object.keys(document.body._x_dataStack[0].msg.sent).length);
+    assert(sentN === 1, 'sent ' + sentN);
+    await page.click('button.chip:has-text("كل أولياء أمور فصل")');
+    const cl = await D(() => { const a = document.body._x_dataStack[0]; return [a.msgTargets.length, a.classStudents(a.msg.classId).length]; });
+    assert(cl[0] === cl[1], JSON.stringify(cl));
+    await shot('f21-messages');
+    await D(() => { document.body._x_dataStack[0].msg.show = false; });
+    // النسخة الاحتياطية الأسبوعية
+    assert(await page.isVisible('text=حان وقت النسخة الاحتياطية'), 'backup banner');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("تنزيل") >> visible=true')]);
+    const bk = XLSX.read(fs.readFileSync(await dl.path()), { type: 'buffer' });
+    const bkStu = XLSX.utils.sheet_to_json(bk.Sheets['الطلاب']).filter(r => r['اسم الطالب *']).length;
+    assert(bkStu === await D(() => document.body._x_dataStack[0].data.Students.length), 'backup students ' + bkStu);
+    await page.waitForFunction(() => !document.body._x_dataStack[0].backupDue);
+  });
+
+  await step('ترحيل آخر العام: الناجح للصف التالي والراسب يبقى', async () => {
+    await tab('الإدارة');
+    await page.locator('button.chip', { hasText: 'نهاية العام' }).click();
+    const plan = await D(() => {
+      const a = document.body._x_dataStack[0];
+      a.prom.term = '';
+      return a.promPlan.map(r => ({ c: r.c.Name, grade: r.c.Grade, target: r.target === 'grad' ? 'grad' : a.className(r.target), moving: r.moving.length, failed: r.failed.length, total: r.total }));
+    });
+    // الفصل "رابع أ" أُضيف من استيراد Excel: الثالث (أ و ب) ← رابع أ (لا توجد شعبة ب)، والرابع آخر صف ← تخرج
+    const by = n => plan.find(r => r.c === n);
+    assert(by('الأول أ').target === 'الثاني أ' && by('الأول ب').target === 'الثاني ب' && by('الثالث ب').target === 'رابع أ' && by('رابع أ').target === 'grad', JSON.stringify(plan));
+    const last = by('رابع أ');
+    const before = await D(() => { const a = document.body._x_dataStack[0]; return { active: a.activeStudents.length, failedIds: a.promPlan.flatMap(r => r.failed.map(s => s.ID + '|' + s.Class_ID)) }; });
+    await page.click('button:has-text("تنفيذ الترحيل")');
+    await page.click('.fixed:visible button:text-is("تأكيد")');
+    await idle();
+    const after = await D(() => { const a = document.body._x_dataStack[0]; return { active: a.activeStudents.length, grads: a.data.Students.filter(s => s.Status === 'متخرج').length, firstClass: a.classStudents(a.classes.find(c => c.Name === 'الأول أ').ID).length }; });
+    assert(after.grads === last.moving && after.active === before.active - after.grads, JSON.stringify({ after, plan }));
+    const stayed = await page.evaluate(ids => { const a = document.body._x_dataStack[0]; return ids.every(k => { const [id, c] = k.split('|'); return a.studentById(id).Class_ID === c; }); }, before.failedIds);
+    assert(stayed, 'failed stay');
+    const again = await D(() => document.body._x_dataStack[0].promPlan.filter(r => r.target).length);
+    assert(again === 0, 'plan reset after promotion');
+    await shot('f22-promotion');
   });
 
   await step('إضافة حساب معلم', async () => {
