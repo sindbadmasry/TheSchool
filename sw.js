@@ -1,8 +1,8 @@
 // Service Worker - إدارة المدرسة
 // الشبكة أولاً للصفحة (حتى تظهر التحديثات فوراً) مع الرجوع للكاش عند انقطاع الإنترنت.
 // طلبات Firebase لا تُخزن أبداً.
-const CACHE_NAME = 'school-v10';
-const PRECACHE = ['./', './index.html', './styles.css', './app.js', './tools.js', './scheduler.js', './engine.js', './firebase-backend.js', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './favicon.png', './icon.svg'];
+const CACHE_NAME = 'school-v11';
+const PRECACHE = ['./', './index.html', './styles.css', './app.js', './tools.js', './firebase-config.js', './scheduler.js', './engine.js', './firebase-backend.js', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './favicon.png', './icon.svg'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(PRECACHE)).then(() => self.skipWaiting()));

@@ -15,6 +15,7 @@
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="stylesheet" href="styles.css">
 <script src="scheduler.js"></script>
+<script src="firebase-config.js"></script>
 <script src="tools.js"></script>
 <script src="app.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
@@ -1722,6 +1723,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   <div class="bg-white w-full max-w-md rounded-[2rem] p-6 space-y-3">
     <h3 class="font-black text-xl">إعدادات الاتصال</h3>
     <div class="space-y-2">
+      <p x-show="hasDefaultFb" class="text-xs font-bold text-emerald-700 bg-emerald-50 rounded-xl p-2"><i class="fa-solid fa-circle-check ml-1"></i> قاعدة بيانات المدرسة مدمجة في التطبيق ولا تحتاج أي إعداد. استخدم هذه النافذة فقط لتشغيل التطبيق على مشروع Firebase آخر.</p>
+      <button x-show="hasDefaultFb && !usingDefaultFb" @click="useDefaultFb()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-rotate-left ml-1"></i> الرجوع لقاعدة البيانات المدمجة</button>
       <p class="text-xs font-bold text-slate-500">من Firebase Console ← إعدادات المشروع ← تطبيق الويب، انسخ firebaseConfig والصقه هنا. (الخطوات كاملة في ملف README)</p>
       <textarea x-model="apiForm.fbText" dir="ltr" rows="6" placeholder='{ apiKey: "...", authDomain: "...", projectId: "...", appId: "..." }' class="inp text-[11px] font-mono"></textarea>
     </div>

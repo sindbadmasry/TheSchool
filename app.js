@@ -92,6 +92,11 @@ function parseFbConfig(text) {
   if (o.emulator && o.emulator.firestore) cfg.emulator = o.emulator; // للاختبار على المحاكي فقط
   return cfg;
 }
+/** الإعدادات المدمجة من firebase-config.js (تُستخدم ما لم يلصق المستخدم إعدادات أخرى) */
+function defaultFbConfig() {
+  const c = typeof window !== 'undefined' && window.SCHOOL_FIREBASE_CONFIG;
+  return c ? parseFbConfig(JSON.stringify(c)) : null;
+}
 const fbBackends = {};
 /** تحميل مكتبات Firebase + منطق التطبيق (engine.js) عند الحاجة */
 function loadFirebaseBackend(config) {
@@ -228,7 +233,7 @@ function schoolApp() {
 
     /* ================= التهيئة ================= */
     init() {
-      this.fbConfig = parseFbConfig(this.storageGet(FB_CONFIG_KEY));
+      this.fbConfig = parseFbConfig(this.storageGet(FB_CONFIG_KEY)) || defaultFbConfig();
       this.initTools();
       const t = this.today();
       this.attForm.date = t;
@@ -300,7 +305,19 @@ function schoolApp() {
     /* ================= الاتصال بـ Firebase ================= */
     get connected() { return !!this.fbConfig; },
     get connId() { return 'fb:' + (this.fbConfig ? this.fbConfig.projectId : ''); },
-    get connLabel() { return 'Firebase: ' + (this.fbConfig ? this.fbConfig.projectId : '—'); },
+    get connLabel() { return 'Firebase: ' + (this.fbConfig ? this.fbConfig.projectId : '—') + (this.usingDefaultFb ? ' (مدمج في التطبيق)' : ''); },
+    get hasDefaultFb() { return !!defaultFbConfig(); },
+    get usingDefaultFb() { const d = defaultFbConfig(); return !!(d && this.fbConfig && d.projectId === this.fbConfig.projectId && d.apiKey === this.fbConfig.apiKey); },
+    /** الرجوع لقاعدة البيانات المدمجة في التطبيق */
+    useDefaultFb() {
+      const d = defaultFbConfig();
+      if (!d) return;
+      if (this.isLoggedIn && !this.usingDefaultFb) this.logout(true);
+      this.storageRemove(FB_CONFIG_KEY);
+      this.fbConfig = d;
+      this.apiModal = false;
+      this.notify('تم الرجوع لقاعدة بيانات المدرسة المدمجة');
+    },
     fb() { return loadFirebaseBackend(this.fbConfig); },
     /** البيانات كما هي على الخادم (بدون العمليات التي تنتظر الإرسال) — يعتمد عليها محرك Firebase */
     serverData() {

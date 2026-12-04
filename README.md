@@ -81,8 +81,9 @@
 | `tools.js` | الأدوات الإدارية: الاحتياط، الرسائل، الإنذارات، أعمال السنة، التحليل، اللجان، بطاقات QR، النقل، الترحيل، النصاب، الإشراف |
 | `scheduler.js` | محرك توليد الجدول (يعمل في المتصفح) |
 | `engine.js` | منطق العمليات (التحقق، الحسابات، الاستيراد) — يعمل داخل المتصفح |
+| `firebase-config.js` | إعدادات قاعدة البيانات المدمجة في التطبيق (مشروع `abosaedschool`) |
 | `firebase-backend.js`, `firestore.rules` | الحفظ في Firebase + قواعد الحماية |
-| `firebase.json` | إعدادات المحاكي المحلي للاختبارات |
+| `firebase.json`, `.firebaserc`, `.github/workflows/firebase-deploy.yml` | النشر على Firebase Hosting + نشر القواعد تلقائياً |
 | `sw.js`, `manifest.json`, الأيقونات | التثبيت كتطبيق على الموبايل (PWA) |
 | `tests/` | اختبارات (محرك الجدول، منطق العمليات، Firebase وقواعد الأمان، واختبار شامل للواجهة) |
 
@@ -95,13 +96,48 @@
 3. **Build ← Firestore Database ← Create database** ← اختر الموقع `eur3 (europe-west)` ← **Start in production mode**.
 4. **انشر قواعد الأمان** (ملف `firestore.rules`) — الخطوات بالتفصيل في القسم التالي [نشر قواعد الأمان](#نشر-قواعد-الأمان-خطوة-بخطوة). بدونها لن يعمل التطبيق.
 5. ⚙️ **Project settings ← Your apps ← أيقونة الويب `</>`** ← اكتب اسماً ← **Register app** ← انسخ كود `firebaseConfig`.
-6. افتح التطبيق (GitHub Pages: **Settings ← Pages ← Deploy from branch**) ← **إعدادات الاتصال** ← الصق الكود ← **اختبار** ← **حفظ**.
+6. ضع الكود في ملف **`firebase-config.js`** (قاعدة البيانات **مدمجة في التطبيق**: يفتح متصلاً مباشرة بدون أي إعداد على أي جهاز). هذا المستودع مضبوط مسبقاً على مشروع المدرسة `abosaedschool`.
+   - بديل بدون تعديل الملف: من داخل التطبيق ← **إعدادات الاتصال** ← الصق الكود ← **اختبار** ← **حفظ** (يُحفظ على هذا الجهاز فقط).
 7. اكتب اسم مستخدم وكلمة مرور (6 أحرف على الأقل) واضغط **دخول** ← وافق على **إنشاء حساب المدير**.
 8. للتجربة السريعة: من الرئيسية اضغط **"جرّب ببيانات تجريبية"** (6 فصول، 12 معلم، 9 مواد، 72 طالب) ثم **الجدول ← توليد تلقائي**.
 
 > لو ظهرت رسالة تطلب الترقية لخطة **Blaze** لا توافق — التطبيق لا يحتاجها.
 
+> ⚠️ **أول من يسجّل دخولاً على قاعدة بيانات جديدة يصبح المدير.** بما أن قاعدة البيانات مدمجة والموقع عام، سجّل دخول المدير **فور** النشر قبل مشاركة الرابط.
+
+> **هل نشر إعدادات Firebase في الكود آمن؟** نعم. `apiKey` وباقي `firebaseConfig` ليست أسراراً (هي عنوان المشروع فقط وتظهر في أي موقع يستخدم Firebase). الحماية الفعلية في **قواعد الأمان** وحسابات الدخول: من لا يملك حساباً لا يقرأ ولا يكتب شيئاً.
+
+## النشر على Firebase Hosting (رابط التطبيق: abosaedschool.web.app)
+
+التطبيق يُنشر على استضافة Firebase المجانية (خطة Spark) على الرابط **https://abosaedschool.web.app**، ويُنشر معه **قواعد الأمان تلقائياً**، مع كل تحديث لفرع `main` (عن طريق GitHub Actions: ملف `.github/workflows/firebase-deploy.yml`). يبقى رابط GitHub Pages يعمل كما هو.
+
+الإعداد **مرة واحدة فقط** (من المتصفح، حوالي 5 دقائق):
+
+1. **فعّل الاستضافة**: [Firebase Console](https://console.firebase.google.com/project/abosaedschool/hosting) ← **Build ← Hosting ← Get started** ← اضغط **Next** في كل الخطوات حتى النهاية (لا تحتاج تنفيذ أي أوامر تظهر لك).
+2. **أنشئ مفتاح نشر (Service Account)**:
+   - افتح [Google Cloud ← Service accounts](https://console.cloud.google.com/iam-admin/serviceaccounts?project=abosaedschool) (نفس حساب Gmail).
+   - **+ Create service account** ← الاسم: `github-deploy` ← **Create and continue**.
+   - في **Grant this service account access** أضف الأدوار: **Firebase Admin** و **Service Usage Consumer** ← **Continue** ← **Done**.
+   - اضغط على الحساب الجديد ← تبويب **Keys** ← **Add key ← Create new key ← JSON ← Create**. سيُنزَّل ملف `.json`.
+3. **ضع المفتاح في GitHub**: المستودع ← **Settings ← Secrets and variables ← Actions ← New repository secret**:
+   - Name: `FIREBASE_SERVICE_ACCOUNT`
+   - Secret: افتح ملف الـ JSON بأي محرر نصوص وانسخ **محتواه كله** والصقه.
+   - **Add secret**. ثم **احذف ملف الـ JSON من جهازك** (المفتاح محفوظ الآن في GitHub فقط).
+4. **انشر**: المستودع ← **Actions ← نشر على Firebase ← Run workflow** (أو أي تحديث لـ `main` ينشر تلقائياً). عند ظهور ✅ افتح https://abosaedschool.web.app.
+
+> لو فشل النشر برسالة صلاحيات (`PERMISSION_DENIED` / `403`) افتح سجل التشغيل في Actions: يذكر اسم الصلاحية الناقصة؛ أضف الدور المناسب لحساب `github-deploy` من صفحة **IAM** ثم **Re-run**.
+> قبل ضبط المفتاح، يظهر التشغيل بعلامة ✅ مع تنبيه "تم تخطي النشر" — هذا طبيعي.
+
+**بديل يدوي بسطر أوامر** (لو عندك Node.js على الكمبيوتر): داخل نسخة من المستودع:
+```bash
+npx firebase-tools login
+npx firebase-tools deploy --only hosting,firestore:rules
+```
+الملف `firebase.json` يحدد ما يُرفع: ملفات التطبيق فقط (16 ملفاً)، بدون الاختبارات والتوثيق وملفات git.
+
 ## نشر قواعد الأمان خطوة بخطوة
+
+> بعد ضبط النشر التلقائي في القسم السابق، **القواعد تُنشر وحدها** مع كل تحديث، ولا تحتاج الخطوات التالية.
 
 قواعد الأمان هي "الحارس" الوحيد لقاعدة البيانات لأن التطبيق بدون سيرفر: هي التي تقرر من يقرأ ومن يكتب كل جزء من البيانات. القواعد جاهزة في ملف `firestore.rules`، وأنت فقط تنسخها إلى Firebase. تُنشر مرة واحدة، وتعيد نشرها فقط لو تغيّر هذا الملف في تحديث لاحق.
 

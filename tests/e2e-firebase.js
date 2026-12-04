@@ -55,6 +55,8 @@ function del(url) {
     await ctx.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
     await ctx.route('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(nm, 'qrcode-generator/qrcode.js')) }));
   }
+  // الاختبار الرئيسي يبدأ بدون قاعدة بيانات مدمجة (يختبر لصق الإعدادات يدوياً) ثم يتصل بالمحاكي
+  await ctx.route('**/firebase-config.js', r => r.fulfill({ contentType: 'text/javascript', body: 'window.SCHOOL_FIREBASE_CONFIG = null;' }));
   await ctx.route('https://wa.me/**', r => r.fulfill({ contentType: 'text/html', body: '<p>wa</p>' }));
 
   const shot = async name => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name + '.png') }); };
@@ -682,7 +684,7 @@ function del(url) {
     await page.waitForSelector('#myDay', { state: 'visible' });
     const md = await app(() => {
       const a = document.body._x_dataStack[0], m = a.myDay, tid = a.user.teacherId, d = a.days.indexOf(m.day);
-      const expected = a.data.Timetable.filter(r => r.Teacher_ID === tid && +r.Day === d).length;
+      const expected = new Set(a.data.Timetable.filter(r => r.Teacher_ID === tid && +r.Day === d).map(r => +r.Period)).size; // حصص مختلفة (التعارض المقصود في خطوة التبديل اليدوي يُحسب مرة)
       const row = a.data.Settings.find(r => r.Key === 'Period_Times');
       if (row) row.Value = '8:00,8:45,9:30,10:15,11:00,11:45,12:30'; else a.data.Settings.push({ Key: 'Period_Times', Value: '8:00,8:45,9:30,10:15,11:00,11:45,12:30' });
       const t = new Date(); t.setHours(9, 40, 0, 0); a.clock = t.getTime();
@@ -693,6 +695,33 @@ function del(url) {
     assert(md.starts.join() === '480,525,570', JSON.stringify(md));
     if (md.states) assert(md.states[0] === 'done' && md.states[1] === 'done' && md.states[2] === 'now', JSON.stringify(md));
     await shot('f06-teacher');
+  });
+
+  await step('قاعدة البيانات المدمجة: يتصل مباشرة بدون أي إعداد', async () => {
+    const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+    await ctx2.route(/www\.gstatic\.com\/firebasejs\/.*\/firebase-(\w+)-compat\.js/, r => r.fulfill({ contentType: 'text/javascript', body: fbJs(/firebase-(\w+)-compat/.exec(r.request().url())[1]) }));
+    if (LIBS) {
+      const nm = path.join(LIBS, 'node_modules');
+      await ctx2.route('https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(nm, 'alpinejs/dist/cdn.min.js')) }));
+      await ctx2.route('https://cdnjs.cloudflare.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
+      await ctx2.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
+    }
+    // نفس ملف الإعدادات المدمجة لكن موجّه للمحاكي
+    await ctx2.route('**/firebase-config.js', r => r.fulfill({ contentType: 'text/javascript', body: 'window.SCHOOL_FIREBASE_CONFIG = ' + JSON.stringify(CONFIG) + ';' }));
+    const p2 = await ctx2.newPage();
+    const err2 = [];
+    p2.on('pageerror', e => err2.push(e.message));
+    await p2.goto(base);
+    await p2.waitForFunction(() => document.body._x_dataStack && document.body._x_dataStack[0].connected);
+    const st = await p2.evaluate(() => { const a = document.body._x_dataStack[0]; return { saved: localStorage.getItem('school_fb_config'), def: a.usingDefaultFb, label: a.connLabel }; });
+    assert(!st.saved && st.def && /مدمج/.test(st.label), JSON.stringify(st));
+    await p2.fill('input[placeholder="اسم المستخدم"]', 'admin');
+    await p2.fill('input[placeholder="كلمة المرور"]', 'secret1');
+    await p2.click('button:has-text("دخول")');
+    await p2.waitForFunction(() => document.body._x_dataStack[0].isLoggedIn && document.body._x_dataStack[0].data.Students.length > 0, null, { timeout: 20000 });
+    if (SHOTS) await p2.screenshot({ path: path.join(SHOTS, 'f23-embedded.png') });
+    assert(!err2.length, err2.join('\n'));
+    await ctx2.close();
   });
 
   if (errors.length) { console.log('JS errors:\n' + errors.join('\n')); process.exitCode = 1; }

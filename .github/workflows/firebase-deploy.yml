@@ -1,0 +1,41 @@
+# نشر التطبيق على Firebase Hosting + نشر قواعد الأمان تلقائياً عند كل تحديث لفرع main.
+# يحتاج مرة واحدة: سر في GitHub اسمه FIREBASE_SERVICE_ACCOUNT (ملف JSON لحساب خدمة) — الخطوات في README.
+name: نشر على Firebase
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: التحقق من وجود مفتاح النشر
+        id: key
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$SA" ]; then
+            echo "::warning::لم يُضبط السر FIREBASE_SERVICE_ACCOUNT بعد، فتم تخطي النشر. راجع README: النشر على Firebase Hosting."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.key.outputs.ok == 'true'
+        with:
+          node-version: 20
+
+      - name: نشر الموقع وقواعد الأمان
+        if: steps.key.outputs.ok == 'true'
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          echo "$SA" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          npx --yes firebase-tools@13 deploy --only hosting,firestore:rules --project abosaedschool --non-interactive
+          rm -f "$RUNNER_TEMP/sa.json"
