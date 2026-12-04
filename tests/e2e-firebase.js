@@ -443,7 +443,7 @@ function del(url) {
     assert(JSON.stringify(got) === JSON.stringify([15, 'غ', 12]), JSON.stringify(got));
   });
 
-  await step('الاحتياط: توزيع حصص معلم غائب بالعدل', async () => {
+  await step('الاحتياط: توزيع حصص معلم غائب', async () => {
     await tab('الحضور');
     await page.click('.seg button:text-is("الاحتياط")');
     const info = await D(() => {
@@ -459,7 +459,7 @@ function del(url) {
     await page.locator('button.chip', { hasText: await D(() => { const a = document.body._x_dataStack[0]; return a.teacherName(a.teachers.find(t => a.dayLoad(t.ID, a.subDayIndex) >= 3).ID); }) }).first().click();
     let st = await D(() => document.body._x_dataStack[0].subState.items.length);
     assert(st === info.load, 'items ' + st + ' vs load ' + info.load);
-    await page.click('button:has-text("توزيع تلقائي بالعدل")');
+    await page.click('button:has-text("توزيع تلقائي")');
     const chk = await D(() => {
       const a = document.body._x_dataStack[0], di = a.subDayIndex;
       const its = a.subState.items;
@@ -595,7 +595,7 @@ function del(url) {
     const q = await D(() => { const a = document.body._x_dataStack[0], s = a.quotaSummary; return { sum: s['زيادة'] + s['عجز'] + s['مكتمل'] + s['غير محدد'], n: a.teachers.length, undef: s['غير محدد'], over: a.quotaRows.filter(r => r.load > 20).length, sOver: s['زيادة'] }; });
     assert(q.sum === q.n && q.undef === 0 && q.over === q.sOver, JSON.stringify(q));
     await page.click('.seg button:text-is("الإشراف")');
-    await page.click('button:has-text("توزيع تلقائي بالعدل")');
+    await page.click('button:has-text("توزيع تلقائي")');
     const d = await D(() => {
       const a = document.body._x_dataStack[0], g = a.duty.grid, cells = a.days.length * a.dutyPlaces.length;
       const filled = Object.values(g).filter(Boolean).length;

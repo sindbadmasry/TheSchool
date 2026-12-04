@@ -326,7 +326,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               </div>
             </div>
             <div class="flex gap-2">
-              <button @click="autoSubs(false)" class="flex-1 btn btn-p text-xs"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توزيع تلقائي بالعدل</button>
+              <button @click="autoSubs(false)" class="flex-1 btn btn-p text-xs"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توزيع تلقائي</button>
               <button @click="printSubs()" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة</button>
             </div>
           </div>
@@ -527,7 +527,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <template x-if="ttView === 'duty'">
         <div class="space-y-3">
           <div x-show="isStaff" class="flex gap-2">
-            <button @click="autoDuty()" class="flex-1 btn btn-p text-xs"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توزيع تلقائي بالعدل</button>
+            <button @click="autoDuty()" class="flex-1 btn btn-p text-xs"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توزيع تلقائي</button>
             <button x-show="duty.dirty" @click="saveDuty()" class="flex-1 btn bg-emerald-600 text-white text-xs"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ</button>
             <button @click="printDuty()" class="btn btn-s text-xs"><i class="fa-solid fa-print"></i></button>
           </div>
