@@ -1,11 +1,11 @@
-# نشر التطبيق تلقائياً على Firebase Hosting مع كل تحديث لفرع main (نفس طريقة مشروع Khordalite).
+# نشر التطبيق تلقائياً على Firebase Hosting مع كل تحديث لفرع main أو فرع العمل (نفس طريقة مشروع Khordalite).
 # يحتاج سراً واحداً: FIREBASE_SERVICE_ACCOUNT (محتوى ملف JSON من Firebase Console ← Project settings ← Service accounts ← Generate new private key).
 # قواعد الأمان (firestore.rules) لا تُنشر هنا؛ تُنشر يدوياً من Firebase Console عند تغييرها.
 name: نشر على Firebase
 
 on:
   push:
-    branches: [main]
+    branches: [main, ccr-b9072068-jp9i19]
   workflow_dispatch:
 
 jobs:
