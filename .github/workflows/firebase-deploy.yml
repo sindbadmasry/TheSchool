@@ -30,12 +30,30 @@ jobs:
         with:
           node-version: 20
 
-      - name: نشر الموقع وقواعد الأمان
+      - name: تجهيز المفتاح وعرض الحساب المستخدم
         if: steps.key.outputs.ok == 'true'
         env:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
-          echo "$SA" > "$RUNNER_TEMP/sa.json"
-          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
-          npx --yes firebase-tools@13 deploy --only hosting,firestore:rules --project abosaedschool --non-interactive
-          rm -f "$RUNNER_TEMP/sa.json"
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
+          node -e '
+            let j; try { j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); }
+            catch (e) { console.log("::error::محتوى السر FIREBASE_SERVICE_ACCOUNT ليس JSON صحيحاً — الصق محتوى ملف المفتاح كاملاً."); process.exit(1); }
+            console.log("حساب النشر: " + j.client_email);
+            console.log("مشروع المفتاح: " + j.project_id);
+            if (j.project_id !== "abosaedschool") console.log("::warning::المفتاح تابع لمشروع آخر (" + j.project_id + ") وليس abosaedschool — أنشئ المفتاح من مشروع abosaedschool أو امنح هذا الحساب صلاحيات على abosaedschool.");
+            console.log("::notice::الحساب المستخدم في النشر: " + j.client_email + " — يجب أن يكون له دور Firebase Admin في IAM لمشروع abosaedschool.");
+          ' "$RUNNER_TEMP/sa.json"
+
+      - name: نشر الموقع (Hosting)
+        if: steps.key.outputs.ok == 'true'
+        run: npx --yes firebase-tools@13 deploy --only hosting --project abosaedschool --non-interactive
+
+      - name: نشر قواعد الأمان (Firestore rules)
+        if: always() && steps.key.outputs.ok == 'true'
+        run: npx --yes firebase-tools@13 deploy --only firestore:rules --project abosaedschool --non-interactive
+
+      - name: حذف ملف المفتاح
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"
