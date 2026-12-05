@@ -452,4 +452,62 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   fail(A('promoteStudents', { items: [{ ID: st.ID }] }), /الصف غير محدد/);
   void c12;
 }
+
+// ===== الكنترول: المواد، أرقام الجلوس، الرصد، الاعتماد =====
+{
+  db = { Settings: [{ Key: 'Terms', Value: 'الترم الأول,الترم الثاني' }, { Key: 'Academic_Year', Value: '2026/2027' }] };
+  const TEACHER = { username: 't1', role: 'teacher', teacherId: '' };
+  ok(A('saveClass', { Name: '1/1', Grade: '1' })); ok(A('saveClass', { Name: '1/2', Grade: '1' }));
+  ok(A('saveSubject', { Name: 'عربي' })); ok(A('saveSubject', { Name: 'دين' }));
+  const [c1, c2] = db.Classes.map(c => c.ID), [ar, rel] = db.Subjects.map(x => x.ID);
+  ok(A('saveStudent', { Name: 'أ', Class_ID: c1 })); ok(A('saveStudent', { Name: 'ب', Class_ID: c2 }));
+  const [s1, s2] = db.Students.map(x => x.ID);
+  const K = { Session: 'mid', Grade: 'الصف الأول' };
+  // الرصد قبل إعداد المواد مرفوض
+  fail(A('saveControlScores', Object.assign({ Scores: { [ar]: { [s1]: 10 } } }, K)), /أولاً/);
+  fail(A('saveControl', Object.assign({ Subjects: [{ id: ar, max: 50, pass: 60 }] }, K)), /الصغرى/);
+  fail(A('saveControl', Object.assign({ Subjects: [{ id: ar, max: 50, pass: 25 }, { id: ar, max: 50, pass: 25 }] }, K)), /مكررة/);
+  ok(S('saveControl', Object.assign({ Subjects: [{ id: ar, max: 50, pass: 25, date: '2027-01-10' }, { id: rel, max: 20, pass: 10, total: 0 }] }, K)));
+  const row = () => db.Control.find(r => r.Session === 'mid');
+  assert.strictEqual(row().Grade, 'الصف الأول'); assert.strictEqual(row().Year, '2026/2027');
+  assert.deepStrictEqual(JSON.parse(row().Subjects).map(x => [x.max, x.pass, x.total]), [[50, 25, 1], [20, 10, 0]]);
+  // أرقام الجلوس: لا تكرار
+  fail(A('saveControl', Object.assign({ Seats: { [s1]: [1001, 1], [s2]: [1001, 1] } }, K)), /مكرر/);
+  ok(A('saveControl', Object.assign({ Seats: { [s1]: [1001, 1], [s2]: [1002, 1] }, Committees: { size: 20, rooms: { 1: 'فصل 1/1' } } }, K)));
+  assert.strictEqual(JSON.parse(row().Seats)[s2][0], 1002);
+  // الرصد: صف Exams لكل فصل، والدرجة خارج النطاق مرفوضة، والمعلم بلا صلاحية
+  fail(A('saveControlScores', Object.assign({ Scores: { [ar]: { [s1]: 51 } } }, K)), /غير صحيحة/);
+  fail(run(TEACHER, 'saveControlScores', Object.assign({ Scores: { [ar]: { [s1]: 1 } } }, K)), /صلاحية/);
+  ok(S('saveControlScores', Object.assign({ Scores: { [ar]: { [s1]: '٤٠', [s2]: 'غائب' }, [rel]: { [s1]: 15 } } }, K)));
+  const cx = db.Exams.filter(x => x.ID.startsWith('CTX_2026-2027_mid_'));
+  assert.strictEqual(cx.length, 3);
+  const ex1 = cx.find(x => x.Class_ID === c1 && x.Subject_ID === ar);
+  assert.deepStrictEqual([ex1.Name, ex1.Term, ex1.Max_Score, JSON.parse(ex1.Scores)[s1]], ['امتحان نصف العام', 'الترم الأول', 50, 40]);
+  assert.strictEqual(JSON.parse(cx.find(x => x.Class_ID === c2).Scores)[s2], 'غ');
+  // الطالب اتنقل فصل: درجته تنتقل ولا تتكرر
+  ok(A('saveStudent', Object.assign({}, db.Students.find(x => x.ID === s1), { Class_ID: c2 })));
+  ok(A('saveControlScores', Object.assign({ Scores: { [ar]: { [s1]: 45 } } }, K)));
+  const arEx = db.Exams.filter(x => x.ID.startsWith('CTX_2026-2027_mid_' + ar + '_'));
+  assert.deepStrictEqual(arEx.map(x => JSON.parse(x.Scores)[s1]).filter(v => v !== undefined), [45]);
+  // تخفيض النهاية العظمى تحت درجة مرصودة مرفوض، وتعديلها يحدث صفوف الدرجات
+  fail(A('saveControl', Object.assign({ Subjects: [{ id: ar, max: 40, pass: 20 }, { id: rel, max: 20, pass: 10 }] }, K)), /أكبر من 40/);
+  ok(A('saveControl', Object.assign({ Subjects: [{ id: ar, max: 60, pass: 30 }, { id: rel, max: 20, pass: 10, total: 0 }] }, K)));
+  assert(db.Exams.filter(x => x.Subject_ID === ar).every(x => x.Max_Score === 60));
+  // مسح درجة
+  ok(A('saveControlScores', Object.assign({ Scores: { [ar]: { [s2]: '' } } }, K)));
+  assert(db.Exams.every(x => JSON.parse(x.Scores)[s2] === undefined || x.Subject_ID !== ar));
+  // الاعتماد: للمدير فقط، ويمنع التعديل
+  fail(S('saveControl', Object.assign({ Locked: true }, K)), /للمدير فقط/);
+  ok(A('saveControl', Object.assign({ Locked: true }, K)));
+  fail(S('saveControlScores', Object.assign({ Scores: { [ar]: { [s1]: 1 } } }, K)), /معتمدة/);
+  fail(A('saveControl', Object.assign({ Seats: {} }, K)), /معتمدة/);
+  ok(A('saveControl', Object.assign({ Locked: false }, K)));
+  ok(A('saveControlScores', Object.assign({ Scores: { [ar]: { [s1]: 1 } } }, K)));
+  // آخر العام = آخر ترم، وامتحان غير معروف مرفوض
+  ok(A('saveControl', { Session: 'final', Grade: '1', Subjects: [{ id: ar, max: 100, pass: 50 }], Combine: true }));
+  assert.strictEqual(db.Control.find(r => r.Session === 'final').Combine, '1');
+  ok(A('saveControlScores', { Session: 'final', Grade: '1', Scores: { [ar]: { [s1]: 70 } } }));
+  assert.strictEqual(db.Exams.find(x => x.ID.includes('_final_')).Term, 'الترم الثاني');
+  fail(A('saveControl', { Session: 'xx', Grade: '1' }), /اختر الامتحان/);
+}
 console.log('all engine tests passed');

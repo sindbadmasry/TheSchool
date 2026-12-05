@@ -19,7 +19,7 @@
   const MAX_DOCS = 450;
   const FINANCE = { FeePlans: 1, FeePayments: 1, Expenses: 1 };
   /** الجداول التي يمكن للمدير تفريغها (الإعدادات والمستخدمون مستبعدون دائماً) */
-  const WIPEABLE = { Classes: 1, Subjects: 1, Teachers: 1, Students: 1, Assignments: 1, Timetable: 1, Attendance: 1, Exams: 1, FeePlans: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1, Duties: 1 };
+  const WIPEABLE = { Classes: 1, Subjects: 1, Teachers: 1, Students: 1, Assignments: 1, Timetable: 1, Attendance: 1, Exams: 1, FeePlans: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1, Duties: 1, Control: 1 };
   const NETWORK_CODES = { unavailable: 1, 'deadline-exceeded': 1, 'auth/network-request-failed': 1 };
   const AUTH_ERRORS = { 'auth/wrong-password': 1, 'auth/invalid-credential': 1, 'auth/user-not-found': 1, 'auth/invalid-login-credentials': 1, 'auth/invalid-email': 1 };
   const DEFAULT_SETTINGS = [
@@ -39,6 +39,8 @@
     switch (name) {
       case 'Students': return 'h' + (hashStr(String(row.ID)) % STUDENT_BUCKETS);
       case 'Attendance': return safeId((monthOf(row.Date) || 'nodate') + '_' + (row.Kind === 'معلمين' ? 'T' : row.Class_ID));
+      // الكنترول: مستند لكل (عام × امتحان × صف) لأن أرقام الجلوس قد تكون كبيرة
+      case 'Control': return safeId(row.ID);
       case 'Exams': case 'FeePayments': case 'Expenses': case 'Substitutes': case 'Warnings': return monthOf(row.Date) || 'nodate';
       default: return 'all';
     }

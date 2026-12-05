@@ -13,7 +13,7 @@ const ORDINALS = ['الأول', 'الثاني', 'الثالث', 'الرابع', 
 /** مجموعات حذف البيانات؛ needs = ما يُحذف معها إجبارياً حتى لا تبقى سجلات بلا أصل */
 const WIPE_GROUPS = [
   { k: 'att', label: 'الحضور والغياب والإنذارات والاحتياط', sheets: ['Attendance', 'Warnings', 'Substitutes'] },
-  { k: 'exams', label: 'الامتحانات والدرجات', sheets: ['Exams'] },
+  { k: 'exams', label: 'الامتحانات والدرجات والكنترول (اللجان وأرقام الجلوس)', sheets: ['Exams', 'Control'] },
   { k: 'fin', label: 'المالية: المدفوعات والمصروفات وبنود الرسوم', sheets: ['FeePayments', 'Expenses', 'FeePlans'] },
   { k: 'students', label: 'الطلاب', sheets: ['Students'], needs: ['att', 'exams', 'fin'] },
   { k: 'tt', label: 'الجدول وخطة الحصص والإشراف', sheets: ['Timetable', 'Assignments', 'Duties'] },
@@ -58,7 +58,6 @@ function schoolTools() {
     msg: { show: false, audience: 'absent', classId: '', examId: '', text: '', sent: {} },
     warnClass: '',
     anaTerm: '', cwForm: { classId: '', subjectId: '', term: '' },
-    seat: { grades: [], size: 20, start: 1, committeeStart: 1, order: 'name', gender: 'mixed', title: '' },
     scan: { show: false, status: '', last: '', count: 0, error: '' },
     enroll: { show: false, to: '' },
     trf: { show: false, To: '', Reason: '', Date: '' },
@@ -383,60 +382,10 @@ function schoolTools() {
         ${tbl('الفصول', a.byClass, ['الأول على الفصل', 'top'])}${tbl('المواد', a.bySubject)}${tbl('المعلمون', a.byTeacher)}${cmp}`);
     },
 
-    /* ================= 5) اللجان وأرقام الجلوس ================= */
+    /* ================= 5) الصفوف (اللجان وأرقام الجلوس انتقلت إلى control.js) ================= */
     get gradeNames() { return this.grades; },
     /** اقتراحات الصف: الموجودة + الصفوف القياسية */
     get gradeOptions() { return Array.from(new Set(this.grades.concat(ORDINALS.map(o => 'الصف ' + o)))); },
-    toggleSeatGrade(g) { const a = this.seat.grades.slice(), i = a.indexOf(g); if (i >= 0) a.splice(i, 1); else a.push(g); this.seat.grades = a; },
-    get seatList() {
-      const f = this.seat, set = new Set(f.grades), size = Math.max(1, Math.floor(this.num(f.size)) || 20);
-      // بالصف (يشمل الطلاب الذين لم يوزعوا على فصل بعد)
-      const list = this.activeStudents.filter(s => set.has(this.studentGrade(s)));
-      const cn = s => (this.classById(s.Class_ID) ? this.className(s.Class_ID) : '');
-      list.sort((a, b) => (f.order === 'class' ? cn(a).localeCompare(cn(b), 'ar') : 0) || this.byName(a, b));
-      // نوع اللجان: مشتركة، أو منفصلة (بنين ثم بنات، وكل نوع يبدأ لجنة جديدة)، أو نوع واحد فقط
-      const mode = f.gender || 'mixed', gOf = s => this.studentGenderOf(s);
-      let groups;
-      if (mode === 'mixed') groups = [{ type: 'مشتركة', list }];
-      else {
-        const boys = list.filter(s => gOf(s) === 'ذكر'), girls = list.filter(s => gOf(s) === 'أنثى'), unk = list.filter(s => !gOf(s));
-        groups = mode === 'boys' ? [{ type: 'بنين', list: boys }] : mode === 'girls' ? [{ type: 'بنات', list: girls }]
-          : [{ type: 'بنين', list: boys }, { type: 'بنات', list: girls }, { type: 'غير محدد النوع', list: unk }];
-      }
-      const start = Math.floor(this.num(f.start)) || 1;
-      let seat = start, com = (Math.floor(this.num(f.committeeStart)) || 1);
-      const out = [];
-      groups.filter(g => g.list.length).forEach(g => {
-        g.list.forEach((s, i) => out.push({ s, seat: seat++, committee: com + Math.floor(i / size), type: g.type }));
-        com += Math.ceil(g.list.length / size);
-      });
-      return out;
-    },
-    get seatUnknownGender() { return this.seat.gender === 'mixed' ? 0 : this.seatList.filter(x => x.type === 'غير محدد النوع').length; },
-    get committees() {
-      const g = {};
-      this.seatList.forEach(x => { (g[x.committee] = g[x.committee] || []).push(x); });
-      return Object.keys(g).map(k => ({ no: +k, type: g[k][0].type, list: g[k], from: g[k][0].seat, to: g[k][g[k].length - 1].seat }));
-    },
-    printCommittees() {
-      const e = x => this.escape(x), title = this.seat.title || 'الامتحانات';
-      if (!this.seatList.length) return this.notify('اختر الصف الدراسي أولاً', 'error');
-      const pages = this.committees.map(c => `<div class="page">${this.printHeader(e(title) + ' — لجنة رقم ' + c.no + (this.seat.gender === 'mixed' ? '' : ' (' + e(c.type) + ')'))}
-        <p class="muted">أرقام الجلوس من ${c.from} إلى ${c.to} — عدد الطلاب ${c.list.length}</p>
-        <table><tr><th>م</th><th>رقم الجلوس</th><th>اسم الطالب</th><th>الفصل</th><th>توقيع الطالب</th><th>ملاحظات</th></tr>
-        ${c.list.map((x, i) => `<tr><td>${i + 1}</td><td><b>${x.seat}</b></td><td class="left">${e(x.s.Name)}</td><td>${e(this.classById(x.s.Class_ID) ? this.className(x.s.Class_ID) : 'بدون فصل')}</td><td></td><td></td></tr>`).join('')}</table>
-        <div class="sign"><span>الملاحظ الأول: ............</span><span>الملاحظ الثاني: ............</span><span>رئيس اللجنة: ............</span></div></div>`).join('');
-      const summary = `<div class="page">${this.printHeader(e(title) + ' — توزيع اللجان')}<table><tr><th>اللجنة</th><th>النوع</th><th>من رقم</th><th>إلى رقم</th><th>العدد</th></tr>${this.committees.map(c => `<tr><td>${c.no}</td><td>${e(c.type)}</td><td>${c.from}</td><td>${c.to}</td><td>${c.list.length}</td></tr>`).join('')}</table>${this.signRow(['رئيس الكنترول'])}</div>`;
-      this.printHtml('كشوف اللجان', summary + pages);
-    },
-    printSeatCards() {
-      const e = x => this.escape(x), title = this.seat.title || 'الامتحانات';
-      if (!this.seatList.length) return this.notify('اختر الصف الدراسي أولاً', 'error');
-      const card = x => `<div class="seat"><div class="sn">${e(this.schoolName)}</div><div class="st">${e(title)}</div><div class="no">${x.seat}</div><div class="nm">${e(x.s.Name)}</div><div class="cl">${e(this.classById(x.s.Class_ID) ? this.className(x.s.Class_ID) : this.studentGrade(x.s))} — لجنة ${x.committee}${this.seat.gender === 'mixed' ? '' : ' ' + e(x.type)}</div></div>`;
-      const css = `<style>.seats{display:grid;grid-template-columns:1fr 1fr;gap:4mm}.seat{border:2px solid #1e3a8a;border-radius:8px;padding:3mm;text-align:center;height:34mm;box-sizing:border-box;page-break-inside:avoid;font-family:Tahoma,Arial}
-        .sn{font-size:11px;font-weight:bold}.st{font-size:10px;color:#555}.no{font-size:30px;font-weight:900;color:#1e3a8a;line-height:1.1}.nm{font-size:13px;font-weight:bold}.cl{font-size:10px;color:#333}</style>`;
-      this.printHtml('بطاقات أرقام الجلوس', css + `<div class="seats">${this.seatList.map(card).join('')}</div>`);
-    },
 
     /* ================= 7) بطاقة الطالب (QR) والمسح ================= */
     studentLink(s) { return location.origin + location.pathname + '#s=' + encodeURIComponent(s.Code); },

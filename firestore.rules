@@ -18,7 +18,7 @@ service cloud.firestore {
     }
     function canWrite(sheet, bucket) {
       return isAdmin()
-        || (isStaff() && sheet in ['Students', 'Attendance', 'Exams', 'FeePayments', 'Expenses', 'Substitutes', 'Warnings', 'Duties'])
+        || (isStaff() && sheet in ['Students', 'Attendance', 'Exams', 'FeePayments', 'Expenses', 'Substitutes', 'Warnings', 'Duties', 'Control'])
         // المعلم: الحضور (بدون حضور المعلمين) والدرجات فقط
         || (active() && role() == 'teacher' && ((sheet == 'Attendance' && !bucket.matches('.*_T$')) || sheet == 'Exams'));
     }

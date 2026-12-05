@@ -29,6 +29,13 @@ const SHEETS = {
   Warnings:    ['ID', 'Date', 'Student_ID', 'Level', 'Absent_Days', 'Year', 'User', 'Created_At'],
   /** جدول الإشراف اليومي (المناوبة) */
   Duties:      ['ID', 'Day', 'Place', 'Teacher_ID', 'Notes'],
+  /**
+   * الكنترول: صف لكل (عام دراسي × امتحان × صف دراسي). الامتحان: mid نصف العام / final آخر العام / second الدور الثاني.
+   * Subjects: [{id, max, pass, total (يضاف للمجموع 1/0), date, time}] — Seats: {studentId: [رقم الجلوس, رقم اللجنة]}
+   * Committees: {start, size, committeeStart, gender, order, rooms: {رقم: المكان}} — Locked: تاريخ الاعتماد
+   * الدرجات نفسها في Exams (صف لكل مادة × فصل، ID = CTX_عام_امتحان_مادة_فصل).
+   */
+  Control:     ['ID', 'Year', 'Session', 'Grade', 'Subjects', 'Seats', 'Committees', 'Combine', 'Locked', 'User', 'Updated_At'],
   Settings:    ['Key', 'Value']
 };
 
@@ -39,14 +46,14 @@ const ROLES = ['admin', 'staff', 'teacher'];
 /** العمليات المسموحة لغير المدير (المدير مسموح له بكل شيء) */
 const PERMS = {
   staff:   ['saveStudent', 'importStudents', 'bulkImport', 'saveAttendance', 'saveExam', 'saveFeePayment', 'saveExpense', 'setFeeStatus', 'changePassword',
-    'saveSubstitutes', 'issueWarnings', 'saveDuties', 'transferStudent'],
+    'saveSubstitutes', 'issueWarnings', 'saveDuties', 'transferStudent', 'saveControl', 'saveControlScores'],
   teacher: ['saveAttendance', 'saveExam', 'bulkImport', 'changePassword']
 };
 
 /** حالات الحضور (الحاضر بدون رمز): هروب = خرج دون إذن أثناء اليوم، إ = خروج بإذن */
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
 const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name',
-  'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term'];
+  'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section'];
 /** أنواع التقييم (لكشف أعمال السنة بالأوزان) */
 const EXAM_CATEGORIES = ['امتحان', 'شهري', 'أعمال سنة', 'شفوي', 'واجبات', 'مواظبة وسلوك'];
 /** حالات الطالب غير النشط */
@@ -145,6 +152,7 @@ const FB_ACTIONS_ = {
   saveSubstitutes: (d, u) => saveSubstitutes_(d, u), issueWarnings: (d, u) => issueWarnings_(d, u), saveDuties: d => saveDuties_(d),
   transferStudent: d => transferStudent_(d), promoteStudents: d => promoteStudents_(d),
   distributeStudents: d => distributeStudents_(d),
+  saveControl: (d, u) => saveControl_(d, u), saveControlScores: (d, u) => saveControlScores_(d, u),
   saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_()
 };
 function fbRun_(action, data, user, cache) {
@@ -1344,6 +1352,135 @@ function promoteStudents_(data) {
   return { success: true, moved: items.length, graduated: grads.length };
 }
 
+
+/* ====================== الكنترول: امتحانات نصف العام وآخر العام والدور الثاني ====================== */
+const CTL_SESSIONS_ = { mid: 'امتحان نصف العام', final: 'امتحان آخر العام', second: 'امتحان الدور الثاني' };
+const ctlYear_ = y => clean_(y) || clean_(setting_('Academic_Year')) || String(new Date().getFullYear());
+const ctlYearKey_ = y => ctlYear_(y).replace(/[^0-9A-Za-z؀-ۿ]+/g, '-');
+/** ترم الامتحان: نصف العام = أول ترم، آخر العام والدور الثاني = آخر ترم */
+function ctlTerm_(session) { const t = terms_(); return session === 'mid' ? t[0] || '' : t[t.length - 1] || ''; }
+function ctlId_(year, session, grade) { return 'CTL_' + ctlYearKey_(year) + '_' + session + '_' + clean_(grade).replace(/\s+/g, '-'); }
+function ctlExamId_(year, session, subjectId, classId) { return ['CTX', ctlYearKey_(year), session, subjectId, classId || 'none'].join('_'); }
+function ctlArgs_(data) {
+  const session = clean_(data.Session);
+  if (!CTL_SESSIONS_[session]) throw new Error('اختر الامتحان (نصف العام / آخر العام / الدور الثاني)');
+  const grade = gradeName_(data.Grade);
+  if (!grade) throw new Error('اختر الصف الدراسي');
+  const year = ctlYear_(data.Year);
+  return { session, grade, year, id: ctlId_(year, session, grade) };
+}
+/** صفوف درجات امتحان الكنترول لمادة (كل الفصول) */
+function ctlExams_(year, session, subjectId) {
+  const pre = ['CTX', ctlYearKey_(year), session, subjectId, ''].join('_');
+  return readSheet_('Exams').filter(x => String(x.ID).indexOf(pre) === 0);
+}
+
+/** إعداد الكنترول: المواد والدرجات، أرقام الجلوس واللجان، الاعتماد */
+function saveControl_(data, user) {
+  const a = ctlArgs_(data);
+  const row = findById_('Control', a.id);
+  const locked = row && clean_(row.Locked);
+  const obj = { User: user.username, Updated_At: new Date() };
+  if (data.Locked !== undefined) {
+    if (user.role !== 'admin') throw new Error('اعتماد النتيجة أو إلغاؤه للمدير فقط');
+    obj.Locked = data.Locked ? dateKey_(new Date()) : '';
+  } else if (locked) throw new Error('النتيجة معتمدة — ألغِ الاعتماد أولاً للتعديل');
+  if (data.Subjects !== undefined) {
+    const list = parseJson_(data.Subjects, []);
+    if (!Array.isArray(list)) throw new Error('المواد غير صحيحة');
+    const known = {}; readSheet_('Subjects').forEach(sb => { known[String(sb.ID)] = sb.Name; });
+    const seen = {};
+    const out = list.map(x => {
+      const id = clean_(x.id);
+      if (!known[id]) throw new Error('مادة غير موجودة');
+      if (seen[id]) throw new Error('المادة "' + known[id] + '" مكررة');
+      seen[id] = 1;
+      const max = num_(x.max), pass = num_(x.pass);
+      if (!(max > 0) || max > 1000) throw new Error('النهاية العظمى لمادة "' + known[id] + '" غير صحيحة');
+      if (pass < 0 || pass > max) throw new Error('النهاية الصغرى لمادة "' + known[id] + '" يجب أن تكون بين 0 و ' + max);
+      // لا تقل النهاية العظمى عن درجات مرصودة
+      ctlExams_(a.year, a.session, id).forEach(ex => {
+        const sc = parseJson_(ex.Scores, {});
+        if (Object.keys(sc).some(k => sc[k] !== 'غ' && num_(sc[k]) > max)) throw new Error('توجد درجات في "' + known[id] + '" أكبر من ' + max);
+        updateRow_('Exams', ex._row, { Max_Score: max, Pass_Score: pass });
+      });
+      return { id, max, pass, total: x.total === 0 || x.total === false || x.total === '0' ? 0 : 1, date: clean_(x.date).slice(0, 10), time: clean_(x.time).slice(0, 40) };
+    });
+    obj.Subjects = JSON.stringify(out);
+  }
+  if (data.Seats !== undefined) {
+    const seats = parseJson_(data.Seats, {});
+    const ids = {}; readSheet_('Students').forEach(st => { ids[String(st.ID)] = 1; });
+    const used = {};
+    Object.keys(seats).forEach(sid => {
+      const v = seats[sid], seat = Math.floor(num_(v[0])), com = Math.floor(num_(v[1]));
+      if (!ids[sid]) throw new Error('طالب غير موجود في أرقام الجلوس');
+      if (!(seat > 0) || !(com > 0)) throw new Error('رقم جلوس أو لجنة غير صحيح');
+      if (used[seat]) throw new Error('رقم الجلوس ' + seat + ' مكرر');
+      used[seat] = 1;
+      seats[sid] = [seat, com];
+    });
+    obj.Seats = JSON.stringify(seats);
+  }
+  if (data.Committees !== undefined) obj.Committees = JSON.stringify(parseJson_(data.Committees, {}));
+  if (data.Combine !== undefined) obj.Combine = data.Combine ? '1' : '';
+  if (row) updateRow_('Control', row._row, obj);
+  else appendObj_('Control', Object.assign({ ID: a.id, Year: a.year, Session: a.session, Grade: a.grade, Subjects: '[]', Seats: '{}', Committees: '{}', Combine: '', Locked: '' }, obj));
+  return { success: true, id: a.id };
+}
+
+/**
+ * رصد درجات الكنترول: Scores = {subjectId: {studentId: درجة أو "غ" أو "" للمسح}}.
+ * الدرجات تُحفظ في Exams لكل فصل (فتظهر أيضاً في شهادة الطالب وتقييماته).
+ */
+function saveControlScores_(data, user) {
+  const a = ctlArgs_(data);
+  const row = findById_('Control', a.id);
+  if (!row) throw new Error('أعد مواد ' + CTL_SESSIONS_[a.session] + ' لـ ' + a.grade + ' أولاً');
+  if (clean_(row.Locked)) throw new Error('النتيجة معتمدة — لا يمكن تعديل الدرجات');
+  const subs = {}; parseJson_(row.Subjects, []).forEach(x => { subs[x.id] = x; });
+  const input = parseJson_(data.Scores, {});
+  const students = {}; readSheet_('Students').forEach(st => { students[String(st.ID)] = st; });
+  const now = new Date();
+  let count = 0;
+  Object.keys(input).forEach(subId => {
+    const cfg = subs[subId];
+    if (!cfg) throw new Error('المادة ليست ضمن مواد الامتحان');
+    const exams = ctlExams_(a.year, a.session, subId);
+    const byId = {}; exams.forEach(x => { byId[String(x.ID)] = { row: x, scores: parseJson_(x.Scores, {}), changed: false }; });
+    Object.keys(input[subId] || {}).forEach(sid => {
+      const st = students[sid];
+      if (!st) throw new Error('طالب غير موجود');
+      let v = clean_(input[subId][sid]);
+      if (v === 'غائب') v = 'غ';
+      if (v !== '' && v !== 'غ') {
+        const n = Number(digits_(v));
+        if (isNaN(n) || n < 0 || n > cfg.max) throw new Error('درجة "' + v + '" غير صحيحة للطالب ' + st.Name + ' (من 0 إلى ' + cfg.max + ' أو غ)');
+        v = Math.round(n * 100) / 100;
+      }
+      const target = ctlExamId_(a.year, a.session, subId, clean_(st.Class_ID));
+      // الطالب له درجة واحدة في المادة: نحذفها من أي فصل آخر (لو اتنقل)
+      Object.keys(byId).forEach(id => { const e = byId[id]; if (id !== target && e.scores[sid] !== undefined) { delete e.scores[sid]; e.changed = true; } });
+      if (!byId[target]) {
+        if (v === '') return;
+        byId[target] = { row: null, scores: {}, changed: true, classId: clean_(st.Class_ID) };
+      }
+      const e = byId[target];
+      if (v === '') { if (e.scores[sid] !== undefined) { delete e.scores[sid]; e.changed = true; } }
+      else if (e.scores[sid] !== v) { e.scores[sid] = v; e.changed = true; }
+      count++;
+    });
+    Object.keys(byId).forEach(id => {
+      const e = byId[id];
+      if (!e.changed) return;
+      if (e.row) updateRow_('Exams', e.row._row, { Scores: JSON.stringify(e.scores), Max_Score: cfg.max, Pass_Score: cfg.pass, User: user.username });
+      else appendObj_('Exams', { ID: id, Name: CTL_SESSIONS_[a.session], Term: ctlTerm_(a.session), Class_ID: e.classId, Subject_ID: subId, Date: dateKey_(now),
+        Max_Score: cfg.max, Pass_Score: cfg.pass, Scores: JSON.stringify(e.scores), User: user.username, Created_At: now, Category: 'امتحان' });
+    });
+  });
+  return { success: true, count: count };
+}
+
 /* ====================== بيانات تجريبية ====================== */
 
 function loadDemoData_() {
@@ -1402,7 +1539,7 @@ function loadDemoData_() {
   return { success: true };
 }
 
-const api = { EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_, gradeName: gradeName_, gradeNo: gradeNo_, nidInfo: nidInfo_ };
+const api = { CTL_SESSIONS: CTL_SESSIONS_, EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_, gradeName: gradeName_, gradeNo: gradeNo_, nidInfo: nidInfo_ };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else root.SchoolEngine = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -129,7 +129,7 @@ function loadXlsx() {
   }
   return xlsxPromise;
 }
-const EMPTY_DATA = () => ({ Classes: [], Subjects: [], Teachers: [], Students: [], Assignments: [], Timetable: [], Attendance: [], Exams: [], FeePlans: [], FeePayments: [], Expenses: [], Users: [], Settings: [], Substitutes: [], Warnings: [], Duties: [] });
+const EMPTY_DATA = () => ({ Classes: [], Subjects: [], Teachers: [], Students: [], Assignments: [], Timetable: [], Attendance: [], Exams: [], FeePlans: [], FeePayments: [], Expenses: [], Users: [], Settings: [], Substitutes: [], Warnings: [], Duties: [], Control: [] });
 /** حالات الطالب غير النشط */
 const INACTIVE = { 'منقول': 1, 'متخرج': 1 };
 
@@ -637,7 +637,7 @@ function schoolApp() {
       this.settingsForm = {
         School_Name: this.setting('School_Name', ''), School_Phone: this.setting('School_Phone', ''), Academic_Year: this.setting('Academic_Year', ''),
         Governorate: this.setting('Governorate', ''), Edu_Admin: this.setting('Edu_Admin', ''), Principal_Name: this.setting('Principal_Name', ''),
-        Affiliation: this.setting('Affiliation', ''), Stage: this.setting('Stage', ''), Current_Term: this.currentTerm,
+        Affiliation: this.setting('Affiliation', ''), Stage: this.setting('Stage', ''), Current_Term: this.currentTerm, Show_Section: this.showSection,
         Warn_Levels: this.warnLevels.join(', '), Default_Quota: this.setting('Default_Quota', ''), Duty_Places: this.dutyPlaces.join('، '), weights: Object.assign({}, this.gradeWeights || {}),
         days: this.days.slice(), Periods_Per_Day: this.periodsPerDay, Period_Times: this.setting('Period_Times', ''),
         Absence_Alert: this.absenceAlert, Terms: this.terms.join(','), Fees_Mode: this.feesMode
@@ -1123,7 +1123,8 @@ function schoolApp() {
 
     /* ================= الدرجات ================= */
     get filteredExams() {
-      return this.data.Exams.filter(x => (!this.exClass || String(x.Class_ID) === this.exClass) && (!this.exTerm || x.Term === this.exTerm) && (!this.exSubject || String(x.Subject_ID) === this.exSubject))
+      // درجات الكنترول (نصف العام / آخر العام) تُدار من الكنترول ولا تظهر هنا
+      return this.data.Exams.filter(x => String(x.ID).indexOf('CTX_') !== 0 && (!this.exClass || String(x.Class_ID) === this.exClass) && (!this.exTerm || x.Term === this.exTerm) && (!this.exSubject || String(x.Subject_ID) === this.exSubject))
         .sort((a, b) => String(b.Date).localeCompare(String(a.Date)));
     },
     examById(id) { return this.data.Exams.find(x => x.ID === id); },
@@ -1333,14 +1334,19 @@ function schoolApp() {
       const f = this.settingsForm;
       const structural = JSON.stringify(f.days) !== JSON.stringify(this.days) || this.num(f.Periods_Per_Day) !== this.periodsPerDay;
       const go = () => this.run('saveSettings', { values: { School_Name: f.School_Name, School_Phone: f.School_Phone, Academic_Year: f.Academic_Year, Governorate: f.Governorate, Edu_Admin: f.Edu_Admin, Principal_Name: f.Principal_Name, Affiliation: f.Affiliation, Stage: f.Stage,
-        Warn_Levels: f.Warn_Levels, Default_Quota: f.Default_Quota, Duty_Places: f.Duty_Places, Grade_Weights: JSON.stringify(f.weights || {}), Days: f.days, Periods_Per_Day: f.Periods_Per_Day, Period_Times: f.Period_Times, Absence_Alert: f.Absence_Alert, Terms: f.Terms, Current_Term: f.Current_Term, Fees_Mode: f.Fees_Mode } }, 'تم حفظ الإعدادات');
+        Warn_Levels: f.Warn_Levels, Default_Quota: f.Default_Quota, Duty_Places: f.Duty_Places, Grade_Weights: JSON.stringify(f.weights || {}), Days: f.days, Periods_Per_Day: f.Periods_Per_Day, Period_Times: f.Period_Times, Absence_Alert: f.Absence_Alert, Terms: f.Terms, Current_Term: f.Current_Term, Show_Section: f.Show_Section ? '1' : '', Fees_Mode: f.Fees_Mode } }, 'تم حفظ الإعدادات');
       if (structural && this.tt.length) this.confirmAction('تغيير أيام الدراسة أو عدد الحصص يتطلب إعادة توليد الجدول. متابعة؟', go);
       else go();
     },
     loadDemo() { this.confirmAction('تحميل بيانات تجريبية (6 فصول، 12 معلم، 9 مواد، 72 طالب) لتجربة النظام؟', () => this.run('loadDemoData', {}, 'تم تحميل البيانات التجريبية')); },
 
     /* ================= الاستيراد من Excel ================= */
-    get xlsDefs() { return this.isAdmin ? XLS_DEFS : XLS_DEFS.filter(d => (XLS_ROLES[this.user.role] || []).includes(d.key)); },
+    /** خانة الشعبة اختيارية (مخفية افتراضياً) وتظهر من الإعدادات */
+    get showSection() { return ['1', 'true', 'نعم'].includes(String(this.setting('Show_Section', '')).trim()); },
+    get xlsDefs() {
+      const defs = this.showSection ? XLS_DEFS : XLS_DEFS.map(d => d.key === 'classes' ? Object.assign({}, d, { cols: d.cols.filter(c => c[0] !== 'Section') }) : d);
+      return this.isAdmin ? defs : defs.filter(d => (XLS_ROLES[this.user.role] || []).includes(d.key));
+    },
     openXls() { this.xls = { show: true, fileName: '', sections: [], error: '', plan: {} }; loadXlsx().catch(() => {}); },
     xlsRowsFromData(key) {
       const tn = id => (id && this.teacherById(id) ? this.teacherById(id).Name : '');

@@ -69,7 +69,7 @@ function del(url) {
   const sent = () => page.waitForFunction(() => { const a = document.body._x_dataStack[0]; return !a.outbox.length && !a.flushing && !a.syncing; }, null, { timeout: 15000 });
   const synced = () => page.waitForFunction(() => { const a = document.body._x_dataStack[0]; return !a.syncing && a.lastSync > 0; }, null, { timeout: 15000 });
   const assert = (c, m) => { if (!c) throw new Error(m); };
-  const D = fn => page.evaluate(fn);
+  const D = (fn, arg) => page.evaluate(fn, arg);
   /** يضغط ويرجع نافذة الطباعة المفتوحة ومحتواها */
   const printed = async (click, shotName) => {
     const [pop] = await Promise.all([page.waitForEvent('popup'), click()]);
@@ -261,7 +261,7 @@ function del(url) {
 
   await step('امتحان ورصد درجات', async () => {
     await tab('الكنترول');
-    await page.click('#ctlNav button:has-text("الرصد")');
+    await page.click('#ctlNav button:has-text("التقييمات")');
     await page.click('button:has-text("امتحان / تقييم جديد")');
     const m = page.locator('.fixed:visible');
     await m.locator('input[type=text]').first().fill('اختبار نوفمبر');
@@ -283,7 +283,7 @@ function del(url) {
     await page.evaluate(() => { const a = document.body._x_dataStack[0]; Object.assign(a.settingsForm, { Governorate: 'القاهرة', Edu_Admin: 'شرق مدينة نصر', Principal_Name: 'أ/ محمد علي' }); return a.saveSettings(); });
     await idle();
     await tab('الكنترول');
-    await page.click('#ctlNav button:has-text("الشهادات")');
+    await page.click('#ctlNav button:has-text("شهادات الفترات")');
     const st = await page.evaluate(() => { const a = document.body._x_dataStack[0]; const x = a.data.Exams[0]; const id = Object.keys(x._scores)[0]; const s = a.data.Students.find(r => r.ID === id); a.cardForm.term = ''; return { name: s.Name, code: s.Code }; });
     await page.fill('input[placeholder^="ابحث باسم الطالب"]', st.name);
     const rows = page.locator('div.py-2:has(button:has-text("طباعة الشهادة"))');
@@ -293,7 +293,7 @@ function del(url) {
     const html = await pop.content();
     assert(html.includes(st.name) && html.includes('شهادة نتيجة الطالب') && html.includes('الترتيب'), 'certificate content');
     assert(html.includes('محافظة القاهرة — إدارة شرق مدينة نصر التعليمية') && html.includes('أ/ محمد علي'), 'school info on certificate');
-    if (SHOTS) { await pop.setViewportSize({ width: 794, height: 1123 }); await pop.emulateMedia({ media: 'print' }); await pop.screenshot({ path: path.join(SHOTS, 'f11-certificate.png'), fullPage: true }); }
+    if (SHOTS) { await pop.setViewportSize({ width: 794, height: 1123 }); await pop.emulateMedia({ media: 'print' }); await pop.screenshot({ path: path.join(SHOTS, 'f10-period-certificate.png'), fullPage: true }); }
     await pop.close();
     await page.fill('input[placeholder^="ابحث باسم الطالب"]', 'لا يوجد اسم كهذا');
     assert(await rows.count() === 0, 'no match');
@@ -421,7 +421,7 @@ function del(url) {
 
   if (XLSX) await step('رصد درجات امتحان من ملف Excel', async () => {
     await tab('الكنترول');
-    await page.click('#ctlNav button:has-text("الرصد")');
+    await page.click('#ctlNav button:has-text("التقييمات")');
     await page.locator('div.card', { hasText: 'اختبار نوفمبر' }).locator('button:has-text("رصد الدرجات")').first().click();
     await page.waitForSelector('text=رفع الدرجات من Excel');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("كشف Excel")')]);
@@ -510,7 +510,7 @@ function del(url) {
     });
     await idle();
     await tab('الكنترول');
-    await page.click('#ctlNav button:has-text("التحليل")');
+    await page.click('#ctlNav button:has-text("أعمال السنة")');
     const cw = await D(() => {
       const a = document.body._x_dataStack[0], x = a.data.Exams[0];
       a.cwForm = { classId: x.Class_ID, subjectId: x.Subject_ID, term: '' };
@@ -532,81 +532,176 @@ function del(url) {
     await idle();
   });
 
-  await step('مركز الكنترول: اللوحة وشيت النتيجة والأوائل والدور الثاني وتصدير Excel/PDF', async () => {
+  await step('الكنترول: المواد ← أرقام الجلوس واللجان ← الرصد وشيت Excel ← النتيجة والاعتماد ← الشهادات والكشوف', async () => {
     await tab('الكنترول');
     await page.click('#ctlNav button:has-text("لوحة الكنترول")');
     await page.waitForSelector('#ctlDash', { state: 'visible' });
-    const st = await D(() => { const a = document.body._x_dataStack[0]; const d = a.ctlData; return { exams: d.stats.examCount, res: d.stats.withRes, n: d.stats.students, subs: d.subjects.length, rate: d.stats.rate, pass: d.stats.pass, second: d.stats.second,
-      best: Math.max(...a.activeStudents.map(s => a.reportCard(s, '').percent)), top: d.ranked[0].pct, fails: d.rows.reduce((x, r) => x + r.fails, 0), failList: a.ctlFails.length, failStu: a.ctlFailStudents }; });
-    assert(st.exams > 0 && st.res > 0 && st.subs > 0 && st.top === st.best && st.pass + st.second === st.res && st.failList === st.fails, JSON.stringify(st));
+    const g0 = await D(() => { const a = document.body._x_dataStack[0]; a.ctlSetSession('mid'); return { g: a.cg, n: a.ctlGradeStudents(a.cg).length, subs: a.subjects.length }; });
+    assert(g0.g && g0.n > 5 && g0.subs >= 3, JSON.stringify(g0));
     await shot('f27-control-dash');
-    await page.click('#ctlNav button:has-text("شيت النتيجة")');
-    await page.waitForSelector('#ctlSheet tbody tr');
-    assert(await page.locator('#ctlSheet tbody tr').count() === Math.min(80, st.n), 'sheet rows');
+    // 1) المواد: 3 مواد، الثالثة لا تضاف للمجموع
+    await page.click('#ctlNav button:has-text("المواد والدرجات")');
+    await page.waitForSelector('#ctlSetupSave', { state: 'visible' });
+    await D(() => { const a = document.body._x_dataStack[0]; a.ctlSetup.list.forEach((x, i) => { x.on = i < 3; x.max = 50; x.pass = 25; x.total = i < 2; x.date = '2027-01-1' + i; x.time = '9 - 11'; }); });
+    await shot('f28-control-setup');
+    await page.click('#ctlSetupSave');
+    await idle(); await sent();
+    const cfg = await D(() => { const a = document.body._x_dataStack[0]; return a.ctlSubjects.map(x => [x.max, x.pass, x.total]); });
+    assert(JSON.stringify(cfg) === '[[50,25,1],[50,25,1],[50,25,0]]', JSON.stringify(cfg));
+    // 2) أرقام الجلوس: 5 طلاب في اللجنة
+    await page.click('#ctlNav button:has-text("اللجان والجلوس")');
+    await page.locator('[data-seat="size"]').fill('5');
+    await page.locator('[data-seat="start"]').fill('1001');
+    await page.locator('[data-seat="com"]').fill('1');
+    await page.click('#ctlSeatRun');
+    await idle(); await sent();
+    const se = await D(() => { const a = document.body._x_dataStack[0], r = a.ctlRes.rows, s = r.map(x => x.seat).sort((p, q) => p - q);
+      return { n: r.length, seated: r.filter(x => x.seat).length, first: s[0], last: s[s.length - 1], coms: a.ctlCommittees.length, sorted: r.slice().sort((p, q) => p.seat - q.seat).every((x, i, l) => !i || a.byName(l[i - 1].s, x.s) <= 0) }; });
+    assert(se.seated === g0.n && se.first === 1001 && se.last === 1000 + g0.n && se.coms === Math.ceil(g0.n / 5) && se.sorted, JSON.stringify(se));
+    await page.locator('#ctlSeats input[placeholder="المكان"]').first().fill('معمل العلوم');
+    await page.click('#ctlSeats button:has-text("حفظ الأماكن")');
+    await idle(); await sent();
+    const cm = await printed(() => page.click('#ctlSeats button:has-text("كشوف اللجان")'), 'f17-committees');
+    assert(cm.includes('معمل العلوم') && cm.includes('1001'), 'committees print');
+    const cards = await printed(() => page.click('#ctlSeats button:has-text("ملصقات الجلوس")'), 'f17-seat-cards');
+    assert((cards.match(/class="sc"/g) || []).length === g0.n, 'seat cards');
+    // لجان منفصلة بنين/بنات (إعادة توزيع بتأكيد)
+    await page.click('#seatGender button:has-text("بنين وبنات منفصلة")');
+    await page.click('#ctlSeatRun');
+    await page.click('.fixed:visible button:text-is("تأكيد")');
+    await idle(); await sent();
+    const sep = await D(() => { const a = document.body._x_dataStack[0]; return { pure: a.ctlCommittees.every(c => c.type === 'مشتركة' || c.list.every(r => (c.type === 'بنين' ? 'ذكر' : c.type === 'بنات' ? 'أنثى' : '') === r.gender)), types: [...new Set(a.ctlCommittees.map(c => c.type))], n: a.ctlRes.stats.seated }; });
+    assert(sep.pure && sep.n === g0.n && sep.types.length >= 2, JSON.stringify(sep));
+    await shot('f17b-committees-gender');
+    // طالب جديد بعد التوزيع ← "إضافة الجدد" بدون تغيير الأرقام القديمة
+    const before = await D(async () => { const a = document.body._x_dataStack[0], s = a.ctlRes.rows[0].s; const old = {}; a.ctlRes.rows.forEach(r => { old[r.id] = r.seat; });
+      await a.run('saveStudent', { Name: 'طالب الكنترول الجديد', Class_ID: s.Class_ID, Gender: 'ذكر' }); return old; });
+    await idle(); await sent();
+    await page.click('#ctlSeatNew');
+    await idle(); await sent();
+    const nw = await D(old => { const a = document.body._x_dataStack[0], r = a.ctlRes.rows; const n = r.find(x => x.name === 'طالب الكنترول الجديد');
+      return { seat: n && n.seat, max: Math.max(...Object.values(old)), same: r.filter(x => old[x.id]).every(x => x.seat === old[x.id]), un: a.ctlRes.stats.unseated }; }, before);
+    assert(nw.seat === nw.max + 1 && nw.same && nw.un === 0, JSON.stringify(nw));
+    await shot('f17c-control-seats');
+    // 3) الرصد اليدوي
+    await page.click('#ctlNav button:has-text("الرصد")');
+    await page.waitForSelector('#ctlEntryList input[data-sid]');
+    const inp = page.locator('#ctlEntryList input[data-sid]');
+    await inp.nth(0).fill('45'); await inp.nth(1).fill('٢٠'); await inp.nth(2).fill('70');
+    assert(await D(() => document.body._x_dataStack[0].ctlChanges.bad) === 1, 'bad value flagged');
+    await inp.nth(2).fill('');
+    await page.locator('#ctlEntryList button', { hasText: /^غ$/ }).nth(2).click();
+    assert(await D(() => document.body._x_dataStack[0].ctlChanges.n) === 3, 'changes');
+    await page.click('#ctlEntrySave');
+    await idle(); await sent();
+    const m1 = await D(() => { const a = document.body._x_dataStack[0], sub = a.ctl.subject, rows = a.ctlEntryRows.slice(0, 3); return rows.map(r => a.ctlScoresOf('mid')[sub][r.id]); });
+    assert(JSON.stringify(m1) === '[45,20,"غ"]', JSON.stringify(m1));
+    // شيت Excel: تنزيل، ملء كل المواد، رفع، مراجعة، حفظ
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#ctlXlsDown')]);
+    const aoa = XLSX.utils.sheet_to_json(XLSX.read(fs.readFileSync(await dl.path()), { type: 'buffer' }).Sheets[XLSX.read(fs.readFileSync(await dl.path()), { type: 'buffer' }).SheetNames[0]], { header: 1, defval: '' });
+    const h = aoa.findIndex(r => r[0] === 'رقم الجلوس');
+    assert(h > 0 && aoa[h].length === 7 && aoa.length - h - 1 === g0.n + 1 && aoa[h + 1][4] === 45, JSON.stringify(aoa[h]) + JSON.stringify(aoa[h + 1]));
+    for (let i = h + 1; i < aoa.length; i++) for (let j = 4; j < 7; j++) if (aoa[i][j] === '') aoa[i][j] = 15 + ((i * 7 + j * 3) % 35);
+    aoa[h + 4][5] = 99;                         // خطأ: أكبر من العظمى
+    aoa[h + 5][6] = 'غائب';
+    aoa.push([99999, '', 'طالب غير موجود', '', 30, 30, 30]);
+    const out = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(out, XLSX.utils.aoa_to_sheet(aoa), 'رصد');
+    const file = path.join(require('os').tmpdir(), 'ctl-entry-test.xlsx'); XLSX.writeFile(out, file);
+    await page.setInputFiles('#ctlXlsUp', file);
+    await page.waitForFunction(() => document.body._x_dataStack[0].ctl.upload);
+    const up = await D(() => { const a = document.body._x_dataStack[0]; return { u: a.ctl.upload, ch: a.ctlChanges.n, bad: a.ctlChanges.bad }; });
+    assert(up.u.unknown === 1 && up.u.bad.length === 1 && up.bad === 1 && up.u.cols === 3, JSON.stringify(up));
+    await shot('f09-control-entry-excel');
+    await D(() => { const a = document.body._x_dataStack[0]; Object.keys(a.entry.map).forEach(sub => Object.keys(a.entry.map[sub]).forEach(id => { if (a.ctlBad(sub, a.entry.map[sub][id])) a.entry.map[sub][id] = '22'; })); });
+    await page.click('#ctlEntrySave');
+    await idle(); await sent();
+    const st = await D(() => { const s = document.body._x_dataStack[0].ctlRes.stats; return { entry: s.entry, done: s.done, n: s.students, pass: s.pass, fail: s.fail }; });
+    assert(st.entry === 100 && st.done === st.n && st.pass + st.fail === st.n && st.fail >= 1, JSON.stringify(st));
+    // 4) النتيجة: المجموع بدون المادة الثالثة، الترتيب، التصدير، الاعتماد
+    await page.click('#ctlNav button:has-text("النتيجة")');
+    await page.waitForSelector('#ctlResult tbody tr');
+    const chk = await D(() => { const a = document.body._x_dataStack[0], R = a.ctlRes, subs = R.subs;
+      return R.rows.every(r => r.max === 100 && r.total === subs.filter(s => s.total).reduce((t, s) => t + r.cells[s.id].score, 0) && r.status === (r.fails ? 'دون المستوى' : 'ناجح'))
+        && R.ranked.every((r, i, l) => !i || l[i - 1].pct >= r.pct); });
+    assert(chk, 'totals/status/rank');
+    assert(await page.locator('#ctlResult tbody tr').count() === g0.n + 1, 'result rows');
     await shot('f28-control-sheet');
-    // Excel منسق: ورقة باسم التقرير، عنوان، رأس أعمدة داكن، اتجاه من اليمين، والطلاب كلهم
-    const [x1] = await Promise.all([page.waitForEvent('download'), page.click('#ctlSheet button:has-text("Excel")')]);
+    const [x1] = await Promise.all([page.waitForEvent('download'), page.click('#ctlResult button:has-text("Excel")')]);
     const ExcelJS = require(path.join(LIBS || '', 'node_modules/exceljs'));
     const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(await x1.path());
-    const ws = wb.getWorksheet('شيت النتيجة');
+    const ws = wb.worksheets[0];
     assert(ws && ws.views[0].rightToLeft, 'rtl sheet');
     let hr = 0; ws.eachRow((r, i) => { if (!hr && r.values.includes('اسم الطالب')) hr = i; });
-    assert(hr && ws.getRow(hr).getCell(1).fill.fgColor.argb === 'FF1E1B4B', 'header style');
-    let titleOk = false; ws.eachRow(r => { if (String(r.getCell(1).value || '').includes('شيت النتيجة') && r.getCell(1).fill && r.getCell(1).fill.fgColor.argb === 'FF312E81') titleOk = true; });
-    assert(titleOk, 'title band');
-    const nameCol = ws.getRow(hr).values.indexOf('اسم الطالب');
-    let n = 0; for (let i = hr + 1; i <= ws.rowCount; i++) { const v = ws.getRow(i).getCell(nameCol).value; if (v && st && i <= hr + st.n) n++; }
-    assert(n === st.n, 'xlsx students ' + n + '/' + st.n);
-    // PDF مباشر
-    const [p1] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#ctlSheet button:has-text("PDF")')]);
+    const nameCol = hr && ws.getRow(hr).values.indexOf('اسم الطالب');
+    let n = 0; for (let i = hr + 1; i <= ws.rowCount; i++) if (ws.getRow(i).getCell(nameCol).value && i <= hr + g0.n + 1) n++;
+    assert(hr && n === g0.n + 1, 'xlsx rows ' + n);
+    const [p1] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#ctlResult button:has-text("PDF")')]);
     const pdf = fs.readFileSync(await p1.path());
     assert(pdf.slice(0, 4).toString() === '%PDF' && pdf.length > 20000, 'pdf ' + pdf.length);
     if (SHOTS) fs.writeFileSync(path.join(SHOTS, 'f29-sheet.pdf'), pdf);
-    const html = await printed(() => page.click('#ctlSheet button:has-text("طباعة")'), 'f30-sheet-print');
-    assert(html.includes('شيت النتيجة') && html.includes('rp-t'), 'print');
-    // نطاق فصل واحد
-    const cls = await D(() => { const a = document.body._x_dataStack[0]; const c = a.data.Exams[0].Class_ID; a.ctl.scope = 'c:' + c; return { c, n: a.classStudents(c).length }; });
-    assert(await D(() => document.body._x_dataStack[0].ctlRows.length) === cls.n, 'class scope');
-    // الأوائل والدور الثاني
+    const html = await printed(() => page.click('#ctlResult button:has-text("طباعة")'), 'f30-sheet-print');
+    assert(html.includes('1001') && html.includes('دون المستوى'), 'result print');
+    await page.click('#ctlLock');
+    await page.click('.fixed:visible button:text-is("تأكيد")');
+    await idle(); await sent();
+    assert(await D(() => !!document.body._x_dataStack[0].ctlCfg.locked), 'locked');
+    const denied = await D(() => { const a = document.body._x_dataStack[0]; return a.run('saveControlScores', { Year: a.ctlYear, Session: 'mid', Grade: a.cg, Scores: { [a.ctlSubjects[0].id]: { [a.ctlRes.rows[0].id]: '1' } } }); });
+    assert(!denied, 'scores locked');
+    await page.click('#ctlNav button:has-text("الرصد")');
+    assert(await page.locator('#ctlEntryList input[data-sid]').first().isDisabled(), 'entry disabled after lock');
+    // الأوائل والراسبون
     await page.click('#ctlNav button:has-text("الأوائل")');
-    const top = await D(() => { const a = document.body._x_dataStack[0]; return a.ctlTop.map(r => r.pct); });
-    assert(top.length >= 1 && top.length <= 12 && top.every((v, i) => !i || v <= top[i - 1]), JSON.stringify(top));
+    const top = await D(() => document.body._x_dataStack[0].ctlTop.map(r => r.pct));
+    assert(top.length >= 3 && top.every((v, i) => !i || v <= top[i - 1]), JSON.stringify(top));
     await shot('f31-control-top');
-    await page.click('#ctlNav button:has-text("الدور الثاني")');
-    await D(() => { document.body._x_dataStack[0].ctl.scope = ''; });
+    await page.click('#ctlNav button:has-text("الراسبون")');
+    const fl = await D(() => { const a = document.body._x_dataStack[0]; return { list: a.ctlFails.length, cells: a.ctlRes.rows.reduce((t, r) => t + r.fails, 0), stu: a.ctlFailStudents }; });
+    assert(fl.list === fl.cells && fl.stu === st.fail, JSON.stringify(fl));
     await shot('f32-control-fail');
-    // مركز التقارير: إحصائية بورقتين، كشوف رصد فارغة PDF، متابعة الرصد طباعة
-    await page.click('#ctlNav button:has-text("التقارير")');
+    // 5) الشهادات
+    await page.click('#ctlNav button:has-text("الشهادات")');
+    await page.waitForSelector('#ctlCertPass', { state: 'visible' });
+    const passName = await D(() => { const a = document.body._x_dataStack[0]; return a.ctlCertRows.find(r => r.status === 'ناجح').name; });
+    const ch = await printed(() => page.click('#ctlCertPass'), 'f11-certificate');
+    assert(ch.includes(passName) && (ch.match(/class="cp"/g) || []).length === await D(() => { const a = document.body._x_dataStack[0]; return a.ctlCertRows.filter(r => r.status === 'ناجح').length; }), 'certificates');
+    const hon = await printed(() => page.click('#ctlCerts button:has-text("شهادات التفوق")'), 'f11b-honor');
+    assert(hon.includes('تفوق'), 'honor');
+    const nt = await printed(() => page.click('#ctlCerts button:has-text("إشعارات الراسبين")'), 'f11c-notice');
+    assert(nt.includes('ولي الأمر'), 'notice');
+    // 6) كل الكشوف
+    await page.click('#ctlNav button:has-text("الكشوف")');
     const [x2] = await Promise.all([page.waitForEvent('download'), page.click('[data-export="stats-xlsx"]')]);
     const wb2 = new ExcelJS.Workbook(); await wb2.xlsx.readFile(await x2.path());
-    assert(wb2.worksheets.map(w => w.name).join() === 'حسب الفصول,حسب المواد', wb2.worksheets.map(w => w.name).join());
+    assert(wb2.worksheets.length >= 2, wb2.worksheets.map(w => w.name).join());
     const [p2] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('[data-export="blank-pdf"]')]);
     assert(fs.readFileSync(await p2.path()).slice(0, 4).toString() === '%PDF', 'blank pdf');
-    const eh = await printed(() => page.click('[data-export="entry-print"]'));
-    assert(eh.includes('متابعة رصد الدرجات'), 'entry print');
+    for (const k of ['absent', 'entry', 'seats', 'comSummary', 'timetable']) {
+      const t = await printed(() => page.click('[data-export="' + k + '-print"]'));
+      assert(t.includes('rp-t') && t.length > 1500, 'report ' + k);
+    }
     await shot('f33-control-exports');
-    await page.click('#ctlNav button:has-text("الرصد")');
-  });
-
-  await step('اللجان وأرقام الجلوس', async () => {
-    await page.click('#ctlNav button:has-text("اللجان")');
-    const g = await D(() => document.body._x_dataStack[0].gradeNames[0]);
-    await page.locator('button.chip', { hasText: g }).first().click();
-    await page.locator('input[x-model="seat.size"]').fill('5');
-    await page.locator('input[x-model="seat.start"]').fill('1001');
-    const c = await D(() => { const a = document.body._x_dataStack[0]; return { n: a.seatList.length, com: a.committees.length, first: a.seatList[0].seat, last: a.seatList[a.seatList.length - 1].seat, sorted: a.seatList.every((x, i, l) => !i || l[i - 1].s.Name.localeCompare(x.s.Name, 'ar') <= 0) }; });
-    assert(c.n > 0 && c.com === Math.ceil(c.n / 5) && c.first === 1001 && c.last === 1000 + c.n && c.sorted, JSON.stringify(c));
-    const html = await printed(() => page.click('button:has-text("كشوف اللجان")'));
-    assert(html.includes('لجنة رقم 1') && html.includes('1001'), 'committees');
-    const cards = await printed(() => page.click('button:has-text("بطاقات أرقام الجلوس")'), 'f17-seat-cards');
-    assert((cards.match(/class="seat"/g) || []).length === c.n, 'seat cards');
-    await page.click('#seatGender button:has-text("بنين وبنات منفصلة")');
-    const sep = await D(() => { const a = document.body._x_dataStack[0]; return { n: a.seatList.length, pure: a.committees.every(c => c.list.every(x => x.type === c.type)), types: [...new Set(a.committees.map(c => c.type))], cont: a.seatList.every((x, i, l) => !i || x.seat === l[i - 1].seat + 1), boysFirst: a.seatList.findIndex(x => x.type === 'بنات') === -1 || a.seatList.findIndex(x => x.type === 'بنات') > a.seatList.map(x => x.type).lastIndexOf('بنين') }; });
-    assert(sep.n === c.n && sep.pure && sep.cont && sep.boysFirst && sep.types.includes('بنين'), JSON.stringify(sep));
-    const sh = await printed(() => page.click('button:has-text("كشوف اللجان")'));
-    assert(sh.includes('(بنين)'), 'separate committees print');
-    await shot('f17b-committees-gender');
-    await page.click('#seatGender button:has-text("مشتركة")');
+    // آخر العام بمجموع الترمين ثم الدور الثاني لمن رسب
+    const fin = await D(async () => {
+      const a = document.body._x_dataStack[0], g = a.cg;
+      const subs = a.ctlSubjectsOf(g, 'mid').map(x => ({ id: x.id, max: 50, pass: 25, total: x.total }));
+      await a.run('saveControl', { Year: a.ctlYear, Session: 'final', Grade: g, Subjects: subs, Combine: true });
+      const rows = a.ctlResultOf(g, 'final').rows, sc = {};
+      subs.forEach((x, j) => { sc[x.id] = {}; rows.forEach((r, i) => { sc[x.id][r.id] = i === 0 && j === 0 ? 0 : 30; }); });
+      await a.run('saveControlScores', { Year: a.ctlYear, Session: 'final', Grade: g, Scores: sc });
+      a.ctlSetSession('final');
+      const R = a.ctlRes, r0 = R.rows[0], s0 = subs[0].id;
+      const midSc = a.ctlScoresOf('mid')[s0][r0.id];
+      return { max: r0.cells[s0].max, pass: r0.cells[s0].pass, score: r0.cells[s0].score, mid: midSc, st: r0.status, okl: R.okLabel };
+    });
+    assert(fin.max === 100 && fin.pass === 50 && fin.score === (fin.mid === 'غ' ? 0 : fin.mid) && fin.okl === 'ناجح', JSON.stringify(fin));
+    await idle(); await sent();
+    const sec = await D(() => { const a = document.body._x_dataStack[0]; const f = a.ctlRes.rows.filter(r => r.status === 'دور ثان').map(r => r.id).sort(); a.ctlSetSession('second'); const s = a.ctlRes.rows.map(r => r.id).sort();
+      return { f: f.length, same: JSON.stringify(f) === JSON.stringify(s), onlyFailed: a.ctlRes.rows.every(r => r.subs.length >= 1 && r.subs.every(id => a.ctlResultOf(a.cg, 'final').rows.find(x => x.id === r.id).cells[id].fail)) }; });
+    assert(sec.f >= 1 && sec.same && sec.onlyFailed, JSON.stringify(sec));
+    await page.click('#ctlNav button:has-text("لوحة الكنترول")');
+    await shot('f34-control-second');
+    await D(() => document.body._x_dataStack[0].ctlSetSession('mid'));
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no horizontal overflow');
   });
 
   await step('بطاقة الطالب بالباركود والتسجيل بالمسح', async () => {
@@ -740,7 +835,7 @@ function del(url) {
     await page.locator('input[placeholder^="كلمة المرور (6"]').fill('mona123');
     await page.locator('select:visible').first().selectOption('teacher');
     await page.locator('select:visible').nth(1).selectOption({ index: 1 });
-    await page.click('button:has-text("إضافة")');
+    await page.click('button:has-text("إضافة") >> visible=true');
     await idle();
     await page.waitForFunction(() => document.body._x_dataStack[0].data.Users.length === 2, null, { timeout: 15000 });
     await shot('f05-users');
@@ -813,7 +908,7 @@ function del(url) {
     await page.check('input[data-wipe="students"]');
     // اختيار الطلاب يفرض حذف سجلاتهم (حضور، درجات، مالية) ولا يمس الفصول
     const forced = await app(() => { const a = document.body._x_dataStack[0]; return { sheets: a.wipeSheets.slice().sort().join(), forced: ['att', 'exams', 'fin'].every(k => a.wipeForced(k)), base: a.wipeOn('base') }; });
-    assert(forced.forced && !forced.base && forced.sheets === 'Attendance,Exams,Expenses,FeePayments,FeePlans,Students,Substitutes,Warnings', JSON.stringify(forced));
+    assert(forced.forced && !forced.base && forced.sheets === 'Attendance,Control,Exams,Expenses,FeePayments,FeePlans,Students,Substitutes,Warnings', JSON.stringify(forced));
     assert(await page.isDisabled('button:has-text("حذف نهائي")'), 'disabled before backup');
     assert(!(await page.isVisible('[data-wipe-code]')), 'no code before backup');
     const downloads = [];

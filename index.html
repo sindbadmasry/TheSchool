@@ -719,121 +719,258 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
     <!-- ===================== الكنترول ===================== -->
     <div x-show="currentTab === 'grades'" class="space-y-4">
-      <!-- ===== مركز الكنترول ===== -->
-      <div class="rounded-[1.75rem] p-5 text-white shadow-lg bg-gradient-to-br from-indigo-950 via-indigo-800 to-violet-700 relative overflow-hidden">
-        <div class="absolute -left-10 -top-10 w-40 h-40 rounded-full bg-white/10"></div>
-        <div class="absolute left-16 -bottom-14 w-32 h-32 rounded-full bg-fuchsia-400/20"></div>
-        <div class="relative flex items-center gap-3">
-          <div class="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center text-2xl"><i class="fa-solid fa-building-columns"></i></div>
-          <div class="flex-1 min-w-0">
-            <p class="text-[11px] font-bold text-indigo-200" x-text="'العام الدراسي ' + (setting('Academic_Year', '') || '—')"></p>
-            <h2 class="font-black text-xl leading-tight">مركز الكنترول</h2>
-            <p class="text-[11px] font-bold text-indigo-100 truncate" x-text="ctlScopeName + ' • ' + ctlTermName"></p>
+      <!-- ===== الكنترول: امتحانات نصف العام وآخر العام ===== -->
+      <template x-if="isStaff && !ctlIsGeneral">
+        <div class="rounded-[1.75rem] p-5 text-white shadow-lg bg-gradient-to-br from-indigo-950 via-indigo-800 to-violet-700 relative overflow-hidden" id="ctlHero">
+          <div class="absolute -left-10 -top-10 w-40 h-40 rounded-full bg-white/10"></div>
+          <div class="absolute left-16 -bottom-14 w-32 h-32 rounded-full bg-fuchsia-400/20"></div>
+          <div class="relative flex items-center gap-3">
+            <div class="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center text-2xl"><i class="fa-solid fa-building-columns"></i></div>
+            <div class="flex-1 min-w-0">
+              <p class="text-[11px] font-bold text-indigo-200" x-text="'العام الدراسي ' + ctlYear"></p>
+              <h2 class="font-black text-xl leading-tight">الكنترول</h2>
+              <p class="text-[11px] font-bold text-indigo-100 truncate" x-text="ctlSessionName() + ' • ' + (cg || 'لا توجد صفوف')"></p>
+            </div>
+            <div class="text-center"><p class="text-3xl font-black tabular-nums" x-text="ctlRes.stats.done ? ctlRes.stats.rate + '%' : ctlRes.stats.entry + '%'"></p><p class="text-[10px] font-bold text-indigo-200" x-text="ctlRes.stats.done ? 'نسبة النجاح' : 'نسبة الرصد'"></p></div>
           </div>
-          <div class="text-center"><p class="text-3xl font-black tabular-nums" x-text="ctlData.stats.rate + '%'"></p><p class="text-[10px] font-bold text-indigo-200">نسبة النجاح</p></div>
+          <div class="relative grid grid-cols-3 gap-1 mt-4 p-1 rounded-2xl bg-white/10" id="ctlSession">
+            <template x-for="s in ctlSessions" :key="s.id">
+              <button @click="ctlSetSession(s.id)" class="py-2 rounded-xl text-xs font-black transition-colors" :class="ctl.session === s.id ? 'bg-white text-indigo-900 shadow' : 'text-indigo-100'"><i class="fa-solid ml-1" :class="s.icon"></i><span x-text="s.t"></span></button>
+            </template>
+          </div>
+          <div class="relative flex gap-2 mt-2 items-center">
+            <select @change="ctlSetGrade($event.target.value)" class="flex-1 rounded-xl bg-white/15 border border-white/20 text-white text-xs font-black px-3 py-2.5 [&>option]:text-slate-800" id="ctlGrade">
+              <template x-for="g in grades" :key="g"><option :value="g" :selected="g === cg" x-text="g + ' (' + ctlGradeStudents(g).length + ')'"></option></template>
+            </select>
+            <span x-show="ctlCfg.locked" class="shrink-0 px-3 py-2 rounded-xl bg-emerald-400/90 text-emerald-950 text-[11px] font-black"><i class="fa-solid fa-lock ml-1"></i>معتمدة</span>
+          </div>
         </div>
-        <div class="relative grid grid-cols-2 gap-2 mt-4">
-          <select x-model="ctl.term" class="rounded-xl bg-white/15 border border-white/20 text-white text-xs font-black px-3 py-2.5 [&>option]:text-slate-800">
-            <option value="">كل الفترات</option><template x-for="t in terms" :key="t"><option :value="t" x-text="t"></option></template>
-          </select>
-          <select x-model="ctl.scope" @change="ctl.limit = 80" class="rounded-xl bg-white/15 border border-white/20 text-white text-xs font-black px-3 py-2.5 [&>option]:text-slate-800">
-            <template x-for="o in ctlScopes" :key="o.v"><option :value="o.v" x-text="o.t"></option></template>
-          </select>
-        </div>
-      </div>
+      </template>
       <div class="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1" id="ctlNav">
         <template x-for="v in ctlViews" :key="v.id">
-          <button @click="ctl.view = v.id; ctl.limit = 80; if (v.id === 'analysis' && !cwForm.classId && classes[0]) cwForm.classId = classes[0].ID" class="shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs font-black border"
-            :class="ctl.view === v.id ? 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-200' : 'bg-white text-slate-600 border-slate-200'">
-            <i class="fa-solid" :class="v.icon"></i><span x-text="v.name"></span>
-          </button>
+          <div class="flex items-center gap-2 shrink-0">
+            <span x-show="v.sep" class="w-px h-6 bg-slate-300"></span>
+            <button @click="ctlGo(v.id)" class="shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs font-black border"
+              :class="ctl.view === v.id ? (v.gen ? 'bg-slate-700 text-white border-slate-700' : 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-200') : 'bg-white text-slate-600 border-slate-200'">
+              <i class="fa-solid" :class="v.icon"></i><span x-text="v.name"></span>
+            </button>
+          </div>
         </template>
       </div>
+      <p x-show="isStaff && !ctlIsGeneral && !grades.length" class="card p-6 text-center text-sm font-bold text-slate-400">لا توجد صفوف دراسية بعد. أضف الفصول والطلاب أولاً من الإدارة.</p>
 
       <!-- لوحة الكنترول -->
-      <div x-show="ctl.view === 'dash'" class="space-y-4" id="ctlDash">
+      <div x-show="isStaff && ctl.view === 'dash' && grades.length" class="space-y-4" id="ctlDash">
+        <div class="card p-4 space-y-3">
+          <p class="font-black text-sm"><i class="fa-solid fa-route text-indigo-500 ml-1"></i> <span x-text="'خطوات ' + ctlSessionName() + ' — ' + cg"></span></p>
+          <div class="grid grid-cols-5 gap-1 text-center">
+            <template x-for="(st, si) in [['setup', 'المواد', 'fa-sliders'], ['seats', 'الجلوس', 'fa-chair'], ['entry', 'الرصد', 'fa-pen'], ['result', 'الاعتماد', 'fa-lock'], ['certs', 'الشهادات', 'fa-award']]" :key="st[0]">
+              <button @click="ctlGo(st[0])" class="rounded-2xl py-2 px-1 border-2" :class="(ctlOverview.find(o => o.g === cg) || {}).step > si + 1 ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : (ctlOverview.find(o => o.g === cg) || {}).step === si + 1 ? 'border-indigo-400 bg-indigo-50 text-indigo-700' : 'border-transparent bg-slate-50 text-slate-400'">
+                <i class="fa-solid text-base" :class="(ctlOverview.find(o => o.g === cg) || {}).step > si + 1 ? 'fa-circle-check' : st[2]"></i><p class="text-[10px] font-black mt-0.5" x-text="(si + 1) + '. ' + st[1]"></p>
+              </button>
+            </template>
+          </div>
+          <p x-show="ctl.session === 'second'" class="text-[11px] font-bold text-slate-500">الدور الثاني: طلاب «دور ثان» في نتيجة آخر العام، وكل طالب يُرصد له في مواد رسوبه فقط.</p>
+        </div>
         <div class="grid grid-cols-2 gap-3">
           <div class="card p-4 flex items-center gap-3">
-            <div class="w-14 h-14 rounded-full p-1.5 shrink-0" :style="ring(ctlData.stats.entry, '#0ea5e9')"><div class="w-full h-full rounded-full bg-white flex items-center justify-center text-xs font-black text-sky-700" x-text="ctlData.stats.entry + '%'"></div></div>
-            <div><p class="text-[10px] font-black text-slate-400">نسبة الرصد</p><p class="text-xs font-black text-slate-700" x-text="ctlData.stats.missing ? 'متبقي ' + ctlData.stats.missing + ' درجة' : 'مكتمل ✓'"></p></div>
+            <div class="w-14 h-14 rounded-full p-1.5 shrink-0" :style="ring(ctlRes.stats.entry, '#0ea5e9')"><div class="w-full h-full rounded-full bg-white flex items-center justify-center text-xs font-black text-sky-700" x-text="ctlRes.stats.entry + '%'"></div></div>
+            <div><p class="text-[10px] font-black text-slate-400">نسبة الرصد</p><p class="text-xs font-black text-slate-700" x-text="ctlRes.stats.missing ? 'متبقي ' + ctlRes.stats.missing + ' درجة' : (ctlRes.subs.length ? 'مكتمل ✓' : 'لم تُعد المواد')"></p></div>
           </div>
           <div class="card p-4 flex items-center gap-3">
-            <div class="w-14 h-14 rounded-full p-1.5 shrink-0" :style="ring(ctlData.stats.rate, '#10b981')"><div class="w-full h-full rounded-full bg-white flex items-center justify-center text-xs font-black text-emerald-700" x-text="ctlData.stats.rate + '%'"></div></div>
-            <div><p class="text-[10px] font-black text-slate-400">نسبة النجاح</p><p class="text-xs font-black text-slate-700" x-text="ctlData.stats.pass + ' من ' + ctlData.stats.withRes"></p></div>
+            <div class="w-14 h-14 rounded-full p-1.5 shrink-0" :style="ring(ctlRes.stats.rate, '#10b981')"><div class="w-full h-full rounded-full bg-white flex items-center justify-center text-xs font-black text-emerald-700" x-text="ctlRes.stats.rate + '%'"></div></div>
+            <div><p class="text-[10px] font-black text-slate-400">نسبة النجاح</p><p class="text-xs font-black text-slate-700" x-text="ctlRes.stats.pass + ' من ' + ctlRes.stats.done"></p></div>
           </div>
         </div>
         <div class="grid grid-cols-4 gap-2 text-center">
-          <div class="card p-2.5"><p class="text-xl font-black text-slate-800 tabular-nums" x-text="ctlData.stats.students"></p><p class="text-[10px] font-black text-slate-400">طالب</p></div>
-          <div class="card p-2.5"><p class="text-xl font-black text-indigo-600 tabular-nums" x-text="ctlData.stats.examCount"></p><p class="text-[10px] font-black text-slate-400">امتحان</p></div>
-          <div class="card p-2.5"><p class="text-xl font-black text-violet-600 tabular-nums" x-text="ctlData.stats.avg + '%'"></p><p class="text-[10px] font-black text-slate-400">المتوسط</p></div>
-          <button @click="ctl.view = 'fail'" class="card p-2.5"><p class="text-xl font-black text-rose-600 tabular-nums" x-text="ctlData.stats.second"></p><p class="text-[10px] font-black text-slate-400">دور ثان</p></button>
+          <div class="card p-2.5"><p class="text-xl font-black text-slate-800 tabular-nums" x-text="ctlRes.stats.students"></p><p class="text-[10px] font-black text-slate-400">طالب</p></div>
+          <div class="card p-2.5"><p class="text-xl font-black text-indigo-600 tabular-nums" x-text="ctlRes.subs.length"></p><p class="text-[10px] font-black text-slate-400">مادة</p></div>
+          <div class="card p-2.5"><p class="text-xl font-black text-violet-600 tabular-nums" x-text="ctlRes.stats.avg + '%'"></p><p class="text-[10px] font-black text-slate-400">المتوسط</p></div>
+          <button @click="ctlGo('fail')" class="card p-2.5"><p class="text-xl font-black text-rose-600 tabular-nums" x-text="ctlRes.stats.fail"></p><p class="text-[10px] font-black text-slate-400" x-text="ctlRes.badLabel"></p></button>
         </div>
-        <div class="card p-4 space-y-3" x-show="ctlData.stats.withRes">
+        <div class="card p-4 space-y-3" x-show="ctlRes.ranked.length">
           <p class="font-black text-sm"><i class="fa-solid fa-ranking-star text-violet-500 ml-1"></i> توزيع التقديرات</p>
-          <div class="flex h-4 rounded-full overflow-hidden bg-slate-100">
-            <template x-for="d in ctlDistBar" :key="d.g"><div :style="'width:' + d.w + '%;background:' + d.c" :title="d.g + ': ' + d.n"></div></template>
-          </div>
-          <div class="grid grid-cols-5 gap-1 text-center">
-            <template x-for="d in ctlDistBar" :key="d.g"><div class="rounded-xl py-1.5" :style="gradeTone(d.g)"><p class="text-base font-black tabular-nums" x-text="d.n"></p><p class="text-[9px] font-black" x-text="d.g"></p></div></template>
-          </div>
+          <div class="flex h-4 rounded-full overflow-hidden bg-slate-100"><template x-for="d in ctlDistBar" :key="d.g"><div :style="'width:' + d.w + '%;background:' + d.c" :title="d.g + ': ' + d.n"></div></template></div>
+          <div class="grid grid-cols-5 gap-1 text-center"><template x-for="d in ctlDistBar" :key="d.g"><div class="rounded-xl py-1.5" :style="gradeTone(d.g)"><p class="text-base font-black tabular-nums" x-text="d.n"></p><p class="text-[9px] font-black" x-text="d.g"></p></div></template></div>
         </div>
-        <div class="card p-4 space-y-2" x-show="ctlData.ranked.length">
-          <div class="flex items-center"><p class="font-black text-sm flex-1"><i class="fa-solid fa-trophy text-amber-500 ml-1"></i> الأوائل</p><button @click="ctl.view = 'top'" class="text-xs font-black text-indigo-600">الكل</button></div>
-          <template x-for="r in ctlData.ranked.slice(0, 5)" :key="r.id">
-            <div class="flex items-center gap-3 p-2 rounded-2xl" :class="r.rank <= 3 ? 'bg-amber-50' : 'bg-slate-50'">
-              <div class="w-9 h-9 rounded-full flex items-center justify-center font-black text-sm shrink-0" :class="r.rank <= 3 ? 'bg-amber-400 text-white' : 'bg-white text-slate-500'" x-text="medal(r.rank) || r.rank"></div>
-              <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="r.name"></p><p class="text-[10px] font-bold text-slate-500" x-text="r.className + ' — ' + r.total + ' / ' + r.max"></p></div>
-              <span class="chip font-black" :style="gradeTone(r.grade)" x-text="r.pct + '%'"></span>
-            </div>
-          </template>
-        </div>
-        <div class="card p-4 space-y-2" x-show="ctlData.stats.byClass.length > 1">
-          <p class="font-black text-sm"><i class="fa-solid fa-school text-indigo-500 ml-1"></i> نسبة النجاح حسب الفصل</p>
-          <template x-for="c in ctlData.stats.byClass" :key="c.id">
-            <div class="flex items-center gap-2 text-xs font-bold">
-              <span class="w-14 truncate font-black" x-text="c.name"></span>
-              <div class="flex-1 h-3 bg-slate-100 rounded-full overflow-hidden"><div class="h-full rounded-full bg-gradient-to-l from-emerald-400 to-teal-600" :style="'width:' + c.rate + '%'"></div></div>
-              <span class="w-10 text-left tabular-nums font-black text-emerald-700" x-text="c.rate + '%'"></span>
-              <span class="w-14 text-left tabular-nums text-slate-400" x-text="'م ' + c.avg"></span>
-            </div>
-          </template>
-        </div>
-        <div class="card p-4 space-y-2" x-show="ctlData.stats.bySubject.length">
-          <p class="font-black text-sm"><i class="fa-solid fa-book-open text-sky-500 ml-1"></i> المواد (المتوسط ونسبة النجاح)</p>
-          <template x-for="x in ctlData.stats.bySubject" :key="x.id">
+        <div class="card p-4 space-y-2" x-show="ctlRes.stats.bySubject.length">
+          <p class="font-black text-sm"><i class="fa-solid fa-book-open text-sky-500 ml-1"></i> المواد (الرصد والمتوسط)</p>
+          <template x-for="x in ctlRes.stats.bySubject" :key="x.id">
             <div class="flex items-center gap-2 text-xs font-bold">
               <span class="w-20 truncate font-black" x-text="x.name"></span>
-              <div class="flex-1 h-3 bg-slate-100 rounded-full overflow-hidden"><div class="h-full rounded-full" :class="x.avg >= 65 ? 'bg-gradient-to-l from-indigo-400 to-indigo-600' : (x.avg >= 50 ? 'bg-gradient-to-l from-amber-300 to-amber-500' : 'bg-gradient-to-l from-rose-400 to-rose-600')" :style="'width:' + x.avg + '%'"></div></div>
-              <span class="w-10 text-left tabular-nums" x-text="x.avg + '%'"></span>
-              <span class="w-12 text-left tabular-nums" :class="x.fails ? 'text-rose-600' : 'text-emerald-700'" x-text="x.fails ? x.fails + ' راسب' : '✓'"></span>
+              <div class="flex-1 h-3 bg-slate-100 rounded-full overflow-hidden"><div class="h-full rounded-full" :class="x.entered < x.n ? 'bg-amber-400' : (x.avg >= 65 ? 'bg-indigo-500' : (x.avg >= 50 ? 'bg-amber-500' : 'bg-rose-500'))" :style="'width:' + (x.entered < x.n ? x.entered / x.n * 100 : x.avg) + '%'"></div></div>
+              <span class="w-16 text-left tabular-nums" x-text="x.entered < x.n ? 'رُصد ' + x.entered + '/' + x.n : x.avg + '%'"></span>
             </div>
           </template>
         </div>
-        <div class="card p-4 space-y-2" x-show="ctlData.stats.incomplete">
-          <div class="flex items-center"><p class="font-black text-sm flex-1"><i class="fa-solid fa-triangle-exclamation text-amber-500 ml-1"></i> رصد غير مكتمل</p><span class="chip bg-amber-50 text-amber-700" x-text="ctlData.stats.incomplete + ' امتحان'"></span></div>
-          <template x-for="e in ctlData.exams.filter(x => x.pct < 100).slice(0, 8)" :key="e.x.ID">
-            <button @click="openScores(e.x)" class="w-full flex items-center gap-2 p-2 rounded-2xl bg-slate-50 text-right">
-              <div class="flex-1 min-w-0"><p class="font-black text-xs truncate" x-text="e.name"></p><p class="text-[10px] font-bold text-slate-500" x-text="e.sub + ' — ' + e.cls"></p>
-                <div class="h-1.5 bg-slate-200 rounded-full overflow-hidden mt-1"><div class="h-full bg-amber-500" :style="'width:' + e.pct + '%'"></div></div></div>
-              <span class="text-[11px] font-black text-amber-700 tabular-nums" x-text="e.entered + '/' + e.students"></span>
-              <i class="fa-solid fa-pen-to-square text-indigo-500"></i>
+        <div class="card p-4 space-y-2">
+          <p class="font-black text-sm"><i class="fa-solid fa-layer-group text-indigo-500 ml-1"></i> <span x-text="'كل الصفوف — ' + ctlSessionName()"></span></p>
+          <template x-for="o in ctlOverview" :key="o.g">
+            <button @click="ctlSetGrade(o.g)" class="w-full flex items-center gap-3 p-2.5 rounded-2xl text-right border-2" :class="o.g === cg ? 'border-indigo-300 bg-indigo-50/60' : 'border-transparent bg-slate-50'">
+              <div class="flex-1 min-w-0">
+                <p class="font-black text-sm" x-text="o.g"></p>
+                <p class="text-[10px] font-bold text-slate-500" x-text="o.n + ' طالب • ' + o.subs + ' مادة • ' + (o.seated ? o.seated + ' برقم جلوس' : 'بدون أرقام جلوس') + (o.seated && o.unseated ? ' • ' + o.unseated + ' جديد' : '')"></p>
+                <div class="h-1.5 bg-slate-200 rounded-full overflow-hidden mt-1"><div class="h-full" :class="o.entry >= 100 ? 'bg-emerald-500' : 'bg-amber-500'" :style="'width:' + o.entry + '%'"></div></div>
+              </div>
+              <div class="text-left shrink-0">
+                <p class="text-xs font-black tabular-nums" :class="o.done ? 'text-emerald-700' : 'text-amber-600'" x-text="o.done ? 'نجاح ' + o.rate + '%' : 'رصد ' + o.entry + '%'"></p>
+                <span x-show="o.locked" class="text-[10px] font-black text-emerald-700"><i class="fa-solid fa-lock"></i> معتمدة</span>
+              </div>
             </button>
           </template>
         </div>
-        <p x-show="!ctlData.stats.examCount" class="card p-6 text-center text-sm font-bold text-slate-400">لا توجد امتحانات في هذا النطاق. أنشئ امتحاناً وارصد الدرجات من «الرصد».</p>
       </div>
 
-      <!-- شيت النتيجة -->
-      <div x-show="ctl.view === 'sheet'" class="space-y-3" id="ctlSheet">
+      <!-- 1) المواد والدرجات وجدول الامتحانات -->
+      <div x-show="isStaff && ctl.view === 'setup' && grades.length" class="space-y-3" id="ctlSetup">
+        <template x-if="ctlSetup">
+          <div class="space-y-3">
+            <div class="card p-4 space-y-2">
+              <p class="font-black text-sm"><i class="fa-solid fa-sliders text-indigo-500 ml-1"></i> <span x-text="'مواد ' + ctlSessionName(ctlSetup.session) + ' — ' + ctlSetup.grade"></span></p>
+              <p x-show="ctl.session === 'second'" class="text-[11px] font-bold text-amber-700 bg-amber-50 p-2 rounded-xl">الدور الثاني يستخدم مواد ودرجات امتحان آخر العام (تعدّلها هنا).</p>
+              <p class="text-[11px] font-bold text-slate-500">اختر المواد، والنهاية العظمى والصغرى لكل مادة، وهل تضاف للمجموع (مثل الدين والكمبيوتر لا تضاف ويلزم النجاح فيها)، وتاريخ ووقت الامتحان لجدول الامتحانات.</p>
+              <div class="flex gap-2 text-[11px] font-black"><button @click="ctlSetupAll(true)" class="chip bg-slate-100 text-slate-600">تحديد الكل</button><button @click="ctlSetupAll(false)" class="chip bg-slate-100 text-slate-600">إلغاء الكل</button></div>
+              <label x-show="ctlSetup.session === 'final'" class="flex items-center gap-2 text-xs font-black p-2 rounded-xl bg-violet-50 text-violet-800"><input type="checkbox" x-model="ctlSetup.combine" class="w-5 h-5"> نتيجة آخر العام = مجموع درجات نصف العام + آخر العام في كل مادة</label>
+            </div>
+            <template x-for="(x, i) in ctlSetup.list" :key="x.id">
+              <div class="card p-3 space-y-2" :class="x.on ? '' : 'opacity-60'">
+                <div class="flex items-center gap-2">
+                  <input type="checkbox" x-model="x.on" class="w-5 h-5 shrink-0">
+                  <p class="font-black text-sm flex-1 truncate" x-text="x.name"></p>
+                  <label x-show="x.on" class="flex items-center gap-1 text-[11px] font-black" :class="x.total ? 'text-indigo-700' : 'text-amber-700'"><input type="checkbox" x-model="x.total" class="w-4 h-4"> <span x-text="x.total ? 'تضاف للمجموع' : 'لا تضاف'"></span></label>
+                  <button x-show="x.on" @click="ctlSetupMove(i, -1)" class="text-slate-400 px-1"><i class="fa-solid fa-chevron-up"></i></button>
+                  <button x-show="x.on" @click="ctlSetupMove(i, 1)" class="text-slate-400 px-1"><i class="fa-solid fa-chevron-down"></i></button>
+                </div>
+                <div x-show="x.on" class="grid grid-cols-4 gap-2">
+                  <div><label class="lbl">العظمى</label><input type="number" min="1" x-model="x.max" class="inp inp-sm text-center" :data-max="x.name"></div>
+                  <div><label class="lbl">الصغرى</label><input type="number" min="0" x-model="x.pass" class="inp inp-sm text-center" :class="num(x.pass) > num(x.max) ? 'border-rose-400' : ''"></div>
+                  <div><label class="lbl">التاريخ</label><input type="date" x-model="x.date" class="inp inp-sm px-1"></div>
+                  <div><label class="lbl">الوقت</label><input type="text" x-model="x.time" placeholder="9 - 11" class="inp inp-sm"></div>
+                </div>
+              </div>
+            </template>
+            <p x-show="!ctlSetup.list.length" class="card p-6 text-center text-sm font-bold text-slate-400">أضف المواد أولاً من الإدارة ← المواد</p>
+            <div class="sticky bottom-20 z-10 flex gap-2">
+              <button @click="ctlSetupSave()" :disabled="!!ctlCfg.locked" class="flex-1 btn btn-p shadow-lg disabled:opacity-50" id="ctlSetupSave"><i class="fa-solid fa-floppy-disk ml-1"></i> <span x-text="'حفظ (' + ctlSetup.list.filter(x => x.on).length + ' مادة)'"></span></button>
+              <button @click="ctlSetupCopyAll()" class="btn bg-white border text-xs shadow-lg" title="نفس المواد والدرجات للصفوف التي لم تُعد"><i class="fa-solid fa-copy ml-1"></i>لكل الصفوف</button>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <!-- 2) اللجان وأرقام الجلوس -->
+      <div x-show="isStaff && ctl.view === 'seats' && grades.length" class="space-y-3" id="ctlSeats">
+        <div class="card p-4 space-y-3">
+          <p class="font-black text-sm"><i class="fa-solid fa-chair text-indigo-500 ml-1"></i> <span x-text="'توزيع أرقام الجلوس واللجان — ' + cg"></span></p>
+          <div class="grid grid-cols-3 gap-2">
+            <div><label class="lbl">أول رقم جلوس</label><input type="number" min="1" x-model="seatF.start" class="inp inp-sm text-center" data-seat="start"></div>
+            <div><label class="lbl">طلاب اللجنة</label><input type="number" min="1" x-model="seatF.size" class="inp inp-sm text-center" data-seat="size"></div>
+            <div><label class="lbl">أول رقم لجنة</label><input type="number" min="1" x-model="seatF.committeeStart" class="inp inp-sm text-center" data-seat="com"></div>
+          </div>
+          <div><p class="lbl">نوع اللجان</p>
+            <div class="seg text-xs" id="seatGender"><button :class="seatF.gender === 'mixed' && 'on'" @click="seatF.gender = 'mixed'">مشتركة</button><button :class="seatF.gender === 'separate' && 'on'" @click="seatF.gender = 'separate'">بنين وبنات منفصلة</button></div></div>
+          <div><p class="lbl">ترتيب أرقام الجلوس</p>
+            <div class="seg text-xs"><button :class="seatF.order === 'name' && 'on'" @click="seatF.order = 'name'">أبجدي على الصف</button><button :class="seatF.order === 'class' && 'on'" @click="seatF.order = 'class'">حسب الفصل ثم الاسم</button></div></div>
+          <p class="text-xs font-bold text-slate-600" x-text="ctlSeatPreview.n ? 'المعاينة: ' + ctlSeatPreview.n + ' طالب في ' + ctlSeatPreview.coms + ' لجنة — من ' + seatF.start + ' إلى ' + (num(seatF.start) + ctlSeatPreview.n - 1) : 'لا يوجد طلاب'"></p>
+          <div class="flex gap-2 flex-wrap">
+            <button @click="ctlSeatRun()" :disabled="!!ctlCfg.locked" class="flex-1 btn btn-p text-xs disabled:opacity-50" id="ctlSeatRun"><i class="fa-solid fa-shuffle ml-1"></i> <span x-text="ctlRes.stats.seated ? 'إعادة التوزيع' : 'توزيع أرقام الجلوس'"></span></button>
+            <button x-show="ctlRes.stats.seated && ctlRes.stats.unseated" @click="ctlSeatAddNew()" class="flex-1 btn bg-amber-500 text-white text-xs" id="ctlSeatNew"><i class="fa-solid fa-user-plus ml-1"></i> <span x-text="'إضافة الجدد (' + ctlRes.stats.unseated + ')'"></span></button>
+            <button x-show="ctlRes.stats.seated && !ctlCfg.locked" @click="ctlClearSeats()" class="btn bg-rose-50 text-rose-600 text-xs"><i class="fa-solid fa-trash"></i></button>
+          </div>
+          <p x-show="ctlRes.stats.seated && ctlRes.stats.unseated" class="text-[11px] font-bold text-amber-700" x-text="ctlRes.stats.unseated + ' طالب جديد بدون رقم جلوس — «إضافة الجدد» يعطيهم أرقاماً بعد آخر رقم بدون تغيير أرقام الباقين'"></p>
+        </div>
+        <div x-show="ctlCommittees.length" class="card p-4 space-y-2">
+          <div class="flex items-center gap-2"><p class="font-black text-sm flex-1"><i class="fa-solid fa-door-open text-indigo-500 ml-1"></i> <span x-text="ctlCommittees.length + ' لجنة'"></span></p>
+            <button @click="ctlSaveRooms()" class="chip bg-indigo-600 text-white"><i class="fa-solid fa-floppy-disk ml-1"></i>حفظ الأماكن</button></div>
+          <template x-for="c in ctlCommittees" :key="c.no">
+            <div class="flex items-center gap-2 text-xs font-bold">
+              <span class="chip bg-indigo-600 text-white shrink-0" x-text="'لجنة ' + c.no"></span>
+              <span x-show="c.type !== 'مشتركة'" class="chip shrink-0" :class="c.type === 'بنين' ? 'bg-sky-100 text-sky-700' : c.type === 'بنات' ? 'bg-pink-100 text-pink-700' : 'bg-amber-100 text-amber-700'" x-text="c.type"></span>
+              <span class="shrink-0 tabular-nums text-slate-500" x-text="c.from + '–' + c.to + ' (' + c.list.length + ')'"></span>
+              <input type="text" x-model="rooms[c.no]" placeholder="المكان" class="inp inp-sm flex-1 min-w-0">
+            </div>
+          </template>
+        </div>
+        <div x-show="ctlCommittees.length" class="grid grid-cols-2 gap-2">
+          <button @click="ctlExport('committees', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> كشوف اللجان</button>
+          <button @click="ctlSeatCards()" class="btn btn-s text-xs"><i class="fa-solid fa-id-badge ml-1"></i> ملصقات الجلوس</button>
+          <button @click="ctlExport('seats', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-hashtag ml-1"></i> أرقام الجلوس للفصول</button>
+          <button @click="ctlExport('comSummary', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-door-open ml-1"></i> بيان اللجان</button>
+        </div>
+      </div>
+
+      <!-- 3) الرصد -->
+      <div x-show="isStaff && ctl.view === 'entry' && grades.length" class="space-y-3" id="ctlEntry">
+        <div x-show="!ctlSubjects.length" class="card p-6 text-center space-y-2"><p class="text-sm font-bold text-slate-500">لم تُعد مواد هذا الامتحان بعد</p><button @click="ctlGo('setup')" class="btn btn-p text-xs">إعداد المواد والدرجات</button></div>
+        <template x-if="ctlSubjects.length">
+          <div class="space-y-3">
+            <div class="card p-3 space-y-2">
+              <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                <template x-for="p in ctlSubjectProgress" :key="p.id">
+                  <button @click="ctl.subject = p.id; ctl.limit = 120" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-black border" :class="ctl.subject === p.id ? 'bg-indigo-600 text-white border-indigo-600' : (p.done >= p.n && p.n ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-white text-slate-600 border-slate-200')">
+                    <span x-text="p.name"></span> <span class="opacity-75 tabular-nums" x-text="p.done + '/' + p.n"></span>
+                  </button>
+                </template>
+              </div>
+              <div class="flex gap-2">
+                <input type="search" x-model="ctl.q" placeholder="رقم الجلوس أو الاسم" class="inp inp-sm flex-1">
+                <select x-model="ctl.cls" class="inp inp-sm w-28"><option value="">كل الفصول</option><template x-for="c in classes.filter(c => c.Grade === cg)" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <button @click="ctlEntryTemplate()" class="btn bg-white border text-xs" id="ctlXlsDown"><i class="fa-solid fa-file-excel ml-1 text-emerald-600"></i> تنزيل شيت الرصد</button>
+                <label class="btn bg-emerald-600 text-white text-xs flex items-center justify-center cursor-pointer"><i class="fa-solid fa-upload ml-1"></i> رفع شيت Excel<input type="file" accept=".xlsx,.xls,.ods,.csv" @change="ctlEntryUpload($event)" class="hidden" id="ctlXlsUp"></label>
+              </div>
+              <p class="text-[10px] font-bold text-slate-400">الشيت فيه كل المواد بأرقام الجلوس: املأه (رقم أو «غ» للغائب) ثم ارفعه، راجع الدرجات ثم احفظ.</p>
+              <div x-show="ctl.upload" class="text-[11px] font-bold p-2 rounded-xl" :class="ctl.upload && (ctl.upload.bad.length || ctl.upload.unknown) ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'">
+                <p x-text="ctl.upload ? 'من ' + ctl.upload.file + ': ' + ctl.upload.filled + ' درجة' + (ctl.upload.unknown ? ' — ' + ctl.upload.unknown + ' صف لم يُعرف طالبه' : '') : ''"></p>
+                <template x-for="b in (ctl.upload ? ctl.upload.bad.slice(0, 8) : [])" :key="b"><p class="text-rose-700" x-text="'✗ ' + b"></p></template>
+              </div>
+              <p x-show="ctlCfg.locked" class="text-[11px] font-black text-emerald-700 bg-emerald-50 p-2 rounded-xl"><i class="fa-solid fa-lock ml-1"></i> النتيجة معتمدة — الرصد مغلق</p>
+            </div>
+            <div class="card divide-y" id="ctlEntryList">
+              <template x-for="r in ctlEntryRows.slice(0, ctl.limit)" :key="r.id">
+                <div class="flex items-center gap-2 p-2">
+                  <span class="w-14 text-center font-black text-indigo-700 tabular-nums text-sm shrink-0" x-text="r.seat || '—'"></span>
+                  <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="r.name"></p><p class="text-[10px] font-bold text-slate-400" x-text="r.className + (ctl.session === 'second' && r.cells[ctl.subject] ? ' — آخر العام: ' + (r.cells[ctl.subject] || {}).before + '/' + (r.cells[ctl.subject] || {}).beforeMax : '')"></p></div>
+                  <input type="text" inputmode="decimal" :value="(entry.map[ctl.subject] || {})[r.id]" @input="entry.map[ctl.subject] && ((entry.map[ctl.subject] || {})[r.id] = $event.target.value)" :disabled="!!ctlCfg.locked" class="w-16 inp inp-sm text-center font-black tabular-nums" :data-sid="r.id"
+                    :class="ctlBad(ctl.subject, (entry.map[ctl.subject] || {})[r.id]) ? 'border-rose-500 bg-rose-50 text-rose-700' : (String((entry.map[ctl.subject] || {})[r.id]) !== (entry.base[ctl.subject] || {})[r.id] ? 'border-amber-400 bg-amber-50' : '')">
+                  <button @click="ctlAbsent(r.id)" :disabled="!!ctlCfg.locked" class="w-9 h-9 rounded-xl font-black text-sm shrink-0" :class="(entry.map[ctl.subject] || {})[r.id] === 'غ' ? 'bg-rose-500 text-white' : 'bg-slate-100 text-slate-400'">غ</button>
+                </div>
+              </template>
+              <p x-show="!ctlEntryRows.length" class="text-center text-slate-400 font-bold py-8 text-sm">لا يوجد طلاب</p>
+            </div>
+            <button x-show="ctlEntryRows.length > ctl.limit" @click="ctl.limit += 200" class="w-full btn btn-s">عرض المزيد</button>
+            <div class="sticky bottom-20 z-10">
+              <button @click="ctlEntrySave()" :disabled="!!ctlCfg.locked || !ctlChanges.n" class="w-full btn btn-p shadow-lg disabled:opacity-50" id="ctlEntrySave">
+                <i class="fa-solid fa-floppy-disk ml-1"></i> <span x-text="ctlChanges.n ? 'حفظ ' + ctlChanges.n + ' درجة' + (ctlChanges.bad ? ' (' + ctlChanges.bad + ' خطأ)' : '') : (ctlChanges.bad ? ctlChanges.bad + ' درجة غير صحيحة' : 'لا توجد تعديلات')"></span>
+              </button>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <!-- 4) النتيجة -->
+      <div x-show="isStaff && ctl.view === 'result' && grades.length" class="space-y-3" id="ctlResult">
         <div class="card p-3 space-y-2">
+          <div class="grid grid-cols-4 gap-2 text-center text-[11px] font-black">
+            <div class="rounded-xl bg-slate-50 py-1.5"><p class="text-base tabular-nums" x-text="ctlRes.stats.done + '/' + ctlRes.stats.students"></p>اكتملت</div>
+            <div class="rounded-xl bg-emerald-50 text-emerald-700 py-1.5"><p class="text-base tabular-nums" x-text="ctlRes.stats.pass"></p><span x-text="ctlRes.okLabel"></span></div>
+            <div class="rounded-xl bg-rose-50 text-rose-700 py-1.5"><p class="text-base tabular-nums" x-text="ctlRes.stats.fail"></p><span x-text="ctlRes.badLabel"></span></div>
+            <div class="rounded-xl bg-indigo-50 text-indigo-700 py-1.5"><p class="text-base tabular-nums" x-text="ctlRes.stats.rate + '%'"></p>النجاح</div>
+          </div>
           <div class="flex gap-2">
-            <input type="search" x-model="ctl.q" placeholder="بحث بالاسم أو الكود" class="inp inp-sm flex-1">
-            <select x-model="ctl.sort" class="inp inp-sm w-28"><option value="rank">بالترتيب</option><option value="name">أبجدي</option><option value="class">بالفصل</option></select>
+            <input type="search" x-model="ctl.q" placeholder="بحث بالاسم أو رقم الجلوس" class="inp inp-sm flex-1">
+            <select x-model="ctl.sort" class="inp inp-sm w-24"><option value="seat">بالجلوس</option><option value="rank">بالترتيب</option><option value="name">أبجدي</option><option value="class">بالفصل</option></select>
+            <select x-model="ctl.cls" class="inp inp-sm w-24"><option value="">كل الفصول</option><template x-for="c in classes.filter(c => c.Grade === cg)" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
           </div>
           <div class="grid grid-cols-3 gap-2">
-            <button @click="ctlExport('sheet', 'xlsx')" class="btn text-xs bg-emerald-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'sheet:xlsx' ? 'fa-spinner fa-spin' : 'fa-file-excel'"></i> Excel</button>
-            <button @click="ctlExport('sheet', 'pdf')" class="btn text-xs bg-rose-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'sheet:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i> PDF</button>
-            <button @click="ctlExport('sheet', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة</button>
+            <button @click="ctlExport('result', 'xlsx')" class="btn text-xs bg-emerald-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'result:xlsx' ? 'fa-spinner fa-spin' : 'fa-file-excel'"></i> Excel</button>
+            <button @click="ctlExport('result', 'pdf')" class="btn text-xs bg-rose-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'result:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i> PDF</button>
+            <button @click="ctlExport('result', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة</button>
+          </div>
+          <div x-show="isAdmin" class="pt-1">
+            <button x-show="!ctlCfg.locked" @click="ctlLock(true)" :disabled="!ctlRes.stats.done" class="w-full btn bg-emerald-600 text-white text-xs disabled:opacity-50" id="ctlLock"><i class="fa-solid fa-lock ml-1"></i> اعتماد النتيجة (يغلق الرصد)</button>
+            <button x-show="ctlCfg.locked" @click="ctlLock(false)" class="w-full btn bg-white border text-xs"><i class="fa-solid fa-lock-open ml-1"></i> <span x-text="'معتمدة بتاريخ ' + ctlCfg.locked + ' — إلغاء الاعتماد'"></span></button>
           </div>
         </div>
         <div class="card overflow-hidden">
@@ -841,41 +978,45 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <table class="w-full text-xs text-center border-separate border-spacing-0">
               <thead class="sticky top-0 z-10">
                 <tr class="bg-indigo-950 text-white">
-                  <th class="p-2 sticky right-0 bg-indigo-950">#</th><th class="p-2 text-right sticky right-8 bg-indigo-950 min-w-[9rem]">الطالب</th>
-                  <template x-for="sb in ctlData.subjects" :key="sb.id"><th class="p-2 whitespace-nowrap"><span x-text="sb.name"></span><span class="block text-[9px] text-indigo-300" x-text="sb.max ? 'من ' + sb.max : ''"></span></th></template>
-                  <th class="p-2">المجموع</th><th class="p-2">%</th><th class="p-2">التقدير</th><th class="p-2">الحالة</th>
+                  <th class="p-2 sticky right-0 bg-indigo-950">الجلوس</th><th class="p-2 text-right sticky right-12 bg-indigo-950 min-w-[9rem]">الطالب</th>
+                  <template x-for="sb in (ctl.session === 'second' ? [] : ctlRes.subs)" :key="sb.id"><th class="p-2 whitespace-nowrap"><span x-text="sb.name + (sb.total ? '' : ' *')"></span><span class="block text-[9px] text-indigo-300" x-text="'من ' + ((ctlRes.rows.find(r => r.cells[sb.id]) || {cells: {[sb.id]: sb}}).cells[sb.id].max)"></span></th></template>
+                  <th x-show="ctl.session === 'second'" class="p-2">مواد الدور الثاني</th>
+                  <th class="p-2">المجموع</th><th class="p-2">%</th><th class="p-2">التقدير</th><th class="p-2">الترتيب</th><th class="p-2">الحالة</th>
                 </tr>
               </thead>
               <tbody>
                 <template x-for="(r, i) in ctlRows.slice(0, ctl.limit)" :key="r.id">
                   <tr :class="i % 2 ? 'bg-violet-50/60' : 'bg-white'">
-                    <td class="p-2 font-black sticky right-0" :class="[i % 2 ? 'bg-violet-50' : 'bg-white', r.rank && r.rank <= 3 ? 'text-amber-600' : 'text-slate-400']" x-text="r.rank ? (medal(r.rank) || r.rank) : '—'"></td>
-                    <td class="p-2 text-right sticky right-8" :class="i % 2 ? 'bg-violet-50' : 'bg-white'"><button @click="openProfile(r.s)" class="font-black text-slate-800 whitespace-nowrap" x-text="r.name"></button><span class="block text-[10px] font-bold text-slate-400" x-text="r.className + ' • ' + r.code"></span></td>
-                    <template x-for="sb in ctlData.subjects" :key="sb.id">
-                      <td class="p-2 font-bold tabular-nums" :class="r.cells[sb.id] && r.cells[sb.id].fail ? 'text-rose-700 bg-rose-50' : 'text-slate-700'" x-text="r.cells[sb.id] ? (r.cells[sb.id].absent && !r.cells[sb.id].score ? 'غ' : r.cells[sb.id].score) : '—'"></td>
+                    <td class="p-2 font-black sticky right-0 text-indigo-700 tabular-nums" :class="i % 2 ? 'bg-violet-50' : 'bg-white'" x-text="r.seat || '—'"></td>
+                    <td class="p-2 text-right sticky right-12" :class="i % 2 ? 'bg-violet-50' : 'bg-white'"><button @click="openProfile(r.s)" class="font-black text-slate-800 whitespace-nowrap" x-text="r.name"></button><span class="block text-[10px] font-bold text-slate-400" x-text="r.className"></span></td>
+                    <template x-for="sb in (ctl.session === 'second' ? [] : ctlRes.subs)" :key="sb.id">
+                      <td class="p-2 font-bold tabular-nums" :class="r.cells[sb.id] && r.cells[sb.id].fail ? 'text-rose-700 bg-rose-50' : (r.cells[sb.id] && r.cells[sb.id].missing ? 'text-amber-500' : 'text-slate-700')" x-text="ctlCellText(r.cells[sb.id]) || '…'"></td>
                     </template>
+                    <td x-show="ctl.session === 'second'" class="p-2 text-right font-bold whitespace-nowrap" x-text="r.subs.map(id => subjectName(id) + ': ' + (ctlCellText(r.cells[id]) || '…')).join(' ، ')"></td>
                     <td class="p-2 font-bold tabular-nums whitespace-nowrap" x-text="r.max ? r.total + '/' + r.max : '—'"></td>
                     <td class="p-2 font-black tabular-nums text-indigo-700" x-text="r.pct === null ? '—' : r.pct"></td>
                     <td class="p-2"><span x-show="r.grade" class="px-2 py-0.5 rounded-full font-black whitespace-nowrap" :style="gradeTone(r.grade)" x-text="r.grade"></span></td>
-                    <td class="p-2"><span class="px-2 py-0.5 rounded-full font-black whitespace-nowrap" :class="r.status === 'ناجح' ? 'bg-emerald-100 text-emerald-700' : (r.status === 'دور ثان' ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-400')" x-text="r.status + (r.fails ? ' (' + r.fails + ')' : '')"></span></td>
+                    <td class="p-2 font-black" :class="r.rank && r.rank <= 3 ? 'text-amber-600' : 'text-slate-400'" x-text="r.rank ? (medal(r.rank) || r.rank) : '—'"></td>
+                    <td class="p-2"><span class="px-2 py-0.5 rounded-full font-black whitespace-nowrap" :class="ctlStatusClass(r.status)" x-text="r.status"></span></td>
                   </tr>
                 </template>
               </tbody>
             </table>
           </div>
-          <p x-show="!ctlRows.length" class="text-center text-slate-400 font-bold py-8 text-sm">لا يوجد طلاب</p>
+          <p x-show="!ctlRows.length" class="text-center text-slate-400 font-bold py-8 text-sm" x-text="ctl.session === 'second' ? 'لا يوجد طلاب دور ثان (أو لم تكتمل نتيجة آخر العام)' : 'لا يوجد طلاب'"></p>
         </div>
-        <button x-show="ctlRows.length > ctl.limit" @click="ctl.limit += 120" class="w-full btn btn-s" x-text="'عرض المزيد (' + (ctlRows.length - ctl.limit) + ')'"></button>
+        <button x-show="ctlRows.length > ctl.limit" @click="ctl.limit += 200" class="w-full btn btn-s" x-text="'عرض المزيد (' + (ctlRows.length - ctl.limit) + ')'"></button>
       </div>
 
       <!-- الأوائل -->
-      <div x-show="ctl.view === 'top'" class="space-y-3" id="ctlTop">
+      <div x-show="isStaff && ctl.view === 'top' && grades.length" class="space-y-3" id="ctlTop">
         <div class="card p-3 space-y-2">
-          <div class="flex items-center gap-2"><label class="text-xs font-black text-slate-500">عدد الأوائل</label><input type="number" min="1" x-model="ctl.topN" class="inp inp-sm w-20 text-center"><p class="flex-1 text-[11px] font-bold text-slate-400 text-left" x-text="ctlScopeName"></p></div>
-          <div class="grid grid-cols-3 gap-2">
-            <button @click="ctlExport('top', 'xlsx')" class="btn text-xs bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i> Excel</button>
-            <button @click="ctlExport('top', 'pdf')" class="btn text-xs bg-rose-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'top:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i> PDF</button>
-            <button @click="ctlExport('top', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة</button>
+          <div class="flex items-center gap-2"><label class="text-xs font-black text-slate-500">عدد الأوائل</label><input type="number" min="1" x-model="ctl.topN" class="inp inp-sm w-20 text-center"><p class="flex-1 text-[11px] font-bold text-slate-400" x-text="ctlTitle"></p></div>
+          <div class="grid grid-cols-4 gap-2">
+            <button @click="ctlExport('top', 'xlsx')" class="btn text-xs bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
+            <button @click="ctlExport('top', 'pdf')" class="btn text-xs bg-rose-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'top:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i>PDF</button>
+            <button @click="ctlExport('top', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i>طباعة</button>
+            <button @click="ctlCerts('honor')" class="btn bg-amber-500 text-white text-xs"><i class="fa-solid fa-award ml-1"></i>شهادات</button>
           </div>
         </div>
         <div class="grid grid-cols-3 gap-2 items-end" x-show="ctlTop.length >= 3">
@@ -891,40 +1032,72 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <template x-for="r in ctlTop" :key="r.id">
           <div class="card p-3 flex items-center gap-3">
             <div class="w-10 h-10 rounded-2xl flex items-center justify-center font-black shrink-0" :class="r.rank <= 3 ? 'bg-amber-100 text-amber-700 text-lg' : 'bg-indigo-50 text-indigo-700'" x-text="medal(r.rank) || r.rank"></div>
-            <div class="flex-1 min-w-0"><button @click="openProfile(r.s)" class="font-black text-sm truncate block max-w-full text-right" x-text="r.name"></button><p class="text-[11px] font-bold text-slate-500" x-text="r.className + ' — ' + r.total + ' / ' + r.max"></p></div>
+            <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="r.name"></p><p class="text-[11px] font-bold text-slate-500" x-text="r.className + ' — جلوس ' + (r.seat || '—') + ' — ' + r.total + ' / ' + r.max"></p></div>
             <div class="text-left"><p class="font-black text-indigo-700 tabular-nums" x-text="r.pct + '%'"></p><span class="text-[10px] font-black px-2 rounded-full" :style="gradeTone(r.grade)" x-text="r.grade"></span></div>
           </div>
         </template>
-        <p x-show="!ctlTop.length" class="card p-6 text-center text-sm font-bold text-slate-400">لا توجد نتائج بعد</p>
+        <p x-show="!ctlTop.length" class="card p-6 text-center text-sm font-bold text-slate-400">لا توجد نتائج مكتملة بعد</p>
       </div>
 
-      <!-- الدور الثاني -->
-      <div x-show="ctl.view === 'fail'" class="space-y-3" id="ctlFail">
+      <!-- الراسبون / الدور الثاني -->
+      <div x-show="isStaff && ctl.view === 'fail' && grades.length" class="space-y-3" id="ctlFail">
         <div class="card p-3 space-y-2">
           <div class="flex gap-2 items-center">
-            <select x-model="ctl.failSub" class="inp inp-sm flex-1"><option value="">كل المواد</option><template x-for="sb in ctlData.subjects" :key="sb.id"><option :value="sb.id" x-text="sb.name"></option></template></select>
+            <select x-model="ctl.failSub" class="inp inp-sm flex-1"><option value="">كل المواد</option><template x-for="sb in ctlRes.subs" :key="sb.id"><option :value="sb.id" x-text="sb.name"></option></template></select>
             <span class="chip bg-rose-50 text-rose-700" x-text="ctlFailStudents + ' طالب • ' + ctlFails.length + ' مادة'"></span>
           </div>
-          <div class="grid grid-cols-3 gap-2">
-            <button @click="ctlExport('fail', 'xlsx')" class="btn text-xs bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i> Excel</button>
-            <button @click="ctlExport('fail', 'pdf')" class="btn text-xs bg-rose-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'fail:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i> PDF</button>
-            <button @click="ctlExport('fail', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة</button>
+          <div class="grid grid-cols-4 gap-2">
+            <button @click="ctlExport('fail', 'xlsx')" class="btn text-xs bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
+            <button @click="ctlExport('fail', 'pdf')" class="btn text-xs bg-rose-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'fail:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i>PDF</button>
+            <button @click="ctlExport('fail', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i>طباعة</button>
+            <button @click="ctlCerts('notice')" class="btn bg-rose-600 text-white text-xs" title="إشعار لولي الأمر"><i class="fa-solid fa-envelope ml-1"></i>إشعارات</button>
           </div>
+          <button x-show="ctl.session === 'final' && ctlFailStudents" @click="ctlSetSession('second'); ctlGo('seats')" class="w-full btn bg-white border text-xs"><i class="fa-solid fa-rotate ml-1"></i> الانتقال لامتحان الدور الثاني (أرقام جلوس ورصد)</button>
         </div>
-        <template x-for="(x, i) in ctlFails.slice(0, ctl.limit)" :key="x.r.id + x.sid">
+        <template x-for="x in ctlFails.slice(0, ctl.limit)" :key="x.r.id + x.sid">
           <div class="card p-3 flex items-center gap-3">
             <span class="w-1.5 h-10 rounded-full bg-rose-500 shrink-0"></span>
-            <div class="flex-1 min-w-0"><button @click="openProfile(x.r.s)" class="font-black text-sm truncate block max-w-full text-right" x-text="x.r.name"></button><p class="text-[11px] font-bold text-slate-500" x-text="x.r.className + ' — ' + x.sub"></p></div>
-            <div class="text-left"><p class="font-black text-rose-700 tabular-nums" x-text="(x.c.absent && !x.c.score ? 'غ' : x.c.score) + ' / ' + x.c.max"></p><p class="text-[10px] font-bold text-slate-400" x-text="'الصغرى ' + x.c.pass"></p></div>
+            <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="x.r.name"></p><p class="text-[11px] font-bold text-slate-500" x-text="'جلوس ' + (x.r.seat || '—') + ' — ' + x.r.className + ' — ' + x.sub"></p></div>
+            <div class="text-left"><p class="font-black text-rose-700 tabular-nums" x-text="ctlCellText(x.c) + ' / ' + x.c.max"></p><p class="text-[10px] font-bold text-slate-400" x-text="'الصغرى ' + x.c.pass"></p></div>
           </div>
         </template>
-        <button x-show="ctlFails.length > ctl.limit" @click="ctl.limit += 120" class="w-full btn btn-s">عرض المزيد</button>
-        <p x-show="!ctlFails.length" class="card p-6 text-center text-sm font-bold text-emerald-600">لا يوجد طلاب دور ثان 🎉</p>
+        <button x-show="ctlFails.length > ctl.limit" @click="ctl.limit += 200" class="w-full btn btn-s">عرض المزيد</button>
+        <p x-show="!ctlFails.length" class="card p-6 text-center text-sm font-bold text-emerald-600" x-text="ctlRes.stats.done ? 'لا يوجد راسبون 🎉' : 'لا توجد نتائج مكتملة بعد'"></p>
       </div>
 
-      <!-- مركز التقارير والتصدير -->
-      <div x-show="ctl.view === 'exports'" class="space-y-3" id="ctlExports">
-        <p class="text-[11px] font-bold text-slate-500 px-1" x-text="'كل التقارير حسب النطاق والفترة المختارين أعلاه: ' + ctlScopeName + ' • ' + ctlTermName"></p>
+      <!-- الشهادات -->
+      <div x-show="isStaff && ctl.view === 'certs' && grades.length" class="space-y-3" id="ctlCerts">
+        <div class="card p-4 space-y-3">
+          <p class="font-black text-sm"><i class="fa-solid fa-award text-amber-500 ml-1"></i> <span x-text="'شهادات ' + ctlSessionName() + ' — ' + cg"></span></p>
+          <div class="grid grid-cols-2 gap-2">
+            <select x-model="ctl.cls" class="inp inp-sm"><option value="">كل فصول الصف</option><template x-for="c in classes.filter(c => c.Grade === cg)" :key="c.ID"><option :value="c.ID" x-text="'فصل ' + c.Name"></option></template></select>
+            <div class="seg text-[11px]"><button :class="ctl.certStyle === 'gold' && 'on'" @click="ctl.certStyle = 'gold'">بنفسجي</button><button :class="ctl.certStyle === 'navy' && 'on'" @click="ctl.certStyle = 'navy'">كحلي</button><button :class="ctl.certStyle === 'green' && 'on'" @click="ctl.certStyle = 'green'">أخضر</button></div>
+          </div>
+          <p class="text-[11px] font-bold text-slate-500" x-text="ctlCertRows.length + ' طالب اكتملت نتيجتهم — ' + ctlCertRows.filter(r => r.status === ctlRes.okLabel).length + ' ' + ctlRes.okLabel"></p>
+          <div class="grid grid-cols-2 gap-2">
+            <button @click="ctlCerts('pass')" class="btn btn-p text-xs" id="ctlCertPass"><i class="fa-solid fa-certificate ml-1"></i> <span x-text="ctl.session === 'mid' ? 'بيانات الدرجات' : 'شهادات النجاح'"></span></button>
+            <button @click="ctlCerts('honor')" class="btn bg-amber-500 text-white text-xs"><i class="fa-solid fa-trophy ml-1"></i> شهادات التفوق</button>
+            <button @click="ctlCerts('notice')" class="btn bg-rose-600 text-white text-xs"><i class="fa-solid fa-envelope ml-1"></i> إشعارات الراسبين</button>
+            <button @click="ctlCerts('result')" class="btn btn-s text-xs"><i class="fa-solid fa-layer-group ml-1"></i> الكل حسب النتيجة</button>
+          </div>
+        </div>
+        <div class="card p-3 space-y-2">
+          <input type="search" x-model="ctl.q" placeholder="شهادة طالب واحد: ابحث بالاسم أو رقم الجلوس" class="inp inp-sm">
+          <div class="max-h-96 overflow-y-auto divide-y">
+            <template x-for="r in ctlCertRows.filter(r => !ctl.q.trim() || String(r.name).includes(ctl.q.trim()) || String(r.seat) === ctl.q.trim()).slice(0, 60)" :key="r.id">
+              <div class="flex items-center gap-2 py-2">
+                <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="r.name"></p><p class="text-[11px] font-bold text-slate-500" x-text="'جلوس ' + (r.seat || '—') + ' — ' + r.className + ' — ' + (r.pct === null ? '' : r.pct + '% ') + r.status"></p></div>
+                <button @click="ctlCerts('result', [r])" class="chip" :class="r.status === ctlRes.okLabel ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'"><i class="fa-solid ml-1" :class="r.status === ctlRes.okLabel ? 'fa-award' : 'fa-envelope'"></i><span x-text="r.status === ctlRes.okLabel || ctl.session === 'mid' ? 'شهادة' : 'إشعار'"></span></button>
+              </div>
+            </template>
+            <p x-show="!ctlCertRows.length" class="text-xs text-slate-400 font-bold text-center py-3">لا توجد نتائج مكتملة بعد</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- الكشوف والتقارير -->
+      <div x-show="isStaff && ctl.view === 'reports' && grades.length" class="space-y-3" id="ctlExports">
+        <p class="text-[11px] font-bold text-slate-500 px-1" x-text="'كل الكشوف لـ ' + ctlTitle"></p>
         <template x-for="rp in ctlReports" :key="rp.k">
           <div class="card p-4">
             <div class="flex items-start gap-3">
@@ -1007,37 +1180,6 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         </div>
       </template>
 
-      <!-- اللجان وأرقام الجلوس -->
-      <template x-if="ctl.view === 'seats' && isStaff">
-        <div class="space-y-3">
-          <div class="card p-4 space-y-3">
-            <div><label class="lbl">عنوان الامتحان</label><input type="text" x-model="seat.title" placeholder="مثال: امتحانات نهاية الترم الأول" class="inp inp-sm"></div>
-            <div>
-              <p class="lbl">الصفوف الدراسية</p>
-              <div class="flex flex-wrap gap-1"><template x-for="g in gradeNames" :key="g"><button @click="toggleSeatGrade(g)" class="chip" :class="seat.grades.includes(g) ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'" x-text="g"></button></template></div>
-            </div>
-            <div class="grid grid-cols-3 gap-2">
-              <div><label class="lbl">طلاب اللجنة</label><input type="number" min="1" x-model="seat.size" class="inp inp-sm"></div>
-              <div><label class="lbl">أول رقم جلوس</label><input type="number" min="1" x-model="seat.start" class="inp inp-sm"></div>
-              <div><label class="lbl">أول رقم لجنة</label><input type="number" min="1" x-model="seat.committeeStart" class="inp inp-sm"></div>
-            </div>
-            <div class="seg text-xs"><button :class="seat.order === 'name' && 'on'" @click="seat.order = 'name'">ترتيب أبجدي</button><button :class="seat.order === 'class' && 'on'" @click="seat.order = 'class'">حسب الفصل ثم الاسم</button></div>
-            <div><p class="lbl">نوع اللجان</p>
-              <div class="seg text-xs" id="seatGender"><button :class="seat.gender === 'mixed' && 'on'" @click="seat.gender = 'mixed'">مشتركة</button><button :class="seat.gender === 'separate' && 'on'" @click="seat.gender = 'separate'">بنين وبنات منفصلة</button><button :class="seat.gender === 'boys' && 'on'" @click="seat.gender = 'boys'">بنين فقط</button><button :class="seat.gender === 'girls' && 'on'" @click="seat.gender = 'girls'">بنات فقط</button></div>
-              <p x-show="seatUnknownGender" class="text-[11px] text-amber-600 font-bold mt-1" x-text="seatUnknownGender + ' طالب بدون نوع (أضف الرقم القومي أو النوع) — وُضعوا في لجان منفصلة'"></p>
-            </div>
-            <p class="text-xs font-bold text-slate-600" x-text="seatList.length ? seatList.length + ' طالب في ' + committees.length + ' لجنة — أرقام الجلوس ' + seatList[0].seat + ' إلى ' + seatList[seatList.length - 1].seat : 'اختر صفاً دراسياً أو أكثر'"></p>
-            <div class="flex gap-2">
-              <button @click="printCommittees()" class="flex-1 btn btn-p text-xs"><i class="fa-solid fa-print ml-1"></i> كشوف اللجان</button>
-              <button @click="printSeatCards()" class="flex-1 btn btn-s text-xs"><i class="fa-solid fa-id-badge ml-1"></i> بطاقات أرقام الجلوس</button>
-            </div>
-          </div>
-          <template x-for="c in committees" :key="c.no">
-            <div class="card p-3 flex items-center gap-2 text-sm font-bold"><span class="chip bg-indigo-600 text-white" x-text="'لجنة ' + c.no"></span><span x-show="seat.gender !== 'mixed'" class="chip" :class="c.type === 'بنين' ? 'bg-sky-100 text-sky-700' : c.type === 'بنات' ? 'bg-pink-100 text-pink-700' : 'bg-amber-100 text-amber-700'" x-text="c.type"></span><span class="flex-1" x-text="'من ' + c.from + ' إلى ' + c.to"></span><span class="text-slate-500" x-text="c.list.length + ' طالب'"></span></div>
-          </template>
-        </div>
-      </template>
-
       <div x-show="ctl.view === 'exams'" class="space-y-4">
       <div class="card p-4 space-y-2">
         <div class="grid grid-cols-3 gap-2">
@@ -1079,7 +1221,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
 
       </div>
-      <div x-show="ctl.view === 'certs'" class="space-y-4">
+      <div x-show="ctl.view === 'cards'" class="space-y-4">
       <div class="card p-4 space-y-2">
         <p class="font-black text-sm"><i class="fa-solid fa-award text-amber-500 ml-1"></i> الشهادات والنتائج</p>
         <div class="grid grid-cols-2 gap-2">
@@ -1446,6 +1588,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <div><label class="lbl">الفترات / الترمات (مفصولة بفاصلة)</label><input type="text" x-model="settingsForm.Terms" class="inp"></div>
           <div><label class="lbl">الترم الحالي</label><select x-model="settingsForm.Current_Term" class="inp"><template x-for="t in String(settingsForm.Terms || '').split(/[,،]/).map(x => x.trim()).filter(Boolean)" :key="t"><option :value="t" :selected="settingsForm.Current_Term === t" x-text="t"></option></template></select>
             <p class="text-[10px] font-bold text-slate-400 mt-1">يُختار تلقائياً في رصد الدرجات والشهادات والامتحان الجديد، وفي الاستيراد لو خانة الترم فاضية.</p></div>
+          <label class="flex items-center gap-2 text-sm font-bold p-3 rounded-2xl bg-slate-50" id="setShowSection"><input type="checkbox" x-model="settingsForm.Show_Section" class="w-5 h-5"> إظهار خانة «الشعبة» في الفصول <span class="text-[10px] text-slate-400 font-bold">(اختيارية — الصف ثم الفصول فقط بدونها)</span></label>
           <div>
             <label class="lbl">نظام المصروفات</label>
             <select x-model="settingsForm.Fees_Mode" class="inp">
@@ -1964,12 +2107,12 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   <div class="bg-white w-full max-w-md rounded-t-[2rem] sm:rounded-[2rem] p-6">
     <div class="flex justify-between items-center mb-4"><h3 class="font-black text-xl" x-text="clsForm.ID ? 'تعديل فصل' : 'فصل جديد'"></h3><button @click="clsModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button></div>
     <div class="space-y-3">
-      <div class="grid grid-cols-2 gap-2">
+      <div class="grid gap-2" :class="showSection ? 'grid-cols-2' : 'grid-cols-1'">
         <div><label class="lbl">الصف / المرحلة</label><input type="text" x-model="clsForm.Grade" list="gradesList" placeholder="الصف الأول" class="inp"></div>
-        <div><label class="lbl">الشعبة</label><input type="text" x-model="clsForm.Section" placeholder="أ" class="inp"></div>
+        <div x-show="showSection"><label class="lbl">الشعبة</label><input type="text" x-model="clsForm.Section" placeholder="أ" class="inp"></div>
       </div>
       <datalist id="gradesList"><template x-for="g in grades" :key="g"><option :value="g"></option></template></datalist>
-      <div><label class="lbl">اسم الفصل (يظهر في الجدول)</label><input type="text" x-model="clsForm.Name" :placeholder="(clsForm.Grade || '') + ' ' + (clsForm.Section || '')" @focus="if (!clsForm.Name && clsForm.Grade) clsForm.Name = (String(clsForm.Grade).replace('الصف ', '') + ' ' + (clsForm.Section || '')).trim()" class="inp"></div>
+      <div><label class="lbl">اسم الفصل (يظهر في الجدول)</label><input type="text" x-model="clsForm.Name" :placeholder="showSection ? (clsForm.Grade || '') + ' ' + (clsForm.Section || '') : 'مثال: 1/1 أو فصل 1'" @focus="if (showSection && !clsForm.Name && clsForm.Grade) clsForm.Name = (String(clsForm.Grade).replace('الصف ', '') + ' ' + (clsForm.Section || '')).trim()" class="inp"></div>
       <div class="grid grid-cols-2 gap-2">
         <div><label class="lbl">نوع الفصل</label><select x-model="clsForm.Gender_Mode" class="inp"><option value="">-</option><option>مشترك</option><option>بنين</option><option>بنات</option></select></div>
         <div><label class="lbl">الغرفة</label><input type="text" x-model="clsForm.Room" class="inp"></div>
