@@ -268,11 +268,17 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <select x-model="stuClass" class="inp inp-sm flex-1">
           <option value="">كل الفصول</option>
           <template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name + ' (' + classStudents(c.ID).length + ')'"></option></template>
+          <option x-show="unassignedCount" value="__none" x-text="'بدون فصل (' + unassignedCount + ')'"></option>
         </select>
         <button @click="printIdCards(filteredStudents)" class="btn btn-s text-xs px-3" title="طباعة بطاقات الطلاب بالباركود"><i class="fa-solid fa-id-card"></i></button>
         <select x-model="stuStatus" class="inp inp-sm w-28">
           <option value="نشط">نشط</option><option value="منقول">منقول</option><option value="متخرج">متخرج</option><option value="">الكل</option>
         </select>
+      </div>
+      <div x-show="unassignedCount" class="card p-3 flex items-center gap-3 bg-amber-50 border border-amber-200">
+        <i class="fa-solid fa-people-arrows text-amber-600 text-xl"></i>
+        <p class="flex-1 text-xs font-black text-amber-900" x-text="unassignedCount + ' طالب بدون فصل' + (isAdmin ? ' — وزّعهم على الفصول تلقائياً' : ' — يوزعهم المدير على الفصول')"></p>
+        <button x-show="isAdmin" @click="goTab('admin'); openDist(studentGrade(data.Students.find(s => !INACTIVE[s.Status] && !classById(s.Class_ID))))" class="chip bg-amber-600 text-white">توزيع</button>
       </div>
       <div class="flex gap-2 justify-between items-center">
         <p class="text-xs font-black text-slate-500" x-text="filteredStudents.length + ' طالب'"></p>
@@ -280,6 +286,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button x-show="isStaff" @click="openXls()" class="chip bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
           <button x-show="isStaff" @click="openImport()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-paste ml-1"></i>لصق أسماء</button>
           <button @click="printStudentList()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة كشف</button>
+          <button @click="printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID))" class="chip bg-white border text-slate-600" title="كشف بأسماء الطلاب حسب الفصل (الشكل الرسمي)"><i class="fa-solid fa-file-lines ml-1"></i>كشف الفصل</button>
         </div>
       </div>
       <div class="space-y-2">
@@ -288,7 +295,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <div class="w-11 h-11 rounded-full flex items-center justify-center font-black text-white shrink-0" :class="s.Gender === 'أنثى' ? 'bg-pink-400' : 'bg-indigo-400'" x-text="String(s.Name).charAt(0)"></div>
             <div class="flex-1 min-w-0">
               <p class="font-black text-sm truncate" x-text="s.Name"></p>
-              <p class="text-[11px] text-slate-500 font-bold" x-text="'#' + s.Code + ' — ' + className(s.Class_ID) + (INACTIVE[s.Status] ? ' — ' + s.Status : '')"></p>
+              <p class="text-[11px] text-slate-500 font-bold" x-text="'#' + s.Code + ' — ' + (classById(s.Class_ID) ? className(s.Class_ID) : (studentGrade(s) || '') + ' (بدون فصل)') + (INACTIVE[s.Status] ? ' — ' + s.Status : '')"></p>
             </div>
             <span x-show="absCount(s.ID)" class="chip bg-rose-50 text-rose-700" x-text="'غ ' + absCount(s.ID)"></span>
             <span x-show="isStaff && !isGovFees && studentRemaining(s) > 0" class="chip bg-amber-50 text-amber-700" x-text="fmt(studentRemaining(s))"></span>
@@ -1059,12 +1066,59 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
       <!-- الفصول -->
       <div x-show="isAdmin && admView === 'classes'" class="space-y-2">
+        <!-- توزيع الطلاب على الفصول تلقائياً -->
+        <div class="card p-4 space-y-3 border-2 border-indigo-100" id="distCard">
+          <p class="font-black text-sm"><i class="fa-solid fa-people-arrows text-indigo-500 ml-1"></i> توزيع الطلاب على الفصول تلقائياً</p>
+          <p class="text-[11px] font-bold text-slate-500">يوزع كل طلاب الصف بالتساوي (الأسماء أبجدياً بالتناوب) ويسمي الفصول 1/1، 1/2 ... النوع من الرقم القومي.</p>
+          <select x-model="dist.grade" @change="distSuggest()" class="inp inp-sm">
+            <option value="">اختر الصف</option>
+            <template x-for="g in grades" :key="g"><option :value="g" x-text="g + ' (' + gradeStudents(g).length + ')'"></option></template>
+          </select>
+          <template x-if="dist.grade">
+            <div class="space-y-3">
+              <div class="grid grid-cols-4 gap-1 text-center text-[11px] font-black">
+                <div class="bg-slate-50 rounded-xl p-2"><p class="text-lg" x-text="distStats.total"></p>طالب</div>
+                <div class="bg-indigo-50 text-indigo-700 rounded-xl p-2"><p class="text-lg" x-text="distStats.boys"></p>بنين</div>
+                <div class="bg-pink-50 text-pink-700 rounded-xl p-2"><p class="text-lg" x-text="distStats.girls"></p>بنات</div>
+                <div class="bg-amber-50 text-amber-700 rounded-xl p-2"><p class="text-lg" x-text="distStats.unassigned"></p>بدون فصل</div>
+              </div>
+              <p x-show="distStats.unknown" class="text-[11px] font-bold text-rose-600" x-text="distStats.unknown + ' طالب بدون نوع ولا رقم قومي صحيح — يوزعون على الفصول المشتركة فقط'"></p>
+              <div class="grid grid-cols-3 gap-2">
+                <div><label class="lbl">فصول مشتركة</label><input type="number" min="0" x-model="dist.mixed" @input="dist.plan = null" class="inp inp-sm text-center" data-dist="mixed"></div>
+                <div><label class="lbl">فصول بنين</label><input type="number" min="0" x-model="dist.boys" @input="dist.plan = null" class="inp inp-sm text-center" data-dist="boys"></div>
+                <div><label class="lbl">فصول بنات</label><input type="number" min="0" x-model="dist.girls" @input="dist.plan = null" class="inp inp-sm text-center" data-dist="girls"></div>
+              </div>
+              <p class="text-[11px] font-bold text-slate-500" x-show="distTotalClasses" x-text="'المتوسط ≈ ' + Math.round(distStats.total / distTotalClasses) + ' طالب في الفصل'"></p>
+              <p x-show="dist.error" class="text-xs font-bold text-rose-600 bg-rose-50 rounded-xl p-2" x-text="dist.error"></p>
+              <template x-if="dist.plan">
+                <div class="space-y-1">
+                  <p class="text-xs font-black" :class="dist.done ? 'text-emerald-700' : 'text-slate-600'" x-text="dist.done ? '✓ تم التوزيع' : 'المعاينة (لم يُحفظ بعد):'"></p>
+                  <table class="w-full text-xs font-bold text-center" id="distPlan">
+                    <tr class="text-slate-400"><td>الفصل</td><td>النوع</td><td>العدد</td><td>بنين</td><td>بنات</td><td x-show="dist.done"></td></tr>
+                    <template x-for="c in dist.plan.classes" :key="c.name">
+                      <tr class="border-t"><td class="py-1.5 font-black" x-text="c.name + (c.created && !dist.done ? ' (جديد)' : '')"></td><td x-text="c.mode"></td><td x-text="c.total"></td><td x-text="c.boys"></td><td x-text="c.girls"></td>
+                        <td x-show="dist.done"><button @click="printRoster([c.id])" class="text-indigo-600" title="كشف الفصل"><i class="fa-solid fa-print"></i></button></td></tr>
+                    </template>
+                  </table>
+                  <p x-show="dist.plan.extra && dist.plan.extra.length" class="text-[11px] font-bold text-amber-700" x-text="'فصول زائدة ستبقى فارغة (احذفها إن لم تعد تحتاجها): ' + (dist.plan.extra || []).join('، ')"></p>
+                </div>
+              </template>
+              <div class="flex gap-2">
+                <button @click="previewDist()" :disabled="!distTotalClasses" class="flex-1 btn btn-s"><i class="fa-solid fa-eye ml-1"></i> معاينة</button>
+                <button @click="runDist()" :disabled="!dist.plan || dist.done" class="flex-1 btn btn-p disabled:opacity-40"><i class="fa-solid fa-shuffle ml-1"></i> تنفيذ التوزيع</button>
+              </div>
+              <button x-show="distStats.classes" @click="printGradeRosters(dist.grade)" class="w-full btn btn-s text-xs"><i class="fa-solid fa-file-lines ml-1"></i> طباعة كشوف كل فصول الصف</button>
+            </div>
+          </template>
+        </div>
         <button @click="openClassModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> فصل جديد</button>
         <template x-for="c in classes" :key="c.ID">
           <div class="card p-3 flex items-center gap-3">
             <div class="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center"><i class="fa-solid fa-door-open"></i></div>
             <div class="flex-1"><p class="font-black text-sm" x-text="c.Name"></p><p class="text-[11px] text-slate-500 font-bold" x-text="[c.Grade, c.Room ? 'غرفة ' + c.Room : '', c.Homeroom_Teacher_ID ? 'رائد: ' + teacherName(c.Homeroom_Teacher_ID) : ''].filter(Boolean).join(' — ')"></p></div>
+            <span x-show="c.Gender_Mode" class="chip" :class="c.Gender_Mode === 'بنات' ? 'bg-pink-50 text-pink-700' : (c.Gender_Mode === 'بنين' ? 'bg-sky-50 text-sky-700' : 'bg-slate-100 text-slate-600')" x-text="c.Gender_Mode"></span>
             <span class="chip bg-indigo-50 text-indigo-700" x-text="classStudents(c.ID).length + ' طالب'"></span>
+            <button @click="printRoster([c.ID])" class="p-2 text-slate-400" title="كشف الفصل"><i class="fa-solid fa-print"></i></button>
             <button @click="openClassModal(c)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
             <button @click="deleteClass(c)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
           </div>
@@ -1143,6 +1197,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <div><label class="lbl">الإدارة التعليمية</label><input type="text" x-model="settingsForm.Edu_Admin" placeholder="مثال: شرق مدينة نصر" class="inp"></div>
           </div>
           <div><label class="lbl">اسم مدير المدرسة</label><input type="text" x-model="settingsForm.Principal_Name" class="inp"></div>
+          <div class="grid grid-cols-2 gap-2">
+            <div><label class="lbl">التبعية</label><input type="text" x-model="settingsForm.Affiliation" placeholder="رسمى" list="affList" class="inp"><datalist id="affList"><option value="رسمى"></option><option value="رسمى لغات"></option><option value="خاص"></option><option value="أزهرى"></option></datalist></div>
+            <div><label class="lbl">المرحلة</label><input type="text" x-model="settingsForm.Stage" placeholder="ابتدائى" list="stageList" class="inp"><datalist id="stageList"><option value="رياض أطفال"></option><option value="ابتدائى"></option><option value="إعدادى"></option><option value="ثانوى"></option></datalist></div>
+          </div>
           <p class="text-[10px] font-bold text-slate-400">تظهر تلقائياً في رأس كل المطبوعات (الشهادات، الكشوف، الجداول، التقارير) وتوقيع المدير.</p>
           <div class="grid grid-cols-2 gap-2">
             <div><label class="lbl">الهاتف</label><input type="tel" x-model="settingsForm.School_Phone" class="inp"></div>
@@ -1256,6 +1314,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
     </div>
     <div class="space-y-3">
       <div><label class="lbl">اسم الطالب رباعي</label><input type="text" x-model="stuForm.Name" class="inp"></div>
+      <div>
+        <label class="lbl">الرقم القومي <span class="text-slate-400">(يحدد النوع وتاريخ الميلاد تلقائياً)</span></label>
+        <input type="text" inputmode="numeric" maxlength="14" x-model="stuForm.National_ID" @input="applyNid(stuForm)" class="inp tracking-wider" dir="ltr" :class="nidState(stuForm.National_ID) === 'bad' ? 'border-rose-400' : ''">
+        <p x-show="nidState(stuForm.National_ID) === 'bad'" class="text-[10px] font-bold text-rose-600 mt-1">الرقم القومي 14 رقماً ويبدأ بـ 2 أو 3</p>
+      </div>
       <div class="grid grid-cols-2 gap-2">
         <div><label class="lbl">الفصل</label><select x-model="stuForm.Class_ID" class="inp"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select></div>
         <div><label class="lbl">النوع</label><select x-model="stuForm.Gender" class="inp"><option>ذكر</option><option>أنثى</option></select></div>
@@ -1660,6 +1723,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <datalist id="gradesList"><template x-for="g in grades" :key="g"><option :value="g"></option></template></datalist>
       <div><label class="lbl">اسم الفصل (يظهر في الجدول)</label><input type="text" x-model="clsForm.Name" :placeholder="(clsForm.Grade || '') + ' ' + (clsForm.Section || '')" @focus="if (!clsForm.Name && clsForm.Grade) clsForm.Name = (String(clsForm.Grade).replace('الصف ', '') + ' ' + (clsForm.Section || '')).trim()" class="inp"></div>
       <div class="grid grid-cols-2 gap-2">
+        <div><label class="lbl">نوع الفصل</label><select x-model="clsForm.Gender_Mode" class="inp"><option value="">-</option><option>مشترك</option><option>بنين</option><option>بنات</option></select></div>
         <div><label class="lbl">الغرفة</label><input type="text" x-model="clsForm.Room" class="inp"></div>
         <div><label class="lbl">رائد الفصل</label><select x-model="clsForm.Homeroom_Teacher_ID" class="inp"><option value="">-</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name"></option></template></select></div>
       </div>

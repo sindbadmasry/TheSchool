@@ -10,10 +10,11 @@
 'use strict';
 
 const SHEETS = {
-  Classes:     ['ID', 'Name', 'Grade', 'Section', 'Room', 'Homeroom_Teacher_ID', 'Notes', 'Created_At'],
+  /** Gender_Mode: مشترك / بنين / بنات (يحدده توزيع الطلاب التلقائي) */
+  Classes:     ['ID', 'Name', 'Grade', 'Section', 'Room', 'Homeroom_Teacher_ID', 'Notes', 'Created_At', 'Gender_Mode'],
   Subjects:    ['ID', 'Name', 'Color', 'Notes', 'Created_At'],
   Teachers:    ['ID', 'Name', 'Phone', 'Specialty', 'Max_Per_Day', 'Unavailable', 'Notes', 'Created_At', 'Quota'],
-  Students:    ['ID', 'Code', 'Name', 'Class_ID', 'Gender', 'Birth_Date', 'Guardian_Name', 'Guardian_Phone', 'Address', 'Discount', 'Status', 'Notes', 'Created_At', 'Fee_Status', 'Fee_Note', 'Fee_Year', 'Transfer_To', 'Transfer_Date', 'Transfer_Reason'],
+  Students:    ['ID', 'Code', 'Name', 'Class_ID', 'Gender', 'Birth_Date', 'Guardian_Name', 'Guardian_Phone', 'Address', 'Discount', 'Status', 'Notes', 'Created_At', 'Fee_Status', 'Fee_Note', 'Fee_Year', 'Transfer_To', 'Transfer_Date', 'Transfer_Reason', 'National_ID', 'Grade'],
   Assignments: ['ID', 'Class_ID', 'Subject_ID', 'Teacher_ID', 'Periods', 'Max_Per_Day', 'Notes'],
   Timetable:   ['Class_ID', 'Day', 'Period', 'Subject_ID', 'Teacher_ID', 'Assignment_ID', 'Locked'],
   Attendance:  ['ID', 'Date', 'Kind', 'Class_ID', 'Records', 'Present', 'Absent', 'Late', 'Excused', 'User', 'Updated_At', 'Escaped', 'Permitted'],
@@ -32,7 +33,7 @@ const SHEETS = {
 };
 
 /** أعمدة تُحفظ كنص دائماً (حتى لا يضيع الصفر من أول رقم الهاتف أو يتحول التاريخ) */
-const TEXT_COLS = { Year: 1, Place: 1, Transfer_Date: 1, Date: 1, Birth_Date: 1, Phone: 1, Guardian_Phone: 1, Code: 1, Username: 1, Value: 1, Name: 1, Section: 1, Room: 1, Grade: 1, Key: 1 };
+const TEXT_COLS = { National_ID: 1, Gender_Mode: 1, Year: 1, Place: 1, Transfer_Date: 1, Date: 1, Birth_Date: 1, Phone: 1, Guardian_Phone: 1, Code: 1, Username: 1, Value: 1, Name: 1, Section: 1, Room: 1, Grade: 1, Key: 1 };
 
 const ROLES = ['admin', 'staff', 'teacher'];
 /** العمليات المسموحة لغير المدير (المدير مسموح له بكل شيء) */
@@ -45,7 +46,7 @@ const PERMS = {
 /** حالات الحضور (الحاضر بدون رمز): هروب = خرج دون إذن أثناء اليوم، إ = خروج بإذن */
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
 const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name',
-  'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places'];
+  'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage'];
 /** أنواع التقييم (لكشف أعمال السنة بالأوزان) */
 const EXAM_CATEGORIES = ['امتحان', 'شهري', 'أعمال سنة', 'شفوي', 'واجبات', 'مواظبة وسلوك'];
 /** حالات الطالب غير النشط */
@@ -143,6 +144,7 @@ const FB_ACTIONS_ = {
   setFeeStatus: (d, u) => setFeeStatus_(d, u),
   saveSubstitutes: (d, u) => saveSubstitutes_(d, u), issueWarnings: (d, u) => issueWarnings_(d, u), saveDuties: d => saveDuties_(d),
   transferStudent: d => transferStudent_(d), promoteStudents: d => promoteStudents_(d),
+  distributeStudents: d => distributeStudents_(d),
   saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_()
 };
 function fbRun_(action, data, user, cache) {
@@ -206,16 +208,116 @@ function saveClass_(data) {
   const name = requireField_(data.Name, 'أدخل اسم الفصل');
   const dup = readSheet_('Classes').find(c => String(c.Name) === name && String(c.ID) !== String(data.ID || ''));
   if (dup) throw new Error('يوجد فصل بنفس الاسم');
-  const obj = { Name: name, Grade: clean_(data.Grade), Section: clean_(data.Section), Room: clean_(data.Room), Homeroom_Teacher_ID: clean_(data.Homeroom_Teacher_ID), Notes: clean_(data.Notes) };
+  const obj = { Name: name, Grade: gradeName_(data.Grade), Gender_Mode: ['مشترك', 'بنين', 'بنات'].indexOf(clean_(data.Gender_Mode)) >= 0 ? clean_(data.Gender_Mode) : '', Section: clean_(data.Section), Room: clean_(data.Room), Homeroom_Teacher_ID: clean_(data.Homeroom_Teacher_ID), Notes: clean_(data.Notes) };
   if (data.ID) {
     const row = findById_('Classes', data.ID);
     if (!row) throw new Error('الفصل غير موجود');
     updateRow_('Classes', row._row, obj);
+    // صف الطلاب يتبع صف فصلهم
+    if (clean_(row.Grade) !== obj.Grade) readSheet_('Students').forEach(st => { if (String(st.Class_ID) === String(data.ID)) updateRow_('Students', st._row, { Grade: obj.Grade }); });
   } else {
     obj.ID = newId_('CLS'); obj.Created_At = new Date();
     appendObj_('Classes', obj);
   }
   return { success: true };
+}
+
+/* ====================== توزيع الطلاب على الفصول ====================== */
+const GENDER_MODES_ = ['بنين', 'بنات', 'مشترك'];
+/** يقسم n على k بأكبر تساوٍ ممكن (الزيادة على الأوائل) */
+function evenSplit_(n, k) { const out = []; for (let i = 0; i < k; i++) out.push(Math.floor(n / k) + (i < n % k ? 1 : 0)); return out; }
+const byNameAr_ = (a, b) => String(a.Name).localeCompare(String(b.Name), 'ar');
+
+/**
+ * توزيع كل طلاب الصف (النشطين) على فصول الصف بالتساوي.
+ * data: { grade, boys, girls, mixed } = عدد فصول البنين / البنات / المشترك.
+ * الفصول تُسمى رقم الصف/رقم الفصل (1/1، 1/2 ...) — فصول الصف الموجودة يعاد استخدامها بالترتيب ويُنشأ الناقص.
+ * داخل كل نوع: الطلاب مرتبون أبجدياً ويوزعون بالتناوب، فكل فصل يأخذ من كل الحروف.
+ * المشترك: البنين والبنات يوزعون بالتساوي على فصوله.
+ */
+function distributeStudents_(data) {
+  const grade = gradeName_(data.grade);
+  if (!grade) throw new Error('اختر الصف');
+  const cnt = k => Math.max(0, Math.floor(num_(data[k])));
+  const nB = cnt('boys'), nG = cnt('girls'), nM = cnt('mixed'), C = nB + nG + nM;
+  if (!C) throw new Error('اكتب عدد الفصول');
+  if (C > 40) throw new Error('عدد الفصول كبير جداً');
+  const classes = readSheet_('Classes');
+  const classGrade = {}; classes.forEach(c => { classGrade[String(c.ID)] = clean_(c.Grade); });
+  const students = readSheet_('Students').filter(st => !INACTIVE[st.Status] &&
+    (st.Class_ID && classGrade[String(st.Class_ID)] !== undefined ? classGrade[String(st.Class_ID)] === grade : clean_(st.Grade) === grade));
+  if (!students.length) throw new Error('لا يوجد طلاب في ' + grade);
+  const boys = [], girls = [], unknown = [];
+  students.forEach(st => { const g = studentGender_(st); (g === 'ذكر' ? boys : g === 'أنثى' ? girls : unknown).push(st); });
+  boys.sort(byNameAr_); girls.sort(byNameAr_);
+  if (unknown.length) {
+    if (nB || nG) throw new Error(unknown.length + ' طالب بدون نوع (ذكر/أنثى) ولا رقم قومي صحيح، مثل: ' + unknown.slice(0, 3).map(x => x.Name).join('، ') + '. أكمل النوع أو الرقم القومي أولاً، أو اجعل كل الفصول مشتركة.');
+    unknown.sort(byNameAr_);
+  }
+  if (boys.length && !nB && !nM) throw new Error('يوجد ' + boys.length + ' من البنين ولا يوجد فصل بنين أو مشترك');
+  if (girls.length && !nG && !nM) throw new Error('يوجد ' + girls.length + ' من البنات ولا يوجد فصل بنات أو مشترك');
+  if (nB && !boys.length) throw new Error('لا يوجد بنين في ' + grade + ' لفصول البنين');
+  if (nG && !girls.length) throw new Error('لا يوجد بنات في ' + grade + ' لفصول البنات');
+  // عدد البنين في فصول البنين (والباقي للمشترك) بحيث تتقارب أحجام كل الفصول
+  const target = students.length / C;
+  const bOnly = nB ? (nM ? Math.min(boys.length, Math.round(target * nB)) : boys.length) : 0;
+  const gOnly = nG ? (nM ? Math.min(girls.length, Math.round(target * nG)) : girls.length) : 0;
+  // الفصول المطلوبة بالترتيب: بنين ثم بنات ثم مشترك
+  const slots = [];
+  const bq = evenSplit_(bOnly, nB), gq = evenSplit_(gOnly, nG);
+  // المشترك: البنين بالتساوي، ثم زيادة البنات ثم غير المحدد على الفصول الأقل عدداً (فتتقارب الأحجام)
+  const fill = (n, base) => {
+    const q = base.map(() => Math.floor(n / Math.max(nM, 1)));
+    base.map((v, i) => i).sort((a, b) => base[a] - base[b] || a - b).slice(0, nM ? n % nM : 0).forEach(i => { q[i]++; });
+    return q;
+  };
+  const mb = evenSplit_(boys.length - bOnly, nM), mg = fill(girls.length - gOnly, mb);
+  const mu = fill(unknown.length, mb.map((v, i) => v + mg[i]));
+  for (let i = 0; i < nB; i++) slots.push({ mode: 'بنين', qb: bq[i], qg: 0, qu: 0 });
+  for (let i = 0; i < nG; i++) slots.push({ mode: 'بنات', qb: 0, qg: gq[i], qu: 0 });
+  for (let i = 0; i < nM; i++) slots.push({ mode: 'مشترك', qb: mb[i], qg: mg[i], qu: mu[i] });
+  // التوزيع بالتناوب على الفصول التي لم تكتمل حصتها
+  const deal = (list, q) => {
+    if (!list.length) return;
+    const has = slots.map((sl, i) => i).filter(i => slots[i][q] > 0);
+    const left = has.map(i => slots[i][q]);
+    let k = 0;
+    list.forEach(st => {
+      while (!left[k % has.length]) k++;
+      const j = k % has.length;
+      (slots[has[j]].list = slots[has[j]].list || []).push(st);
+      left[j]--; k++;
+    });
+  };
+  deal(boys, 'qb'); deal(girls, 'qg'); deal(unknown, 'qu');
+  // الفصول: إعادة استخدام فصول الصف الحالية بالترتيب، وإنشاء الناقص
+  const no = gradeNo_(grade), prefix = /^الصف /.test(grade) && no ? String(no) : grade;
+  const secNo = c => { const m = /(\d+)\s*$/.exec(digits_(c.Section) || digits_(c.Name)); return m ? +m[1] : 999; };
+  const existing = classes.filter(c => clean_(c.Grade) === grade).sort((a, b) => secNo(a) - secNo(b) || String(a.Name).localeCompare(String(b.Name), 'ar'));
+  const now = new Date();
+  const plan = slots.map((sl, i) => {
+    const name = prefix + '/' + (i + 1);
+    const ex = existing[i];
+    const clash = classes.find(c => String(c.Name) === name && clean_(c.Grade) !== grade);
+    if (clash) throw new Error('يوجد فصل باسم "' + name + '" في صف آخر (' + (clash.Grade || 'بدون صف') + '). غيّر اسمه أولاً.');
+    let id;
+    if (ex) { id = String(ex.ID); updateRow_('Classes', ex._row, { Name: name, Section: String(i + 1), Gender_Mode: sl.mode }); }
+    else { id = newId_('CLS') + '-' + i; appendObj_('Classes', { ID: id, Name: name, Grade: grade, Section: String(i + 1), Gender_Mode: sl.mode, Created_At: now }); }
+    const list = sl.list || [];
+    return { id, name, mode: sl.mode, created: !ex, total: list.length, boys: list.filter(x => boys.indexOf(x) >= 0).length, girls: list.filter(x => girls.indexOf(x) >= 0).length, list };
+  });
+  // أسماء مؤقتة للفصول الزائدة حتى لا يتكرر اسم بعد إعادة الترقيم
+  const extra = existing.slice(C);
+  extra.forEach(c => { if (plan.some(p => p.name === String(c.Name))) updateRow_('Classes', c._row, { Name: String(c.Name) + ' (زائد)' }); });
+  let moved = 0;
+  plan.forEach(p => p.list.forEach(st => {
+    if (String(st.Class_ID) !== p.id || clean_(st.Grade) !== grade) { updateRow_('Students', st._row, { Class_ID: p.id, Grade: grade }); moved++; }
+  }));
+  return {
+    success: true, grade, total: students.length, moved, boys: boys.length, girls: girls.length, unknown: unknown.length,
+    classes: plan.map(p => ({ id: p.id, name: p.name, mode: p.mode, created: p.created, total: p.total, boys: p.boys, girls: p.girls })),
+    extra: extra.map(c => String(c.Name) + (plan.some(p => p.name === String(c.Name)) ? ' (زائد)' : ''))
+  };
 }
 
 function deleteClass_(data) {
@@ -280,6 +382,55 @@ function deleteTeacher_(data) {
 
 /* ====================== الطلاب ====================== */
 
+const GRADE_ORDINALS_ = ['الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس', 'السابع', 'الثامن', 'التاسع', 'العاشر', 'الحادي عشر', 'الثاني عشر'];
+/** أرقام عربية/فارسية ← إنجليزية */
+const digits_ = v => clean_(v).replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6f0));
+const alef_ = v => String(v).replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
+/** الصف: 1 ← الصف الأول، "الثاني" ← الصف الثاني، وغير ذلك كما هو */
+function gradeName_(v) {
+  const t = digits_(v);
+  if (!t) return '';
+  const m = /^(?:الصف\s*)?(\d{1,2})(?:\s|$)/.exec(t);
+  if (m && +m[1] >= 1 && +m[1] <= GRADE_ORDINALS_.length) return 'الصف ' + GRADE_ORDINALS_[+m[1] - 1];
+  // الأول / أولى / الصف الأول / الصف الأول الابتدائي ← الصف الأول
+  const a = alef_(t).replace(/^الصف\s*/, '').replace(/\s+(الابتدائي|ابتدائي|الاعدادي|اعدادي|الثانوي|ثانوي)$/, '').replace(/^(اولي|اولي)$/, 'الاول').replace(/^اولي$/, 'الاول');
+  for (let i = GRADE_ORDINALS_.length - 1; i >= 0; i--) {
+    const o = alef_(GRADE_ORDINALS_[i]);
+    if (a === o || a === o.replace(/^ال/, '')) return 'الصف ' + GRADE_ORDINALS_[i];
+  }
+  return t;
+}
+/** رقم الصف (1..12) من اسمه، أو 0 */
+function gradeNo_(name) {
+  const t = alef_(digits_(name));
+  const d = /(\d+)/.exec(t);
+  if (d) return +d[1];
+  for (let i = GRADE_ORDINALS_.length - 1; i >= 0; i--) if (t.indexOf(alef_(GRADE_ORDINALS_[i])) >= 0) return i + 1;
+  return 0;
+}
+/** الرقم القومي المصري (14 رقماً): النوع وتاريخ الميلاد، أو null لو غير صالح */
+function nidInfo_(v) {
+  const n = digits_(v).replace(/\s+/g, '');
+  if (!/^[23]\d{13}$/.test(n)) return null;
+  const y = (n[0] === '2' ? 1900 : 2000) + +n.slice(1, 3), mo = +n.slice(3, 5), d = +n.slice(5, 7);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return { id: n, gender: +n[12] % 2 ? 'ذكر' : 'أنثى', birth: y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0') };
+}
+/** الرقم القومي بعد التحقق ('' لو فارغ) — يرمي خطأ لو مكتوب وغير صالح */
+function nationalId_(v) {
+  if (!clean_(v)) return '';
+  const i = nidInfo_(v);
+  if (!i) throw new Error('الرقم القومي "' + clean_(v) + '" غير صحيح (14 رقماً تبدأ بـ 2 أو 3)');
+  return i.id;
+}
+/** نوع الطالب: المكتوب، وإلا من الرقم القومي */
+function studentGender_(s) {
+  if (s.Gender === 'ذكر' || s.Gender === 'أنثى') return s.Gender;
+  const i = nidInfo_(s.National_ID);
+  return i ? i.gender : '';
+}
+
 function nextStudentCode_(students) {
   let max = 0;
   students.forEach(s => { const n = parseInt(s.Code, 10); if (!isNaN(n) && n > max) max = n; });
@@ -287,11 +438,13 @@ function nextStudentCode_(students) {
 }
 
 function studentObj_(data) {
+  const nid = nationalId_(data.National_ID), info = nidInfo_(nid);
   return {
     Name: requireField_(data.Name, 'أدخل اسم الطالب'),
     Class_ID: requireField_(data.Class_ID, 'اختر الفصل'),
-    Gender: clean_(data.Gender),
-    Birth_Date: clean_(data.Birth_Date),
+    National_ID: nid,
+    Gender: clean_(data.Gender) || (info ? info.gender : ''),
+    Birth_Date: clean_(data.Birth_Date) || (info ? info.birth : ''),
     Guardian_Name: clean_(data.Guardian_Name),
     Guardian_Phone: clean_(data.Guardian_Phone).replace(/\s+/g, ''),
     Address: clean_(data.Address),
@@ -303,8 +456,11 @@ function studentObj_(data) {
 
 function saveStudent_(data) {
   const obj = studentObj_(data);
-  if (!findById_('Classes', obj.Class_ID)) throw new Error('الفصل غير موجود');
+  const cls = findById_('Classes', obj.Class_ID);
+  if (!cls) throw new Error('الفصل غير موجود');
+  obj.Grade = clean_(cls.Grade);
   const students = readSheet_('Students');
+  if (obj.National_ID && students.some(s => s.National_ID === obj.National_ID && String(s.ID) !== String(data.ID || ''))) throw new Error('الرقم القومي مسجل لطالب آخر');
   if (data.ID) {
     const row = students.find(s => String(s.ID) === String(data.ID));
     if (!row) throw new Error('الطالب غير موجود');
@@ -318,7 +474,8 @@ function saveStudent_(data) {
 
 function importStudents_(data) {
   const classId = requireField_(data.Class_ID, 'اختر الفصل');
-  if (!findById_('Classes', classId)) throw new Error('الفصل غير موجود');
+  const cls = findById_('Classes', classId);
+  if (!cls) throw new Error('الفصل غير موجود');
   const rows = Array.isArray(data.rows) ? data.rows : [];
   if (!rows.length) throw new Error('لا توجد أسماء للاستيراد');
   if (rows.length > 500) throw new Error('الحد الأقصى 500 طالب في المرة الواحدة');
@@ -327,6 +484,7 @@ function importStudents_(data) {
   const now = new Date();
   const objs = rows.filter(r => clean_(r.Name)).map((r, i) => {
     const o = studentObj_(Object.assign({}, r, { Class_ID: classId }));
+    o.Grade = clean_(cls.Grade);
     o.ID = newId_('STU') + '-' + i; o.Code = String(code++); o.Created_At = now;
     return o;
   });
@@ -617,7 +775,7 @@ function bulkImport_(data, user) {
     });
     const r = upsert_('Classes', items, o => ['n:' + nameKey_(o.Name)], (it, old) => {
       const o = {
-        Grade: pick_(it.Grade, old && old.Grade), Section: pick_(it.Section, old && old.Section), Room: pick_(it.Room, old && old.Room),
+        Grade: pick_(gradeName_(it.Grade), old && old.Grade), Section: pick_(it.Section, old && old.Section), Room: pick_(it.Room, old && old.Room),
         Homeroom_Teacher_ID: clean_(it.Homeroom) ? teacherByName[nameKey_(it.Homeroom)] : (old ? old.Homeroom_Teacher_ID : ''),
         Notes: pick_(it.Notes, old && old.Notes)
       };
@@ -631,25 +789,42 @@ function bulkImport_(data, user) {
 
   // الطلاب
   if (lists.students.length) {
+    const classGrade = {}; readSheet_('Classes').forEach(c => { classGrade[String(c.ID)] = c.Grade; });
+    const seenNid = {};
     const genders = { 'ذكر': 'ذكر', 'ولد': 'ذكر', 'm': 'ذكر', 'male': 'ذكر', 'أنثى': 'أنثى', 'انثى': 'أنثى', 'أنثي': 'أنثى', 'بنت': 'أنثى', 'f': 'أنثى', 'female': 'أنثى' };
     const items = valid('students', it => {
       if (!clean_(it.Name)) return 'اسم الطالب مطلوب';
-      const classId = classByName[nameKey_(it.Class)];
-      if (!classId) return clean_(it.Class) ? 'الفصل "' + clean_(it.Class) + '" غير موجود' : 'الفصل مطلوب';
+      const classId = clean_(it.Class) ? classByName[nameKey_(it.Class)] : '';
+      if (clean_(it.Class) && !classId) return 'الفصل "' + clean_(it.Class) + '" غير موجود';
+      // بدون فصل يكفي الصف (التوزيع على الفصول لاحقاً من: الإدارة ← الفصول ← توزيع الطلاب)
+      const grade = classId ? clean_(classGrade[classId]) || gradeName_(it.Grade) : gradeName_(it.Grade);
+      if (!classId && !grade) return 'اكتب الفصل أو الصف';
+      let info = null;
+      if (clean_(it.National_ID)) { info = nidInfo_(it.National_ID); if (!info) return 'الرقم القومي "' + clean_(it.National_ID) + '" غير صحيح (14 رقماً)'; }
+      if (info) {
+        if (seenNid[info.id] && seenNid[info.id] !== it._row) return 'الرقم القومي مكرر في الملف (صف ' + seenNid[info.id] + ')';
+        seenNid[info.id] = it._row;
+      }
       if (clean_(it.Gender) && !genders[clean_(it.Gender).toLowerCase()]) return 'النوع يجب أن يكون ذكر أو أنثى';
       if (clean_(it.Status) && ['نشط', 'منقول', 'متخرج'].indexOf(clean_(it.Status)) < 0) return 'الحالة يجب أن تكون نشط أو منقول أو متخرج';
       if (clean_(it.Discount) !== '' && !(Number(it.Discount) >= 0)) return 'الخصم يجب أن يكون رقماً';
       if (clean_(it.Birth_Date) && !isDate_(it.Birth_Date)) return 'تاريخ الميلاد يجب أن يكون بالشكل 2015-09-30';
       if (clean_(it.Fee_Status) && FEE_STATUSES.indexOf(clean_(it.Fee_Status)) < 0) return 'حالة المصروفات يجب أن تكون: ' + FEE_STATUSES.join(' / ');
       if (clean_(it.Fee_Status) === 'معفي' && !clean_(it.Fee_Note)) return 'اكتب سبب الإعفاء';
-      return Object.assign({}, it, { Class_ID: classId, Gender: genders[clean_(it.Gender).toLowerCase()] || '' });
+      return Object.assign({}, it, {
+        Class_ID: classId, Grade: grade, National_ID: info ? info.id : '',
+        Gender: genders[clean_(it.Gender).toLowerCase()] || (info ? info.gender : ''),
+        Birth_Date: clean_(it.Birth_Date) || (info ? info.birth : '')
+      });
     });
     let code = nextStudentCode_(readSheet_('Students'));
     const r = upsert_('Students', items,
-      o => [clean_(o.Code) ? 'c:' + clean_(o.Code) : '', 'n:' + nameKey_(o.Name) + '|' + o.Class_ID],
+      o => [clean_(o.National_ID) ? 'i:' + clean_(o.National_ID) : '', clean_(o.Code) ? 'c:' + clean_(o.Code) : '', 'n:' + nameKey_(o.Name) + '|' + (o.Class_ID || 'g:' + clean_(o.Grade))],
       (it, old) => {
+        // بدون فصل في الملف: يبقى الطالب في فصله الحالي ما دام صفه لم يتغير
+        const classId = it.Class_ID || (old && old.Class_ID && clean_(old.Grade || classGrade[String(old.Class_ID)]) === it.Grade ? old.Class_ID : '');
         const o = {
-          Class_ID: it.Class_ID, Gender: it.Gender || (old ? old.Gender : ''), Birth_Date: pick_(it.Birth_Date, old && old.Birth_Date),
+          Class_ID: classId, Grade: it.Grade, National_ID: it.National_ID || (old ? old.National_ID : ''), Gender: it.Gender || (old ? old.Gender : ''), Birth_Date: pick_(it.Birth_Date, old && old.Birth_Date),
           Guardian_Name: pick_(it.Guardian_Name, old && old.Guardian_Name), Guardian_Phone: pick_(clean_(it.Guardian_Phone).replace(/\s+/g, ''), old && old.Guardian_Phone),
           Address: pick_(it.Address, old && old.Address), Discount: clean_(it.Discount) !== '' ? num_(it.Discount) : (old ? old.Discount : 0),
           Status: pick_(it.Status, old ? old.Status : 'نشط'), Notes: pick_(it.Notes, old && old.Notes)
@@ -1070,14 +1245,14 @@ function promoteStudents_(data) {
   if (!items.length && !grads.length) throw new Error('لا يوجد طلاب للترحيل');
   if (items.length + grads.length > 5000) throw new Error('عدد كبير جداً');
   const students = {}; readSheet_('Students').forEach(r => { students[String(r.ID)] = r; });
-  const classes = {}; readSheet_('Classes').forEach(c => { classes[String(c.ID)] = 1; });
+  const classes = {}; readSheet_('Classes').forEach(c => { classes[String(c.ID)] = { grade: clean_(c.Grade) }; });
   items.forEach(it => {
     const r = students[String(it.ID)];
     if (!r) throw new Error('الطالب غير موجود');
     if (!classes[String(it.Class_ID)]) throw new Error('الفصل غير موجود');
   });
   grads.forEach(id => { if (!students[id]) throw new Error('الطالب غير موجود'); });
-  items.forEach(it => { const r = students[String(it.ID)]; if (String(r.Class_ID) !== String(it.Class_ID)) updateRow_('Students', r._row, { Class_ID: String(it.Class_ID) }); });
+  items.forEach(it => { const r = students[String(it.ID)]; if (String(r.Class_ID) !== String(it.Class_ID)) updateRow_('Students', r._row, { Class_ID: String(it.Class_ID), Grade: classes[String(it.Class_ID)].grade }); });
   grads.forEach(id => updateRow_('Students', students[id]._row, { Status: 'متخرج' }));
   return { success: true, moved: items.length, graduated: grads.length };
 }
@@ -1140,7 +1315,7 @@ function loadDemoData_() {
   return { success: true };
 }
 
-const api = { EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_ };
+const api = { EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_, gradeName: gradeName_, gradeNo: gradeNo_, nidInfo: nidInfo_ };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else root.SchoolEngine = api;
 })(typeof self !== 'undefined' ? self : this);

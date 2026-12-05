@@ -33,6 +33,15 @@ function loadScriptOnce(src, global) {
   }
   return scriptOnce[src];
 }
+/** الرقم القومي المصري ← النوع وتاريخ الميلاد (نفس منطق engine.js) */
+function nidInfo(v) {
+  const n = String(v || '').replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660)).replace(/\s+/g, '');
+  if (!/^[23]\d{13}$/.test(n)) return null;
+  const y = (n[0] === '2' ? 1900 : 2000) + +n.slice(1, 3), mo = +n.slice(3, 5), d = +n.slice(5, 7);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return { id: n, gender: +n[12] % 2 ? 'ذكر' : 'أنثى', birth: y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0') };
+}
 /** رقم الصف الدراسي من اسمه (الصف الأول / الثاني الإعدادي / 3) لاقتراح الترحيل */
 function gradeRank(g) {
   const s = String(g || '');
@@ -57,6 +66,7 @@ function schoolTools() {
     prom: { term: '', keepFailed: true, map: {}, newYear: '', done: '' },
     duty: { grid: {}, dirty: false },
     backupAt: 0,
+    dist: { grade: '', boys: 0, girls: 0, mixed: 2, plan: null, error: '', done: false },
     wipe: { show: false, groups: {}, backupDone: false, backupBusy: false, code: '', input: '', busy: false, done: '' },
 
     initTools() {
@@ -564,6 +574,125 @@ function schoolTools() {
       if (!this.backupAt) return 'لم تُنزّل نسخة احتياطية من هذا الجهاز بعد';
       return 'آخر نسخة: ' + this.dateKey(new Date(this.backupAt));
     },
+
+    /* ================= الرقم القومي ================= */
+    /** عند كتابة الرقم القومي في نموذج الطالب: النوع وتاريخ الميلاد تلقائياً */
+    applyNid(form) {
+      const i = nidInfo(form.National_ID);
+      if (!i) return;
+      form.Gender = i.gender;
+      form.Birth_Date = i.birth;
+    },
+    nidState(v) { return !String(v || '').trim() ? '' : (nidInfo(v) ? 'ok' : 'bad'); },
+    studentGenderOf(s) { if (s.Gender === 'ذكر' || s.Gender === 'أنثى') return s.Gender; const i = nidInfo(s.National_ID); return i ? i.gender : ''; },
+
+    /* ================= توزيع الطلاب على الفصول ================= */
+    get unassignedCount() { return this.data.Students.filter(s => !INACTIVE[s.Status] && !this.classById(s.Class_ID)).length; },
+    gradeStudents(grade) { return this.data.Students.filter(s => !INACTIVE[s.Status] && this.studentGrade(s) === grade); },
+    get distStats() {
+      const list = this.dist.grade ? this.gradeStudents(this.dist.grade) : [];
+      const g = list.map(s => this.studentGenderOf(s));
+      return {
+        total: list.length, boys: g.filter(x => x === 'ذكر').length, girls: g.filter(x => x === 'أنثى').length, unknown: g.filter(x => !x).length,
+        unassigned: list.filter(s => !this.classById(s.Class_ID)).length, classes: this.classes.filter(c => c.Grade === this.dist.grade).length
+      };
+    },
+    get distTotalClasses() { return ['boys', 'girls', 'mixed'].reduce((n, k) => n + (Math.max(0, Math.floor(this.num(this.dist[k]))) || 0), 0); },
+    openDist(grade) {
+      const g = grade || this.dist.grade || this.grades[0] || '';
+      this.dist = { grade: g, boys: 0, girls: 0, mixed: 0, plan: null, error: '', done: false };
+      this.distSuggest();
+      this.admView = 'classes';
+    },
+    /** اقتراح: عدد فصول الصف الحالي أو فصل لكل 40 طالب، مشترك */
+    distSuggest() {
+      const st = this.distStats;
+      const cur = this.classes.filter(c => c.Grade === this.dist.grade);
+      const by = m => cur.filter(c => c.Gender_Mode === m).length;
+      if (cur.length && (by('بنين') || by('بنات'))) { this.dist.boys = by('بنين'); this.dist.girls = by('بنات'); this.dist.mixed = cur.length - by('بنين') - by('بنات'); }
+      else { this.dist.boys = 0; this.dist.girls = 0; this.dist.mixed = cur.length || Math.max(1, Math.ceil(st.total / 40)); }
+      this.dist.plan = null; this.dist.error = ''; this.dist.done = false;
+    },
+    distPayload() { return { grade: this.dist.grade, boys: this.num(this.dist.boys), girls: this.num(this.dist.girls), mixed: this.num(this.dist.mixed) }; },
+    /** معاينة بنفس منطق الحفظ على نسخة من البيانات (لا يُحفظ شيء) */
+    async previewDist() {
+      this.dist.plan = null; this.dist.error = ''; this.dist.done = false;
+      try {
+        if (!window.SchoolEngine) await loadScript('engine.js');
+        this.dist.plan = window.SchoolEngine.run('distributeStudents', this.distPayload(), this.user, this.serverData()).result;
+      } catch (e) { this.dist.error = e.message; }
+    },
+    runDist() {
+      const st = this.distStats, n = this.distTotalClasses;
+      this.confirmAction('سيتم توزيع كل طلاب ' + this.dist.grade + ' (' + st.total + ' طالب) على ' + n + ' فصل، وتُرقّم الفصول من جديد. متابعة؟', async () => {
+        const res = await this.run('distributeStudents', this.distPayload(), 'تم توزيع الطلاب على الفصول');
+        if (res) { this.dist.plan = res; this.dist.done = true; }
+      });
+    },
+
+    /* ================= الكشف الرسمي بأسماء الطلاب حسب الفصل ================= */
+    get rosterYear() {
+      const y = String(this.setting('Academic_Year', '')).trim();
+      if (y) return y.replace(/\s*[\/\\]\s*/, '-');
+      const d = new Date(), Y = d.getFullYear();
+      return d.getMonth() >= 7 ? Y + '-' + (Y + 1) : (Y - 1) + '-' + Y;
+    },
+    /** ترتيب الكشف: البنين أبجدياً ثم البنات أبجدياً */
+    rosterList(classId) {
+      const list = this.classStudents(classId);
+      const rank = s => { const g = this.studentGenderOf(s); return g === 'ذكر' ? 0 : g === 'أنثى' ? 1 : 2; };
+      return list.slice().sort((a, b) => rank(a) - rank(b) || String(a.Name).localeCompare(String(b.Name), 'ar'));
+    },
+    printRoster(classIds) {
+      const ids = (classIds || []).filter(id => this.classById(id));
+      if (!ids.length) return this.notify('اختر فصلاً', 'error');
+      const e = x => this.escape(x == null ? '' : x);
+      const gov = this.setting('Governorate', ''), edu = this.setting('Edu_Admin', ''), aff = this.setting('Affiliation', '') || 'رسمى', stage = this.setting('Stage', '');
+      const now = new Date(), date = (now.getMonth() + 1) + '/' + now.getDate() + '/' + now.getFullYear();
+      const PER = 60, HALF = 30;
+      const pages = [];
+      ids.forEach(id => {
+        const c = this.classById(id), list = this.rosterList(id);
+        const nPages = Math.max(1, Math.ceil(list.length / PER));
+        const clsName = String(c.Name).replace(/\s*\/\s*/g, ' / ');
+        for (let p = 0; p < nPages; p++) {
+          const chunk = list.slice(p * PER, (p + 1) * PER);
+          const table = (from, part) => part.length ? `<table class="rt"><tr><th class="n">م</th><th class="c">كود الطالب</th><th>اسم الطالب</th></tr>${part.map((s, i) => `<tr><td class="n">${from + i + 1}</td><td class="c">${e(s.Code)}</td><td class="nm">${e(s.Name)}</td></tr>`).join('')}</table>` : '<div class="rt"></div>';
+          pages.push(`<div class="rp">
+            <div class="rh">
+              <div class="org">${gov ? `<b>مديرية التربية والتعليم ب${e(gov)}</b>` : ''}${edu ? `<span>إدارة ${e(edu)} التعليمية</span>` : ''}<span>${e(this.schoolName)}</span></div>
+              <div class="ttl">كشف بأسماء الطلاب حسب الفصل (${e(this.rosterYear)})</div>
+            </div>
+            <div class="rc"><span class="cl">فصل: <b dir="ltr">${e(clsName)}</b></span><span class="cnt">عدد الطلبة (${list.length}) طالب</span></div>
+            <div class="info"><table>
+              <tr><td class="k">المديرية:</td><td>${e(gov)}</td><td class="k">الإدارة:</td><td>${e(edu)}</td></tr>
+              <tr><td class="k">التبعية:</td><td>${e(aff)}</td><td class="k">المرحلة:</td><td>${e(stage)}</td></tr>
+              <tr><td class="k">المدرسة:</td><td>${e(this.schoolName)}</td><td></td><td class="g">${e(c.Grade)}</td></tr>
+            </table></div>
+            <div class="cols">${table(p * PER, chunk.slice(0, HALF))}${table(p * PER + HALF, chunk.slice(HALF))}</div>
+            <div class="rf">
+              <div class="l1"><span>تمت مراجعة بيانات الطلبة بمعرفة شئون الطلبة والبيانات مطابقة لما ورد بملفات الطلبة</span><span>صفحة: ${p + 1} من ${nPages}</span><span>${date}</span></div>
+              <div class="sg"><div>شئون الطلبة<i></i></div><div>مسئول المعلومات<i></i></div><div class="pr">مدير المدرسة<i></i></div></div>
+            </div>
+          </div>`);
+        }
+      });
+      const css = `<style>@page{size:A4;margin:8mm 9mm}
+        .rp{height:279mm;display:flex;flex-direction:column;page-break-after:always;font-family:Arial,Tahoma,sans-serif;color:#000;box-sizing:border-box}.rp:last-child{page-break-after:auto}
+        .rh{display:flex;justify-content:space-between;align-items:center;gap:6mm}
+        .org{display:flex;flex-direction:column;font-size:12px;line-height:1.5;text-align:right}.org b{font-size:13px}
+        .ttl{background:#d9d9d9;border-radius:10px;padding:3mm 6mm;font-size:19px;font-weight:900;white-space:nowrap}
+        .rc{display:flex;justify-content:space-around;align-items:baseline;margin:2mm 0 1mm;font-weight:bold}.rc .cl{font-size:20px}.rc .cl b{font-size:26px;font-weight:900}.rc .cnt{font-size:14px}
+        .info{border:3px double #000;padding:1mm 2mm;margin:0 18mm 3mm}.info table{width:100%;border-collapse:collapse;margin:0;font-size:14px}
+        .info td{border:0;border-bottom:1px solid #000;padding:1.4mm 2mm;text-align:right}.info tr:last-child td{border-bottom:0}.info td.k{font-weight:900;width:16%;font-size:15px}.info td.g{text-align:center;font-weight:bold}
+        .cols{display:flex;gap:5mm;align-items:flex-start}.cols>*{flex:1}
+        .rt{border-collapse:collapse;margin:0;font-size:12.5px;width:100%}.rt th,.rt td{border:1px solid #000;padding:0 1.5mm;height:5.9mm;text-align:center}
+        .rt th{background:#fff;font-weight:900}.rt .n{width:8mm}.rt .c{width:24mm;font-weight:bold;letter-spacing:.3px}.rt td.nm{text-align:right;font-weight:bold;white-space:nowrap;overflow:hidden}
+        .rf{margin-top:auto;font-size:12px;font-weight:bold}.rf .l1{display:flex;justify-content:space-between;gap:4mm;align-items:baseline}.rf .l1 span:first-child{font-size:13px}
+        .sg{display:flex;justify-content:space-between;margin-top:2mm;padding:0 4mm}.sg div{display:flex;flex-direction:column;align-items:center;gap:7mm;width:30%}.sg i{display:block;width:100%;border-bottom:1.5px dotted #000}.sg .pr{margin-top:6mm}</style>`;
+      this.printHtml('كشف بأسماء الطلاب حسب الفصل', css + pages.join(''));
+    },
+    printGradeRosters(grade) { this.printRoster(this.classes.filter(c => c.Grade === grade).map(c => c.ID)); },
 
     /* ================= حذف البيانات (بعد نسخة احتياطية + كود تأكيد) ================= */
     get wipeGroups() { return WIPE_GROUPS; },

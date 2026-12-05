@@ -773,6 +773,57 @@ function del(url) {
     assert(again[0] === 0 && again[1] === before.cls, JSON.stringify(again));
   });
 
+  await step('شيت الطلاب (الاسم/كود/رقم قومي/صف) ← توزيع تلقائي على الفصول ← الكشف الرسمي', async () => {
+    const nid = (i, male) => '3190101' + '01' + String(i).padStart(3, '0') + (male ? '1' : '2') + '1';
+    const boysN = ['احمد', 'ادم', 'اسد', 'امير', 'اياد', 'ايمن', 'باسم', 'حسن', 'خالد', 'زياد', 'سيف', 'عمر', 'كريم', 'مازن', 'محمد', 'محمود', 'مصطفى', 'نور', 'هشام', 'وليد', 'ياسر', 'يوسف', 'يحيى', 'يونس'];
+    const girlsN = ['اسراء', 'اسماء', 'آلاء', 'امال', 'اميره', 'امينة', 'انغام', 'بسمة', 'تاله', 'جنات', 'جنه', 'جنى', 'جودي', 'حلا', 'دينا', 'رنا', 'سما', 'شهد', 'فرح'];
+    // نفس أعمدة شئون الطلبة: الاسم، كود، رقم قومي، صف (الصف رقم، والرقم القومي رقم في Excel)
+    const aoa = [['الاسم', 'كود', 'رقم قومي', 'صف']];
+    girlsN.forEach((n, i) => aoa.push([n + ' سعيد', 510200000 + i, Number(nid(100 + i, false)), '١']));
+    boysN.forEach((n, i) => aoa.push([n + ' سعيد', 510100000 + i, Number(nid(i, true)), 1]));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'الطلاب');
+    const file = path.join(require('os').tmpdir(), 'school-grade1.xlsx');
+    XLSX.writeFile(wb, file);
+    await tab('الطلاب');
+    await page.click('button.chip:has-text("Excel") >> visible=true');
+    await page.setInputFiles('.fixed:visible input[type=file]', file);
+    await page.waitForSelector('text=راجع ثم استورد');
+    const sec = await app(() => document.body._x_dataStack[0].xls.sections.map(s => [s.key, s.added, s.errors.length]));
+    assert(JSON.stringify(sec) === JSON.stringify([['students', 43, 0]]), JSON.stringify(sec));
+    await page.click('button:has-text("استيراد 43 صف")');
+    await idle();
+    const imp = await app(() => { const a = document.body._x_dataStack[0]; const s = a.data.Students.find(x => x.Name === 'احمد سعيد'); return { un: a.unassignedCount, grade: s.Grade, g: s.Gender, b: s.Birth_Date, nid: s.National_ID, code: s.Code }; });
+    assert(imp.un === 43 && imp.grade === 'الصف الأول' && imp.g === 'ذكر' && imp.b === '2019-01-01' && imp.nid === nid(0, true) && imp.code === '510100000', JSON.stringify(imp));
+    await page.waitForSelector('text=43 طالب بدون فصل');
+    await page.click('button.chip:has-text("توزيع")');
+    await page.waitForSelector('#distCard', { state: 'visible' });
+    assert(await app(() => document.body._x_dataStack[0].dist.grade) === 'الصف الأول', 'grade preset');
+    await page.fill('input[data-dist="mixed"]', '0');
+    await page.fill('input[data-dist="boys"]', '1');
+    await page.fill('input[data-dist="girls"]', '1');
+    await page.click('#distCard button:has-text("معاينة")');
+    await page.waitForSelector('#distPlan');
+    const pv = await app(() => document.body._x_dataStack[0].dist.plan.classes.map(c => [c.name, c.mode, c.total]));
+    assert(JSON.stringify(pv) === JSON.stringify([['1/1', 'بنين', 24], ['1/2', 'بنات', 19]]), JSON.stringify(pv));
+    assert(await app(() => document.body._x_dataStack[0].unassignedCount) === 43, 'preview saves nothing');
+    await page.click('#distCard button:has-text("تنفيذ التوزيع")');
+    await page.click('button:has-text("تأكيد")');
+    await page.waitForFunction(() => document.body._x_dataStack[0].dist.done, null, { timeout: 20000 });
+    await shot('f25-distribute');
+    const res = await app(() => { const a = document.body._x_dataStack[0]; const c = a.classes.filter(x => x.Grade === 'الصف الأول'); return { un: a.unassignedCount, cls: c.map(x => [x.Name, x.Gender_Mode, a.classStudents(x.ID).length]) }; });
+    assert(res.un === 0 && JSON.stringify(res.cls.slice(0, 2)) === JSON.stringify([['1/1', 'بنين', 24], ['1/2', 'بنات', 19]]), JSON.stringify(res));
+    // الكشف الرسمي: رأس الكشف وبيانات المدرسة والعدد، والترتيب أبجدي
+    const html = await printed(() => page.click('#distPlan button >> nth=0'), 'f26-roster');
+    assert(html.includes('كشف بأسماء الطلاب حسب الفصل') && html.includes('1 / 1') && html.includes('عدد الطلبة (24) طالب') && html.includes('الصف الأول'), 'roster header');
+    assert(html.includes('شئون الطلبة') && html.includes('مسئول المعلومات') && html.includes('صفحة: 1 من 1'), 'roster footer');
+    const names = [...html.matchAll(/<td class="nm">([^<]+)<\/td>/g)].map(m => m[1]);
+    assert(names.length === 24 && names[0] === 'احمد سعيد' && names[1] === 'ادم سعيد', names.slice(0, 3).join());
+    // فصل البنات: البنات فقط، والجدول الثاني يبدأ بعد 30
+    const girlsHtml = await printed(() => page.click('#distPlan button >> nth=1'));
+    assert(girlsHtml.includes('عدد الطلبة (19) طالب') && !girlsHtml.includes('احمد سعيد'), 'girls roster');
+  });
+
   if (errors.length) { console.log('JS errors:\n' + errors.join('\n')); process.exitCode = 1; }
   else console.log('no JS errors');
   await browser.close();

@@ -323,4 +323,70 @@ assert.deepStrictEqual([stR.Fee_Status, stR.Fee_Note], ['سدد', '']);
 const del = ok(A('deleteAttendance', { id: 'ATT-2026-11-28-' + cls }));
 assert.deepStrictEqual(Object.keys(del.touched.Attendance.deleted), ['ATT-2026-11-28-' + cls]);
 assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
+// ====== الصف من رقم + الرقم القومي + التوزيع التلقائي على الفصول ======
+{
+  assert.strictEqual(E.gradeName('1'), 'الصف الأول'); assert.strictEqual(E.gradeName('٦'), 'الصف السادس');
+  assert.strictEqual(E.gradeName('الصف الثالث الابتدائي'), 'الصف الثالث'); assert.strictEqual(E.gradeName('أولى'), 'الصف الأول');
+  const nid = (i, male) => '3190101' + '01' + String(i).padStart(3, '0') + (male ? '1' : '2') + '1';
+  assert.deepStrictEqual(E.nidInfo(nid(5, true)), { id: nid(5, true), gender: 'ذكر', birth: '2019-01-01' });
+  assert.strictEqual(E.nidInfo(nid(5, false)).gender, 'أنثى');
+  assert.strictEqual(E.nidInfo('31913010101231'), null);
+  db = { Settings: db.Settings };
+  const boysN = ['احمد', 'ادم', 'اسد', 'امير', 'اياد', 'ايمن', 'باسم', 'حسن', 'خالد', 'زياد', 'سيف', 'عمر', 'كريم', 'مازن', 'محمد', 'محمود', 'مصطفى', 'نور', 'هشام', 'وليد', 'ياسر', 'يوسف', 'يحيى', 'يونس'];
+  const girlsN = ['اسراء', 'اسماء', 'آلاء', 'امال', 'اميره', 'امينة', 'انغام', 'بسمة', 'تاله', 'جنات', 'جنه', 'جنى', 'جودي', 'حلا', 'دينا', 'رنا', 'سما', 'شهد', 'فرح'];
+  const rows = [];
+  boysN.forEach((n, i) => rows.push({ _row: rows.length + 2, Code: String(510000000 + rows.length), Name: n + ' محمد', National_ID: nid(i, true), Grade: '1' }));
+  girlsN.forEach((n, i) => rows.push({ _row: rows.length + 2, Code: String(510000000 + rows.length), Name: n + ' علي', National_ID: nid(100 + i, false), Grade: '١' }));
+  rows.push({ _row: 99, Name: 'طالب ثاني', Grade: 'الثاني', Gender: 'ذكر' });
+  // معاينة: رقم قومي خاطئ ومكرر وصف ناقص
+  const pv = E.run('bulkImport', { preview: true, students: rows.concat([{ _row: 100, Name: 'خطأ', National_ID: '123', Grade: '1' }, { _row: 101, Name: 'مكرر', National_ID: nid(0, true), Grade: '1' }, { _row: 102, Name: 'بدون صف' }]) }, ADMIN, db).result; // المعاينة لا تُحفظ
+  assert.deepStrictEqual(pv.errors.students.map(e => e._row).sort(), [100, 101, 102]);
+  const im = ok(A('bulkImport', { students: rows }));
+  assert.deepStrictEqual(im.result.students, { added: 44, updated: 0 });
+  const g1 = db.Students.filter(x => x.Grade === 'الصف الأول');
+  assert.strictEqual(g1.length, 43); assert(g1.every(x => !x.Class_ID));
+  assert.strictEqual(g1.filter(x => x.Gender === 'ذكر').length, 24);
+  assert.strictEqual(db.Students.find(x => x.Name === 'احمد محمد').Birth_Date, '2019-01-01');
+  assert.strictEqual(db.Students.find(x => x.Name === 'احمد محمد').Code, '510000000');
+  // إعادة الاستيراد: تحديث بالرقم القومي وليس تكراراً
+  assert.deepStrictEqual(ok(A('bulkImport', { students: rows.slice(0, 3).map(r => Object.assign({}, r, { Name: r.Name + ' حسن', Code: '' })) })).result.students, { added: 0, updated: 3 });
+  fail(S('distributeStudents', { grade: '1', mixed: 2 }), /صلاحية/);
+  fail(A('distributeStudents', { grade: '1' }), /عدد الفصول/);
+  fail(A('distributeStudents', { grade: '5', mixed: 1 }), /لا يوجد طلاب/);
+  fail(A('distributeStudents', { grade: '1', boys: 2 }), /البنات ولا يوجد فصل/);
+  // مشترك: فصلان متساويان وكل فصل فيه بنين وبنات بالتساوي
+  const d1 = ok(A('distributeStudents', { grade: '1', mixed: 2 }));
+  assert.deepStrictEqual(d1.classes.map(c => [c.name, c.mode, c.total, c.boys, c.girls]), [['1/1', 'مشترك', 22, 12, 10], ['1/2', 'مشترك', 21, 12, 9]]);
+  assert.strictEqual(db.Classes.length, 2); assert(db.Classes.every(c => c.Grade === 'الصف الأول'));
+  const c1 = db.Classes.find(c => c.Name === '1/1').ID;
+  assert.strictEqual(db.Students.filter(x => x.Class_ID === c1).length, 22);
+  // الترتيب الأبجدي موزع بالتناوب: الأول للفصل الأول والثاني للفصل الثاني
+  assert.strictEqual(db.Students.find(x => x.Name.startsWith('احمد')).Class_ID, c1);
+  assert.notStrictEqual(db.Students.find(x => x.Name.startsWith('ادم')).Class_ID, c1);
+  // بنين وبنات منفصلين: نفس الفصول يعاد استخدامها
+  const d2 = ok(A('distributeStudents', { grade: 'الصف الأول', boys: 1, girls: 1 }));
+  assert.deepStrictEqual(d2.classes.map(c => [c.name, c.mode, c.total, c.created]), [['1/1', 'بنين', 24, false], ['1/2', 'بنات', 19, false]]);
+  assert(db.Students.filter(x => x.Class_ID === c1).every(x => x.Gender === 'ذكر'));
+  // ثلاثة فصول (بنين + بنات + مشترك): يُنشأ فصل ثالث والأحجام متقاربة
+  const d3 = ok(A('distributeStudents', { grade: '1', boys: 1, girls: 1, mixed: 1 }));
+  assert.deepStrictEqual(d3.classes.map(c => [c.name, c.mode, c.created]), [['1/1', 'بنين', false], ['1/2', 'بنات', false], ['1/3', 'مشترك', true]]);
+  assert(d3.classes.every(c => c.total >= 14 && c.total <= 15), JSON.stringify(d3.classes));
+  assert.strictEqual(d3.classes[2].boys + d3.classes[2].girls, d3.classes[2].total);
+  // تقليل العدد: الفصل الزائد يبقى فارغاً ويُذكر
+  const d4 = ok(A('distributeStudents', { grade: '1', mixed: 2 }));
+  assert.deepStrictEqual(d4.extra, ['1/3']);
+  assert.strictEqual(db.Students.filter(x => x.Class_ID === db.Classes.find(c => c.Name === '1/3').ID).length, 0);
+  // طالب بدون نوع: الفصول المنفصلة مرفوضة والمشتركة مقبولة
+  ok(A('bulkImport', { students: [{ _row: 2, Name: 'بدون نوع', Grade: '1' }] }));
+  fail(A('distributeStudents', { grade: '1', boys: 1, girls: 1 }), /بدون نوع/);
+  ok(A('distributeStudents', { grade: '1', mixed: 2 }));
+  // الصف الثاني مستقل
+  assert.strictEqual(ok(A('distributeStudents', { grade: '2', mixed: 1 })).classes[0].name, '2/1');
+  // الطالب المضاف يدوياً يأخذ صف فصله، والرقم القومي لا يتكرر
+  ok(A('saveStudent', { Name: 'يدوي', Class_ID: c1, National_ID: nid(500, false) }));
+  const man = db.Students.find(x => x.Name === 'يدوي');
+  assert.deepStrictEqual([man.Grade, man.Gender, man.Birth_Date], ['الصف الأول', 'أنثى', '2019-01-01']);
+  fail(A('saveStudent', { Name: 'مكرر', Class_ID: c1, National_ID: nid(500, false) }), /مسجل لطالب آخر/);
+  fail(A('saveStudent', { Name: 'خطأ', Class_ID: c1, National_ID: '999' }), /غير صحيح/);
+}
 console.log('all engine tests passed');
