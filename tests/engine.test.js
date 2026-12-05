@@ -389,4 +389,67 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   fail(A('saveStudent', { Name: 'مكرر', Class_ID: c1, National_ID: nid(500, false) }), /مسجل لطالب آخر/);
   fail(A('saveStudent', { Name: 'خطأ', Class_ID: c1, National_ID: '999' }), /غير صحيح/);
 }
+
+// ===== مراجعة الاستيراد والفصل والترم والترحيل =====
+{
+  db = { Settings: [{ Key: 'Terms', Value: 'الترم الأول,الترم الثاني' }, { Key: 'Current_Term', Value: 'الترم الثاني' }] };
+  // معاينة بدون اعتماد التغييرات
+  const P = d => E.run('bulkImport', Object.assign({ preview: true }, d), ADMIN, db).result;
+  const nid = (i, male) => '3190101' + '01' + String(i).padStart(3, '0') + (male ? '1' : '2') + '1';
+  // 1) طالبان بنفس الاسم في نفس الصف بدون رقم قومي: طالبان منفصلان + تنبيه
+  let p = P({ students: [{ _row: 2, Name: 'محمد أحمد علي', Grade: '1' }, { _row: 3, Name: 'محمد أحمد علي', Grade: '1' }] });
+  assert.strictEqual(p.result.students.added, 2); assert.strictEqual(p.warnings.students.length, 2);
+  ok(A('bulkImport', { students: [{ _row: 2, Name: 'محمد أحمد علي', Grade: '1' }, { _row: 3, Name: 'محمد أحمد علي', Grade: '1' }] }));
+  assert.strictEqual(db.Students.length, 2);
+  // إعادة الاستيراد بنفس الاسم أصبحت غامضة: خطأ يطلب الكود أو الرقم القومي
+  p = P({ students: [{ _row: 2, Name: 'محمد احمد علي', Grade: '1' }] });
+  assert(/اكتب الكود أو الرقم القومي/.test(p.errors.students[0].msg), JSON.stringify(p.errors));
+  // 2) الهمزات والتاء المربوطة: أحمد = احمد (تحديث لا تكرار)
+  ok(A('bulkImport', { students: [{ _row: 2, Name: 'أحمد محمود عطية', Grade: 'الصف الأول' }] }));
+  ok(A('bulkImport', { students: [{ _row: 2, Name: 'احمد  محمود عطيه', Grade: '1', Guardian_Phone: '01000000001' }] }));
+  assert.strictEqual(db.Students.filter(s => s.Name.includes('محمود')).length, 1);
+  // طالب بالاسم لكن له رقم قومي مختلف عن الموجود: طالب جديد وليس تحديثاً
+  ok(A('bulkImport', { students: [{ _row: 2, Name: 'سارة علي', Grade: '1', National_ID: nid(1, false) }] }));
+  ok(A('bulkImport', { students: [{ _row: 2, Name: 'ساره علي', Grade: '1', National_ID: nid(2, false) }] }));
+  assert.strictEqual(db.Students.filter(s => s.Name.includes('علي') && s.National_ID).length, 2);
+  // 3) النوع المكتوب عكس الرقم القومي: يُعتمد الرقم القومي مع تنبيه
+  p = P({ students: [{ _row: 2, Name: 'منى', Grade: '1', Gender: 'ذكر', National_ID: nid(3, false) }] });
+  assert(/عكس الرقم القومي/.test(p.warnings.students[0].msg));
+  // 4) الفصل بالأرقام العربي ونوع الفصل من Excel
+  ok(A('bulkImport', { classes: [{ _row: 2, Name: '1/1', Grade: '1', Gender_Mode: 'مختلط' }, { _row: 3, Name: '1/2', Grade: '1', Gender_Mode: 'بنات' }] }));
+  assert.deepStrictEqual(db.Classes.map(c => c.Gender_Mode), ['مشترك', 'بنات']);
+  fail(A('bulkImport', { classes: [{ _row: 2, Name: '1/3', Gender_Mode: 'xx' }] }), /نوع الفصل/);
+  ok(A('bulkImport', { students: [{ _row: 2, Name: 'طالب الفصل', Class: '١ / ١', Grade: '2' }] }));
+  const c11 = db.Classes.find(c => c.Name === '1/1').ID, c12 = db.Classes.find(c => c.Name === '1/2').ID;
+  assert.strictEqual(db.Students.find(s => s.Name === 'طالب الفصل').Class_ID, c11);
+  // 5) بند رسوم بصف "1" = الصف الأول
+  ok(A('bulkImport', { feePlans: [{ _row: 2, Name: 'مصروفات', Grade: '1', Amount: '500' }] }));
+  ok(A('saveFeePlan', { Name: 'كتب', Grade: '٢', Amount: 100 }));
+  assert.deepStrictEqual(db.FeePlans.map(f => f.Grade), ['الصف الأول', 'الصف الثاني']);
+  // 6) طالب بدون فصل: يتعدل ويتحفظ بالصف، والنوع من الرقم القومي
+  const un = db.Students.find(s => s.Name === 'أحمد محمود عطية' || s.Name === 'احمد  محمود عطيه' || s.Name.includes('محمود'));
+  ok(A('saveStudent', Object.assign({}, un, { Class_ID: '', National_ID: nid(4, true), Gender: 'أنثى', Notes: 'تعديل' })));
+  const un2 = db.Students.find(s => s.ID === un.ID);
+  assert.deepStrictEqual([un2.Class_ID, un2.Grade, un2.Gender, un2.Notes], ['', 'الصف الأول', 'ذكر', 'تعديل']);
+  fail(A('saveStudent', { Name: 'بلا صف' }), /الفصل أو الصف/);
+  ok(A('saveStudent', { Name: 'جديد بالصف', Grade: '3' }));
+  assert.strictEqual(db.Students.find(s => s.Name === 'جديد بالصف').Grade, 'الصف الثالث');
+  // 7) الترم: "1" / "الفصل الدراسي الأول" ← الترم الأول، فارغ ← الترم الحالي، غير معروف ← خطأ
+  ok(A('saveSubject', { Name: 'عربي' }));
+  const sub = db.Subjects[0].ID;
+  ok(A('saveExam', { Name: 'شهر', Term: 'الفصل الدراسي الأول', Class_ID: c11, Subject_ID: sub, Max_Score: 20, Pass_Score: 10 }));
+  ok(A('saveExam', { Name: 'شهر2', Term: '', Class_ID: c11, Subject_ID: sub, Max_Score: 20, Pass_Score: 10 }));
+  assert.deepStrictEqual(db.Exams.map(x => x.Term), ['الترم الأول', 'الترم الثاني']);
+  fail(A('saveExam', { Name: 'x', Term: 'الصيفي', Class_ID: c11, Subject_ID: sub, Max_Score: 20, Pass_Score: 10 }), /غير موجود — المتاح/);
+  p = P({ exams: [{ _row: 2, Exam: 'شهر', Class: '1/1', Subject: 'عربي', Term: 'الترم 1', Code: '', Student: 'طالب الفصل', Score: '15' },
+    { _row: 3, Exam: 'شهر', Class: '1/1', Subject: 'عربي', Term: 'الثالث', Student: 'طالب الفصل', Score: '15' }] });
+  assert.strictEqual(p.result.exams.updated, 1); assert(/الترم "الثالث"/.test(p.errors.exams[0].msg));
+  // 8) الترحيل للصف التالي بدون فصل
+  const st = db.Students.find(s => s.Name === 'طالب الفصل');
+  ok(A('promoteStudents', { items: [{ ID: st.ID, Grade: 'الصف الثاني' }] }));
+  const st2 = db.Students.find(s => s.ID === st.ID);
+  assert.deepStrictEqual([st2.Class_ID, st2.Grade], ['', 'الصف الثاني']);
+  fail(A('promoteStudents', { items: [{ ID: st.ID }] }), /الصف غير محدد/);
+  void c12;
+}
 console.log('all engine tests passed');

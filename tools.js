@@ -384,13 +384,16 @@ function schoolTools() {
     },
 
     /* ================= 5) اللجان وأرقام الجلوس ================= */
-    get gradeNames() { return Array.from(new Set(this.classes.map(c => c.Grade).filter(Boolean))); },
+    get gradeNames() { return this.grades; },
+    /** اقتراحات الصف: الموجودة + الصفوف القياسية */
+    get gradeOptions() { return Array.from(new Set(this.grades.concat(ORDINALS.map(o => 'الصف ' + o)))); },
     toggleSeatGrade(g) { const a = this.seat.grades.slice(), i = a.indexOf(g); if (i >= 0) a.splice(i, 1); else a.push(g); this.seat.grades = a; },
     get seatList() {
       const f = this.seat, set = new Set(f.grades), size = Math.max(1, Math.floor(this.num(f.size)) || 20);
-      const cls = this.classes.filter(c => set.has(c.Grade)).map(c => c.ID);
-      const list = this.activeStudents.filter(s => cls.includes(s.Class_ID));
-      list.sort((a, b) => (f.order === 'class' ? this.className(a.Class_ID).localeCompare(this.className(b.Class_ID), 'ar') : 0) || this.byName(a, b));
+      // بالصف (يشمل الطلاب الذين لم يوزعوا على فصل بعد)
+      const list = this.activeStudents.filter(s => set.has(this.studentGrade(s)));
+      const cn = s => (this.classById(s.Class_ID) ? this.className(s.Class_ID) : '');
+      list.sort((a, b) => (f.order === 'class' ? cn(a).localeCompare(cn(b), 'ar') : 0) || this.byName(a, b));
       // نوع اللجان: مشتركة، أو منفصلة (بنين ثم بنات، وكل نوع يبدأ لجنة جديدة)، أو نوع واحد فقط
       const mode = f.gender || 'mixed', gOf = s => this.studentGenderOf(s);
       let groups;
@@ -421,7 +424,7 @@ function schoolTools() {
       const pages = this.committees.map(c => `<div class="page">${this.printHeader(e(title) + ' — لجنة رقم ' + c.no + (this.seat.gender === 'mixed' ? '' : ' (' + e(c.type) + ')'))}
         <p class="muted">أرقام الجلوس من ${c.from} إلى ${c.to} — عدد الطلاب ${c.list.length}</p>
         <table><tr><th>م</th><th>رقم الجلوس</th><th>اسم الطالب</th><th>الفصل</th><th>توقيع الطالب</th><th>ملاحظات</th></tr>
-        ${c.list.map((x, i) => `<tr><td>${i + 1}</td><td><b>${x.seat}</b></td><td class="left">${e(x.s.Name)}</td><td>${e(this.className(x.s.Class_ID))}</td><td></td><td></td></tr>`).join('')}</table>
+        ${c.list.map((x, i) => `<tr><td>${i + 1}</td><td><b>${x.seat}</b></td><td class="left">${e(x.s.Name)}</td><td>${e(this.classById(x.s.Class_ID) ? this.className(x.s.Class_ID) : 'بدون فصل')}</td><td></td><td></td></tr>`).join('')}</table>
         <div class="sign"><span>الملاحظ الأول: ............</span><span>الملاحظ الثاني: ............</span><span>رئيس اللجنة: ............</span></div></div>`).join('');
       const summary = `<div class="page">${this.printHeader(e(title) + ' — توزيع اللجان')}<table><tr><th>اللجنة</th><th>النوع</th><th>من رقم</th><th>إلى رقم</th><th>العدد</th></tr>${this.committees.map(c => `<tr><td>${c.no}</td><td>${e(c.type)}</td><td>${c.from}</td><td>${c.to}</td><td>${c.list.length}</td></tr>`).join('')}</table>${this.signRow(['رئيس الكنترول'])}</div>`;
       this.printHtml('كشوف اللجان', summary + pages);
@@ -429,7 +432,7 @@ function schoolTools() {
     printSeatCards() {
       const e = x => this.escape(x), title = this.seat.title || 'الامتحانات';
       if (!this.seatList.length) return this.notify('اختر الصف الدراسي أولاً', 'error');
-      const card = x => `<div class="seat"><div class="sn">${e(this.schoolName)}</div><div class="st">${e(title)}</div><div class="no">${x.seat}</div><div class="nm">${e(x.s.Name)}</div><div class="cl">${e(this.className(x.s.Class_ID))} — لجنة ${x.committee}${this.seat.gender === 'mixed' ? '' : ' ' + e(x.type)}</div></div>`;
+      const card = x => `<div class="seat"><div class="sn">${e(this.schoolName)}</div><div class="st">${e(title)}</div><div class="no">${x.seat}</div><div class="nm">${e(x.s.Name)}</div><div class="cl">${e(this.classById(x.s.Class_ID) ? this.className(x.s.Class_ID) : this.studentGrade(x.s))} — لجنة ${x.committee}${this.seat.gender === 'mixed' ? '' : ' ' + e(x.type)}</div></div>`;
       const css = `<style>.seats{display:grid;grid-template-columns:1fr 1fr;gap:4mm}.seat{border:2px solid #1e3a8a;border-radius:8px;padding:3mm;text-align:center;height:34mm;box-sizing:border-box;page-break-inside:avoid;font-family:Tahoma,Arial}
         .sn{font-size:11px;font-weight:bold}.st{font-size:10px;color:#555}.no{font-size:30px;font-weight:900;color:#1e3a8a;line-height:1.1}.nm{font-size:13px;font-weight:bold}.cl{font-size:10px;color:#333}</style>`;
       this.printHtml('بطاقات أرقام الجلوس', css + `<div class="seats">${this.seatList.map(card).join('')}</div>`);
@@ -537,17 +540,22 @@ function schoolTools() {
     },
 
     /* ================= 9) ترحيل آخر العام ================= */
+    /** آخر صف في المرحلة (من الإعدادات) — 0 لو المرحلة غير محددة */
+    get stageLastGrade() {
+      const st = String(this.setting('Stage', '')).replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي');
+      return /ابتدا/.test(st) ? 6 : /اعدا/.test(st) ? 3 : /ثانو/.test(st) ? 3 : /رياض|حضان/.test(st) ? 2 : 0;
+    },
+    nextGradeName(g) { const r = gradeRank(g); return r && ORDINALS[r] ? 'الصف ' + ORDINALS[r] : ''; },
     openPromotion() {
-      const map = {};
-      const cls = this.classes;
-      cls.forEach(c => {
+      // الافتراضي: الناجحون ينتقلون للصف التالي بدون فصل (ثم توزيع تلقائي جديد)، وآخر صف في المرحلة يتخرج.
+      // لو المرحلة غير محددة: آخر صف موجود يبقى كما هو (لا نخرّج أحداً بالتخمين)
+      const map = {}, last = this.stageLastGrade;
+      const top = Math.max(0, ...this.classes.map(c => gradeRank(c.Grade)));
+      this.classes.forEach(c => {
         const r = gradeRank(c.Grade);
-        if (!r) { map[c.ID] = ''; return; }
-        const nextRank = cls.map(x => gradeRank(x.Grade)).filter(x => x > r).sort((a, b) => a - b)[0];
-        if (!nextRank) { map[c.ID] = 'grad'; return; }
-        const options = cls.filter(x => gradeRank(x.Grade) === nextRank);
-        const same = options.find(x => x.Section && x.Section === c.Section);
-        map[c.ID] = (same || options[0]).ID;
+        if (!r) map[c.ID] = '';
+        else if (last) map[c.ID] = r >= last ? 'grad' : 'next';
+        else map[c.ID] = r < top ? 'next' : '';
       });
       this.prom = { term: this.terms[this.terms.length - 1] || '', keepFailed: true, map, newYear: '', done: '' };
       this.admView = 'yearEnd';
@@ -567,7 +575,11 @@ function schoolTools() {
     runPromotion() {
       const plan = this.promPlan;
       const items = [], graduate = [];
-      plan.forEach(r => r.moving.forEach(s => { if (r.target === 'grad') graduate.push(s.ID); else items.push({ ID: s.ID, Class_ID: r.target }); }));
+      plan.forEach(r => r.moving.forEach(s => {
+        if (r.target === 'grad') graduate.push(s.ID);
+        else if (r.target === 'next') items.push({ ID: s.ID, Grade: this.nextGradeName(r.c.Grade) });
+        else items.push({ ID: s.ID, Class_ID: r.target });
+      }));
       if (!items.length && !graduate.length) return this.notify('لا يوجد طلاب للترحيل. اختر الفصل التالي لكل فصل.', 'error');
       const stay = plan.reduce((n, r) => n + (r.target ? r.failed.length : 0), 0);
       this.confirmAction('ترحيل ' + items.length + ' طالب للصف التالي وتخرج ' + graduate.length + (stay ? '، ويبقى ' + stay + ' راسب في فصولهم' : '') + '. لا يمكن التراجع تلقائياً. متابعة؟', async () => {

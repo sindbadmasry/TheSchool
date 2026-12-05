@@ -708,18 +708,24 @@ function del(url) {
     const plan = await D(() => {
       const a = document.body._x_dataStack[0];
       a.prom.term = '';
-      return a.promPlan.map(r => ({ c: r.c.Name, grade: r.c.Grade, target: r.target === 'grad' ? 'grad' : a.className(r.target), moving: r.moving.length, failed: r.failed.length, total: r.total }));
+      return a.promPlan.map(r => ({ c: r.c.Name, grade: r.c.Grade, target: r.target, moving: r.moving.length, failed: r.failed.length, total: r.total }));
     });
-    // الفصل "رابع أ" أُضيف من استيراد Excel: الثالث (أ و ب) ← رابع أ (لا توجد شعبة ب)، والرابع آخر صف ← تخرج
+    // الافتراضي: الناجحون للصف التالي بدون فصل. المرحلة غير محددة ← آخر صف موجود (رابع أ) يبقى كما هو ومعه تنبيه
     const by = n => plan.find(r => r.c === n);
-    assert(by('الأول أ').target === 'الثاني أ' && by('الأول ب').target === 'الثاني ب' && by('الثالث ب').target === 'رابع أ' && by('رابع أ').target === 'grad', JSON.stringify(plan));
-    const last = by('رابع أ');
+    assert(by('الأول أ').target === 'next' && by('الثالث ب').target === 'next' && by('رابع أ').target === '', JSON.stringify(plan));
+    assert(await page.locator('text=المرحلة غير محددة').isVisible(), 'stage hint');
+    // المدير يختار التخرج لآخر صف بنفسه
+    await D(() => { const a = document.body._x_dataStack[0]; const c = a.classes.find(x => x.Name === 'رابع أ'); a.prom.map = Object.assign({}, a.prom.map, { [c.ID]: 'grad' }); });
+    const last = await D(() => { const a = document.body._x_dataStack[0]; const r = a.promPlan.find(x => x.c.Name === 'رابع أ'); return { moving: r.moving.length }; });
+    const firstMoving = await D(() => document.body._x_dataStack[0].promPlan.find(x => x.c.Name === 'الأول أ').moving.map(s => s.ID));
     const before = await D(() => { const a = document.body._x_dataStack[0]; return { active: a.activeStudents.length, failedIds: a.promPlan.flatMap(r => r.failed.map(s => s.ID + '|' + s.Class_ID)) }; });
     await page.click('button:has-text("تنفيذ الترحيل")');
     await page.click('.fixed:visible button:text-is("تأكيد")');
     await idle();
     const after = await D(() => { const a = document.body._x_dataStack[0]; return { active: a.activeStudents.length, grads: a.data.Students.filter(s => s.Status === 'متخرج').length, firstClass: a.classStudents(a.classes.find(c => c.Name === 'الأول أ').ID).length }; });
     assert(after.grads === last.moving && after.active === before.active - after.grads, JSON.stringify({ after, plan }));
+    const moved = await page.evaluate(ids => { const a = document.body._x_dataStack[0]; return ids.map(id => { const s = a.studentById(id); return s.Class_ID + '|' + s.Grade; }); }, firstMoving);
+    assert(moved.length && moved.every(x => x === '|الصف الثاني'), JSON.stringify(moved));
     const stayed = await page.evaluate(ids => { const a = document.body._x_dataStack[0]; return ids.every(k => { const [id, c] = k.split('|'); return a.studentById(id).Class_ID === c; }); }, before.failedIds);
     assert(stayed, 'failed stay');
     const again = await D(() => document.body._x_dataStack[0].promPlan.filter(r => r.target).length);
@@ -890,6 +896,47 @@ function del(url) {
     // فصل البنات: البنات فقط، والجدول الثاني يبدأ بعد 30
     const girlsHtml = await printed(() => page.click('#distPlan button >> nth=1'));
     assert(girlsHtml.includes('عدد الطلبة (19) طالب') && !girlsHtml.includes('احمد سعيد'), 'girls roster');
+  });
+
+  if (XLSX) await step('ملف خاص (أي اسم ورقة): عناوين مختلفة، الفصل 1/2 كتاريخ، أسماء مكررة، اختيار عمود، وتعديل طالب بدون فصل', async () => {
+    const aoa = [['كشف طلاب'], ['م', 'اسم الطالب رباعي', 'السنة الدراسية', 'فصل', 'ملاحظة خاصة'],
+      [1, 'طالبة التاريخ', 1, new Date(Date.UTC(2026, 1, 1)), 'من ملف خاص'],
+      [2, 'توأم مكرر', 2, '', ''], [3, 'توأم مكرر', 2, '', '']];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa, { cellDates: true }), 'Sheet1');
+    const file = path.join(require('os').tmpdir(), 'school-custom.xlsx');
+    XLSX.writeFile(wb, file);
+    await tab('الطلاب');
+    await page.click('button.chip:has-text("Excel") >> visible=true');
+    await page.setInputFiles('.fixed:visible input[type=file]', file);
+    await page.waitForSelector('text=راجع ثم استورد');
+    let sec = await app(() => document.body._x_dataStack[0].xls.sections.map(s => ({ k: s.key, sheet: s.sheet, a: s.added, e: s.errors.length, w: s.warnings.length, cols: s.cols.filter(c => c.field).map(c => c.h + '>' + c.field) })));
+    assert(sec.length === 1 && sec[0].sheet === 'Sheet1' && sec[0].a === 3 && sec[0].e === 0 && sec[0].w === 2, JSON.stringify(sec));
+    assert(sec[0].cols.includes('اسم الطالب رباعي>Name') && sec[0].cols.includes('السنة الدراسية>Grade') && sec[0].cols.includes('فصل>Class'), JSON.stringify(sec));
+    await page.waitForSelector('text=الاسم مكرر في الملف');
+    // العمود غير المعروف: نختار له "ملاحظات" من المعاينة
+    await page.locator('.fixed:visible summary', { hasText: 'الأعمدة' }).click();
+    await page.locator('.xls-map div', { hasText: 'ملاحظة خاصة' }).locator('select').selectOption('Notes');
+    await page.waitForFunction(() => document.body._x_dataStack[0].xls.sections[0].cols.some(c => c.h === 'ملاحظة خاصة' && c.field === 'Notes'));
+    const sw = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert(sw <= 0, 'horizontal overflow ' + sw);
+    await shot('f36-custom-sheet');
+    await page.click('button:has-text("استيراد 3 صف")');
+    await idle();
+    const r = await app(() => {
+      const a = document.body._x_dataStack[0];
+      const s = a.data.Students.find(x => x.Name === 'طالبة التاريخ');
+      return { cls: s && a.className(s.Class_ID), notes: s && s.Notes, twins: a.data.Students.filter(x => x.Name === 'توأم مكرر').map(x => [x.Class_ID, x.Grade]) };
+    });
+    assert(JSON.stringify(r) === JSON.stringify({ cls: '1/2', notes: 'من ملف خاص', twins: [['', 'الصف الثاني'], ['', 'الصف الثاني']] }), JSON.stringify(r));
+    // تعديل طالب بدون فصل (كان مرفوضاً: «اختر الفصل»)
+    await D(() => { const a = document.body._x_dataStack[0]; a.openStudentModal(a.data.Students.find(x => x.Name === 'توأم مكرر')); });
+    assert(await page.locator('.fixed:visible select').first().evaluate(e => e.options[e.selectedIndex].text) === 'بدون فصل (يوزَّع لاحقاً)', 'no class option');
+    await D(() => { document.body._x_dataStack[0].stuForm.Notes = 'تم التعديل'; });
+    await page.locator('.fixed:visible button', { hasText: /^حفظ$/ }).click();
+    await idle();
+    const ed = await app(() => document.body._x_dataStack[0].data.Students.filter(x => x.Name === 'توأم مكرر').map(x => x.Notes).sort());
+    assert(JSON.stringify(ed) === JSON.stringify(['', 'تم التعديل']), JSON.stringify(ed));
   });
 
   if (errors.length) { console.log('JS errors:\n' + errors.join('\n')); process.exitCode = 1; }

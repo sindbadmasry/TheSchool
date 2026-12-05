@@ -54,20 +54,25 @@ table.grades{width:100%;border-collapse:separate;border-spacing:0;margin-top:12p
 const XLS_DEFS = [
   { key: 'subjects', sheet: 'المواد', title: 'المواد', cols: [['Name', 'اسم المادة', 1], ['Notes', 'ملاحظات']] },
   { key: 'teachers', sheet: 'المعلمين', title: 'المعلمين', cols: [['Name', 'اسم المعلم', 1], ['Specialty', 'التخصص'], ['Phone', 'الهاتف', 0, 1], ['Max_Per_Day', 'أقصى حصص في اليوم'], ['Notes', 'ملاحظات']] },
-  { key: 'classes', sheet: 'الفصول', title: 'الفصول', cols: [['Name', 'اسم الفصل', 1], ['Grade', 'الصف / المرحلة'], ['Section', 'الشعبة'], ['Room', 'الغرفة', 0, 1], ['Homeroom', 'رائد الفصل (اسم المعلم)'], ['Notes', 'ملاحظات']] },
-  { key: 'students', sheet: 'الطلاب', title: 'الطلاب', cols: [['Name', 'اسم الطالب', 1, 0, ['الاسم', 'اسم']], ['Code', 'كود الطالب', 0, 1, ['الكود', 'كود']], ['National_ID', 'الرقم القومي', 0, 1, ['رقم قومي', 'الرقم القومى', 'رقم قومى']], ['Grade', 'الصف', 0, 0, ['صف', 'الصف الدراسي']], ['Class', 'الفصل', 0, 0, ['فصل']], ['Gender', 'النوع'], ['Birth_Date', 'تاريخ الميلاد', 0, 1], ['Guardian_Name', 'اسم ولي الأمر'], ['Guardian_Phone', 'هاتف ولي الأمر', 0, 1], ['Address', 'العنوان'], ['Discount', 'خصم الرسوم'], ['Status', 'الحالة'], ['Fee_Status', 'حالة المصروفات'], ['Fee_Note', 'سبب الإعفاء'], ['Notes', 'ملاحظات']] },
-  { key: 'assignments', sheet: 'خطة الحصص', title: 'خطة الحصص', cols: [['Class', 'الفصل', 1], ['Subject', 'المادة', 1], ['Teacher', 'المعلم', 1], ['Periods', 'عدد الحصص في الأسبوع', 1], ['Max_Per_Day', 'أقصى حصص للمادة في اليوم'], ['Notes', 'ملاحظات']] },
+  { key: 'classes', sheet: 'الفصول', title: 'الفصول', cols: [['Name', 'اسم الفصل', 1, 1, ['الفصل']], ['Grade', 'الصف / المرحلة', 0, 0, ['الصف']], ['Gender_Mode', 'نوع الفصل', 0, 0, ['مشترك/بنين/بنات']], ['Section', 'الشعبة'], ['Room', 'الغرفة', 0, 1], ['Homeroom', 'رائد الفصل (اسم المعلم)'], ['Notes', 'ملاحظات']] },
+  { key: 'students', sheet: 'الطلاب', title: 'الطلاب', cols: [['Name', 'اسم الطالب', 1, 0, ['الاسم', 'اسم']], ['Code', 'كود الطالب', 0, 1, ['الكود', 'كود']], ['National_ID', 'الرقم القومي', 0, 1, ['رقم قومي', 'الرقم القومى', 'رقم قومى']], ['Grade', 'الصف', 0, 0, ['صف', 'الصف الدراسي', 'السنة الدراسية']], ['Class', 'الفصل', 0, 1, ['فصل', 'رقم الفصل']], ['Gender', 'النوع'], ['Birth_Date', 'تاريخ الميلاد', 0, 1], ['Guardian_Name', 'اسم ولي الأمر'], ['Guardian_Phone', 'هاتف ولي الأمر', 0, 1], ['Address', 'العنوان'], ['Discount', 'خصم الرسوم'], ['Status', 'الحالة'], ['Fee_Status', 'حالة المصروفات'], ['Fee_Note', 'سبب الإعفاء'], ['Notes', 'ملاحظات']] },
+  { key: 'assignments', sheet: 'خطة الحصص', title: 'خطة الحصص', cols: [['Class', 'الفصل', 1, 1], ['Subject', 'المادة', 1], ['Teacher', 'المعلم', 1], ['Periods', 'عدد الحصص في الأسبوع', 1], ['Max_Per_Day', 'أقصى حصص للمادة في اليوم'], ['Notes', 'ملاحظات']] },
   { key: 'feePlans', sheet: 'بنود الرسوم', title: 'بنود الرسوم', cols: [['Name', 'اسم البند', 1], ['Grade', 'الصف / المرحلة'], ['Amount', 'المبلغ', 1], ['Notes', 'ملاحظات']] },
-  { key: 'exams', sheet: 'الدرجات', title: 'الدرجات', cols: [['Exam', 'اسم الامتحان', 1], ['Class', 'الفصل', 1], ['Subject', 'المادة', 1], ['Term', 'الترم'], ['Date', 'تاريخ الامتحان', 0, 1], ['Max_Score', 'الدرجة النهائية'], ['Pass_Score', 'درجة النجاح'], ['Code', 'كود الطالب', 0, 1], ['Student', 'اسم الطالب'], ['Score', 'الدرجة']] },
-  { key: 'attendance', sheet: 'الحضور', title: 'الحضور', cols: [['Date', 'التاريخ', 1, 1], ['Class', 'الفصل', 1], ['Code', 'كود الطالب', 0, 1], ['Name', 'الاسم', 1], ['Status', 'الحالة', 1]] },
-  { key: 'payments', sheet: 'المدفوعات', title: 'المدفوعات', cols: [['Date', 'التاريخ', 1, 1], ['Code', 'كود الطالب', 0, 1], ['Student', 'اسم الطالب'], ['Class', 'الفصل'], ['Amount', 'المبلغ', 1], ['Receipt', 'رقم الإيصال', 0, 1], ['Notes', 'ملاحظات']] },
+  { key: 'exams', sheet: 'الدرجات', title: 'الدرجات', cols: [['Exam', 'اسم الامتحان', 1], ['Class', 'الفصل', 1, 1], ['Subject', 'المادة', 1], ['Term', 'الترم', 0, 0, ['الفصل الدراسي', 'الفترة']], ['Date', 'تاريخ الامتحان', 0, 1], ['Max_Score', 'الدرجة النهائية'], ['Pass_Score', 'درجة النجاح'], ['Code', 'كود الطالب', 0, 1], ['Student', 'اسم الطالب'], ['Score', 'الدرجة']] },
+  { key: 'attendance', sheet: 'الحضور', title: 'الحضور', cols: [['Date', 'التاريخ', 1, 1], ['Class', 'الفصل', 1, 1], ['Code', 'كود الطالب', 0, 1], ['Name', 'الاسم', 1], ['Status', 'الحالة', 1]] },
+  { key: 'payments', sheet: 'المدفوعات', title: 'المدفوعات', cols: [['Date', 'التاريخ', 1, 1], ['Code', 'كود الطالب', 0, 1], ['Student', 'اسم الطالب'], ['Class', 'الفصل', 0, 1], ['Amount', 'المبلغ', 1], ['Receipt', 'رقم الإيصال', 0, 1], ['Notes', 'ملاحظات']] },
   { key: 'expenses', sheet: 'المصروفات', title: 'المصروفات', cols: [['Date', 'التاريخ', 1, 1], ['Description', 'البيان', 1], ['Category', 'التصنيف'], ['Amount', 'المبلغ', 1], ['Notes', 'ملاحظات']] }
 ];
 /** أوراق Excel المسموحة لكل دور (نفس ما يستطيع حفظه يدوياً) — المدير كل شيء */
 const XLS_ROLES = { staff: ['students', 'exams', 'attendance', 'payments', 'expenses'], teacher: ['exams', 'attendance'] };
 const GENDERS = { 'ذكر': 'ذكر', 'ولد': 'ذكر', 'm': 'ذكر', 'male': 'ذكر', 'أنثى': 'أنثى', 'انثى': 'أنثى', 'أنثي': 'أنثى', 'بنت': 'أنثى', 'f': 'أنثى', 'female': 'أنثى' };
-const nameKey = v => String(v === undefined || v === null ? '' : v).trim().replace(/\s+/g, ' ').toLowerCase();
-const headerKey = v => String(v || '').replace(/\*/g, '').split('(')[0].trim();
+// نفس مفتاح المطابقة في engine.js (nameKey_)
+const nameKey = v => String(v === undefined || v === null ? '' : v).trim().replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660)).replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+  .replace(/[\u064B-\u0652\u0640]/g, '').replace(/\s*[\/\\]\s*/g, '/').replace(/\s+/g, ' ').toLowerCase();
+/** عنوان العمود للمطابقة: بدون * والأقواس والهمزات والتشكيل والمسافات الزائدة */
+const headerKey = v => String(v || '').replace(/\*/g, '').split('(')[0].replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[\u064B-\u0652\u0640]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+/** أوراق ملف Excel المرفوع (خارج حالة Alpine لأنها قد تكون كبيرة) */
+let XLS_BOOK = {};
 let xlsxPromise = null;
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -192,7 +197,7 @@ function schoolApp() {
     stuModal: { show: false }, stuForm: {},
     profile: { show: false, id: '' },
     importModal: { show: false, Class_ID: '', text: '' },
-    xls: { show: false, fileName: '', sections: [], error: '' },
+    xls: { show: false, fileName: '', sections: [], error: '', plan: {} },
 
     // الحضور
     attView: 'take',
@@ -625,14 +630,14 @@ function schoolApp() {
       if (!has(this.asgClass)) this.asgClass = first;
       if (!this.teachers.some(t => t.ID === this.ttTeacher)) this.ttTeacher = this.user.teacherId || (this.teachers[0] ? this.teachers[0].ID : '');
       if (this.user.teacherId && this.currentTab === 'home') this.ttMode = 'teacher';
-      if (!this.exTerm) this.exTerm = this.terms[0] || '';
+      if (!this.exTerm) this.exTerm = this.currentTerm;
       if (!this.cardForm.classId) this.cardForm.classId = first;
-      if (!this.cardForm.term) this.cardForm.term = this.terms[0] || '';
+      if (!this.cardForm.term) this.cardForm.term = this.currentTerm;
       if (!resetSettings) return;
       this.settingsForm = {
         School_Name: this.setting('School_Name', ''), School_Phone: this.setting('School_Phone', ''), Academic_Year: this.setting('Academic_Year', ''),
         Governorate: this.setting('Governorate', ''), Edu_Admin: this.setting('Edu_Admin', ''), Principal_Name: this.setting('Principal_Name', ''),
-        Affiliation: this.setting('Affiliation', ''), Stage: this.setting('Stage', ''),
+        Affiliation: this.setting('Affiliation', ''), Stage: this.setting('Stage', ''), Current_Term: this.currentTerm,
         Warn_Levels: this.warnLevels.join(', '), Default_Quota: this.setting('Default_Quota', ''), Duty_Places: this.dutyPlaces.join('، '), weights: Object.assign({}, this.gradeWeights || {}),
         days: this.days.slice(), Periods_Per_Day: this.periodsPerDay, Period_Times: this.setting('Period_Times', ''),
         Absence_Alert: this.absenceAlert, Terms: this.terms.join(','), Fees_Mode: this.feesMode
@@ -685,6 +690,8 @@ function schoolApp() {
     get periodTimes() { return String(this.setting('Period_Times', '')).split(/[,،]/).map(s => s.trim()); },
     periodLabel(p) { return 'الحصة ' + (p + 1); },
     get absenceAlert() { return Math.max(1, parseInt(this.setting('Absence_Alert', '5'), 10) || 5); },
+    /** الترم الحالي من الإعدادات (الافتراضي في الرصد والشهادات والامتحان الجديد) */
+    get currentTerm() { const t = this.setting('Current_Term', ''); return this.terms.includes(t) ? t : (this.terms[0] || ''); },
     get terms() { return String(this.setting('Terms', 'الترم الأول,الترم الثاني')).split(/[,،]/).map(s => s.trim()).filter(Boolean); },
     get todayDayIndex() { return this.days.indexOf(JS_DAY_NAMES[new Date().getDay()]); },
 
@@ -855,11 +862,13 @@ function schoolApp() {
     },
     absCount(id) { return (this.idx.att[id] || []).filter(x => x.code === 'غ').length; },
     openStudentModal(s) {
-      this.stuForm = s ? Object.assign({}, s) : { Name: '', National_ID: '', Class_ID: this.stuClass && this.stuClass !== '__none' ? this.stuClass : (this.classes[0] ? this.classes[0].ID : ''), Gender: 'ذكر', Birth_Date: '', Guardian_Name: '', Guardian_Phone: '', Address: '', Discount: 0, Status: 'نشط', Notes: '' };
+      this.stuForm = s ? Object.assign({}, s, { Class_ID: this.classById(s.Class_ID) ? s.Class_ID : '', Grade: this.studentGrade(s) })
+        : { Name: '', National_ID: '', Class_ID: this.stuClass && this.stuClass !== '__none' ? this.stuClass : (this.classes[0] ? this.classes[0].ID : ''), Grade: '', Gender: '', Birth_Date: '', Guardian_Name: '', Guardian_Phone: '', Address: '', Discount: 0, Status: 'نشط', Notes: '' };
       this.stuModal.show = true;
     },
     async saveStudent() {
-      if (!this.stuForm.Name || !this.stuForm.Class_ID) return this.notify('أدخل الاسم والفصل', 'error');
+      if (!String(this.stuForm.Name || '').trim()) return this.notify('أدخل اسم الطالب', 'error');
+      if (!this.stuForm.Class_ID && !String(this.stuForm.Grade || '').trim()) return this.notify('اختر الفصل أو الصف', 'error');
       if (await this.run('saveStudent', this.stuForm, 'تم حفظ بيانات الطالب')) this.stuModal.show = false;
     },
     deleteStudent(s) {
@@ -884,16 +893,16 @@ function schoolApp() {
     studentExams(id, term) {
       const st = this.studentById(id);
       if (!st) return [];
-      return this.data.Exams.filter(x => String(x.Class_ID) === String(st.Class_ID) && (!term || x.Term === term) && x._scores && x._scores[id] !== undefined)
+      return this.data.Exams.filter(x => this.examOfStudent(x, st) && (!term || x.Term === term) && x._scores && x._scores[id] !== undefined)
         .sort((a, b) => String(b.Date).localeCompare(String(a.Date)));
     },
 
     /* ================= المالية: حسابات الطالب ================= */
     studentDue(s) {
       if (!s) return 0;
-      const c = this.classById(s.Class_ID);
-      const grade = c ? c.Grade : '';
-      const total = this.data.FeePlans.filter(f => !f.Grade || f.Grade === grade).reduce((a, f) => a + this.num(f.Amount), 0);
+      // صف الطالب (من فصله أو المسجل له لو لم يوزع بعد)، وبند "1" = "الصف الأول"
+      const grade = this.studentGrade(s), rank = gradeRank(grade);
+      const total = this.data.FeePlans.filter(f => !f.Grade || f.Grade === grade || (rank && gradeRank(f.Grade) === rank)).reduce((a, f) => a + this.num(f.Amount), 0);
       return Math.max(0, total - this.num(s.Discount));
     },
     studentPaid(s) { return s ? (this.idx.paid[s.ID] || 0) : 0; },
@@ -1128,7 +1137,7 @@ function schoolApp() {
     },
     openExamModal(x) {
       this.examForm = x ? { ID: x.ID, Name: x.Name, Term: x.Term, Class_ID: x.Class_ID, Subject_ID: x.Subject_ID, Date: x.Date, Max_Score: x.Max_Score, Pass_Score: x.Pass_Score, Category: x.Category || 'امتحان' }
-        : { Name: '', Term: this.exTerm || this.terms[0] || '', Class_ID: this.exClass || (this.classes[0] ? this.classes[0].ID : ''), Subject_ID: this.exSubject || '', Date: this.today(), Max_Score: 20, Pass_Score: 10, Category: 'امتحان' };
+        : { Name: '', Term: this.exTerm || this.currentTerm, Class_ID: this.exClass || (this.classes[0] ? this.classes[0].ID : ''), Subject_ID: this.exSubject || '', Date: this.today(), Max_Score: 20, Pass_Score: 10, Category: 'امتحان' };
       this.examModal.show = true;
     },
     async saveExamInfo() {
@@ -1158,8 +1167,18 @@ function schoolApp() {
       if (await this.run('saveExam', { ID: x.ID, Name: x.Name, Term: x.Term, Class_ID: x.Class_ID, Subject_ID: x.Subject_ID, Date: x.Date, Max_Score: x.Max_Score, Pass_Score: x.Pass_Score, Scores: out }, 'تم حفظ الدرجات')) this.scoreModal.show = false;
     },
     gradeLabel(p) { return p >= 85 ? 'ممتاز' : p >= 75 ? 'جيد جداً' : p >= 65 ? 'جيد' : p >= 50 ? 'مقبول' : 'ضعيف'; },
+    /**
+     * امتحانات الطالب: امتحانات فصله الحالي + امتحانات له فيها درجة في فصل آخر من نفس الصف
+     * (لو اتنقل فصل أو اتوزع من جديد درجاته تفضل معاه، ودرجات السنة اللي فاتت لا تدخل بعد الترحيل)
+     */
+    examOfStudent(x, st) {
+      if (String(x.Class_ID) === String(st.Class_ID)) return true;
+      if (!x._scores || x._scores[st.ID] === undefined) return false;
+      const c = this.classById(x.Class_ID);
+      return !!c && c.Grade === this.studentGrade(st);
+    },
     reportCard(student, term) {
-      const exams = this.data.Exams.filter(x => String(x.Class_ID) === String(student.Class_ID) && (!term || x.Term === term));
+      const exams = this.data.Exams.filter(x => this.examOfStudent(x, student) && (!term || x.Term === term));
       const bySub = {}, w = this.gradeWeights;
       exams.forEach(x => {
         const v = x._scores ? x._scores[student.ID] : undefined;
@@ -1314,7 +1333,7 @@ function schoolApp() {
       const f = this.settingsForm;
       const structural = JSON.stringify(f.days) !== JSON.stringify(this.days) || this.num(f.Periods_Per_Day) !== this.periodsPerDay;
       const go = () => this.run('saveSettings', { values: { School_Name: f.School_Name, School_Phone: f.School_Phone, Academic_Year: f.Academic_Year, Governorate: f.Governorate, Edu_Admin: f.Edu_Admin, Principal_Name: f.Principal_Name, Affiliation: f.Affiliation, Stage: f.Stage,
-        Warn_Levels: f.Warn_Levels, Default_Quota: f.Default_Quota, Duty_Places: f.Duty_Places, Grade_Weights: JSON.stringify(f.weights || {}), Days: f.days, Periods_Per_Day: f.Periods_Per_Day, Period_Times: f.Period_Times, Absence_Alert: f.Absence_Alert, Terms: f.Terms, Fees_Mode: f.Fees_Mode } }, 'تم حفظ الإعدادات');
+        Warn_Levels: f.Warn_Levels, Default_Quota: f.Default_Quota, Duty_Places: f.Duty_Places, Grade_Weights: JSON.stringify(f.weights || {}), Days: f.days, Periods_Per_Day: f.Periods_Per_Day, Period_Times: f.Period_Times, Absence_Alert: f.Absence_Alert, Terms: f.Terms, Current_Term: f.Current_Term, Fees_Mode: f.Fees_Mode } }, 'تم حفظ الإعدادات');
       if (structural && this.tt.length) this.confirmAction('تغيير أيام الدراسة أو عدد الحصص يتطلب إعادة توليد الجدول. متابعة؟', go);
       else go();
     },
@@ -1322,12 +1341,12 @@ function schoolApp() {
 
     /* ================= الاستيراد من Excel ================= */
     get xlsDefs() { return this.isAdmin ? XLS_DEFS : XLS_DEFS.filter(d => (XLS_ROLES[this.user.role] || []).includes(d.key)); },
-    openXls() { this.xls = { show: true, fileName: '', sections: [], error: '' }; loadXlsx().catch(() => {}); },
+    openXls() { this.xls = { show: true, fileName: '', sections: [], error: '', plan: {} }; loadXlsx().catch(() => {}); },
     xlsRowsFromData(key) {
       const tn = id => (id && this.teacherById(id) ? this.teacherById(id).Name : '');
       if (key === 'subjects') return this.subjects.map(s => ({ Name: s.Name, Notes: s.Notes }));
       if (key === 'teachers') return this.teachers.map(t => ({ Name: t.Name, Specialty: t.Specialty, Phone: t.Phone, Max_Per_Day: this.num(t.Max_Per_Day) || '', Notes: t.Notes }));
-      if (key === 'classes') return this.classes.map(c => ({ Name: c.Name, Grade: c.Grade, Section: c.Section, Room: c.Room, Homeroom: tn(c.Homeroom_Teacher_ID), Notes: c.Notes }));
+      if (key === 'classes') return this.classes.map(c => ({ Name: c.Name, Grade: c.Grade, Gender_Mode: c.Gender_Mode, Section: c.Section, Room: c.Room, Homeroom: tn(c.Homeroom_Teacher_ID), Notes: c.Notes }));
       const byDate = (a, b) => String(a.Date).localeCompare(String(b.Date));
       const stu = id => this.data.Students.find(s => String(s.ID) === String(id));
       if (key === 'assignments') return this.data.Assignments.slice().sort((a, b) => this.className(a.Class_ID).localeCompare(this.className(b.Class_ID), 'ar'))
@@ -1375,16 +1394,20 @@ function schoolApp() {
         [''],
         ['طريقة الاستخدام:'],
         ['1) املأ الأوراق المطلوبة (' + defs.map(d => d.sheet).join('، ') + '). يمكنك ترك أي ورقة فارغة.'],
-        ['2) لا تغيّر أسماء الأوراق ولا عناوين الأعمدة في الصف الأول. الأعمدة المعلّمة بـ * إلزامية.'],
-        ['3) من البرنامج: استيراد Excel ← اختر الملف ← راجع المعاينة ← استيراد.'],
+        ['2) الأعمدة المعلّمة بـ * إلزامية. يمكنك أيضاً رفع ملفك الخاص (أي اسم للورقة): البرنامج يتعرف على الأعمدة، وفي المعاينة تقدر تختار كل عمود يقابل إيه.'],
+        ['3) من البرنامج: استيراد Excel ← اختر الملف ← راجع المعاينة والتنبيهات ← استيراد.'],
         [''],
         ['قواعد المطابقة (التحديث بدلاً من التكرار):'],
         ['• المواد والمعلمين والفصول: إذا كان الاسم موجوداً يتم تحديث بياناته، وإلا يُضاف جديد.'],
-        ['• الطلاب: يُطابَق بكود الطالب إن وُجد، وإلا بالاسم + الفصل. اترك الكود فارغاً للطالب الجديد ليأخذ كوداً تلقائياً.'],
+        ['• الطلاب: يُطابَق بالرقم القومي، ثم بكود الطالب، ثم بالاسم + الفصل (أو الصف). اترك الكود فارغاً للطالب الجديد ليأخذ كوداً تلقائياً.'],
+        ['• طالبان بنفس الاسم في الملف يتسجلان طالبين منفصلين (مع تنبيه). الأفضل دائماً كتابة الرقم القومي.'],
+        ['• الهمزات والتاء المربوطة والأرقام العربية لا تفرق في المطابقة: أحمد = احمد، ١/١ = 1/1.'],
         ['• يكفي للطالب: الاسم + الصف (اكتب 1 للصف الأول، 2 للصف الثاني ...) بدون فصل، ثم وزّعهم على الفصول من: الإدارة ← الفصول ← توزيع الطلاب.'],
-        ['• الرقم القومي (14 رقماً) يحدد النوع وتاريخ الميلاد تلقائياً، ويُطابَق به الطالب عند إعادة الاستيراد. تُقبل أيضاً عناوين: الاسم، كود، رقم قومي، صف.'],
+        ['• الرقم القومي (14 رقماً) يحدد النوع وتاريخ الميلاد تلقائياً (ولو النوع المكتوب عكسه يُعتمد الرقم القومي مع تنبيه). تُقبل أيضاً عناوين: الاسم، كود، رقم قومي، صف.'],
+        ['• الفصل مثل 1/1: الأعمدة مضبوطة كنص في النموذج. لو Excel حوّلها لتاريخ في ملفك، البرنامج يرجعها لاسم الفصل.'],
         ['• لنقل طالب لفصل آخر: نزّل "النموذج بالبيانات الحالية" وغيّر الفصل مع الإبقاء على الكود.'],
         ['• خطة الحصص: سطر لكل مادة في كل فصل (الفصل + المادة). بنود الرسوم: اسم البند + الصف.'],
+        ['• الترم: يُكتب كما في الإعدادات (' + this.terms.join(' / ') + ')، ويُقبل "1" أو "الأول" أو "الفصل الدراسي الأول". الفارغ = الترم الحالي.'],
         ['• الدرجات: سطر لكل طالب في كل امتحان. الامتحان يُعرف بالاسم + الفصل + المادة + الترم؛ لو موجود تُضاف الدرجات إليه وإلا يُنشأ جديداً (اكتب الدرجة النهائية).'],
         ['   الطالب بالكود أو بالاسم. الدرجة رقم أو "غ" للغائب. نزّل "بالبيانات الحالية" لتحصل على كشف جاهز بأسماء كل فصل.'],
         ['• الحضور: سطر لكل غائب/متأخر... في كل يوم (الحاضر لا يحتاج سطراً). يُدمج مع المسجل في نفس اليوم، وكتابة "حاضر" تلغي حالة سابقة.'],
@@ -1394,6 +1417,7 @@ function schoolApp() {
         [''],
         ['القيم المسموحة:'],
         ['• الفصل / المادة / المعلم: الاسم كما هو في البرنامج أو في الورقة الخاصة به بنفس الملف.'],
+        ['• نوع الفصل: مشترك / بنين / بنات'],
         ['• النوع: ذكر / أنثى — حالة الطالب: نشط / منقول / متخرج — التواريخ: 2026-10-30 (أو 30/10/2026)'],
         ['• حالة المصروفات: سدد / لم يسدد / معفي (المعفي يحتاج سبب الإعفاء). تُسجل للعام الدراسي الحالي.'],
         ['• حالة الحضور: حاضر / غائب / متأخر / بعذر / هروب / خروج بإذن'],
@@ -1423,14 +1447,23 @@ function schoolApp() {
       });
       X.writeFile(wb, (withData ? 'بيانات-المدرسة-' + this.today() : 'نموذج-استيراد-المدرسة') + '.xlsx');
     },
-    xlsCell(v, field) {
+    xlsCell(v, field, key) {
       if (v === undefined || v === null) return '';
+      if (v instanceof Date && (field === 'Class' || (key === 'classes' && field === 'Name'))) return this.classFromDate(v);
       if (v instanceof Date) return isNaN(v) ? '' : this.dateKey(new Date(v.getTime() + 12 * 3600 * 1000));
       let s = String(v).trim();
       if ((field === 'Phone' || field === 'Guardian_Phone') && /^1\d{9}$/.test(s)) s = '0' + s;
       if (field === 'National_ID' || field === 'Code') s = s.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660)).replace(/\s+/g, '');
       if ((field === 'Birth_Date' || field === 'Date') && /^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}$/.test(s)) { const p = s.split(/[\/\-.]/); s = p[2] + '-' + p[1].padStart(2, '0') + '-' + p[0].padStart(2, '0'); }
       return s;
+    },
+    /** Excel يحوّل "1/2" لتاريخ: نرجعه لاسم فصل موجود (يوم/شهر أو شهر/يوم) */
+    classFromDate(v) {
+      if (isNaN(v)) return '';
+      const t = new Date(v.getTime() + 12 * 3600 * 1000), d = t.getDate(), m = t.getMonth() + 1;
+      const opts = [m + '/' + d, d + '/' + m];
+      const names = new Set(this.classes.map(c => nameKey(c.Name)));
+      return opts.find(o => names.has(nameKey(o))) || opts[0];
     },
     async readXlsFile(ev) {
       const f = ev.target.files && ev.target.files[0];
@@ -1448,33 +1481,70 @@ function schoolApp() {
         return;
       }
       this.loading = false;
-      const parsed = {};
-      this.xlsDefs.forEach(def => {
-        const ws = wb.Sheets[def.sheet];
-        if (!ws) return;
-        const aoa = X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
-        // كل عمود: عنوانه في النموذج + أسماء بديلة مقبولة (الاسم، كود، رقم قومي، صف ...)
-        const labels = def.cols.map(c => [headerKey(c[1])].concat((c[4] || []).map(headerKey)));
-        const reqLabels = labels[def.cols.findIndex(c => c[2])];
-        const h = aoa.findIndex(r => r.some(v => reqLabels.includes(headerKey(v))));
-        if (h < 0) { parsed[def.key] = { def, rows: [], missing: def.cols.filter(c => c[2]).map(c => c[1]) }; return; }
-        const colIdx = {};
-        aoa[h].forEach((v, j) => { const i = labels.findIndex(l => l.includes(headerKey(v))); if (i >= 0 && colIdx[def.cols[i][0]] === undefined) colIdx[def.cols[i][0]] = j; });
-        const missing = def.cols.filter(c => c[2] && colIdx[c[0]] === undefined).map(c => c[1]);
-        const rows = [];
-        for (let i = h + 1; i < aoa.length; i++) {
-          const item = { _row: i + 1 };
-          let any = false;
-          def.cols.forEach(c => { const j = colIdx[c[0]]; const v = j === undefined ? '' : this.xlsCell(aoa[i][j], c[0]); item[c[0]] = v; if (v !== '') any = true; });
-          if (any) rows.push(item);
-        }
-        parsed[def.key] = { def, rows, missing };
+      XLS_BOOK = {};
+      wb.SheetNames.forEach(n => { XLS_BOOK[n] = X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }); });
+      const plan = {};
+      // 1) الأوراق بأسمائها في النموذج
+      this.xlsDefs.forEach(def => { if (XLS_BOOK[def.sheet]) plan[def.key] = this.xlsDetect(def, def.sheet) || { sheet: def.sheet, h: -1, map: {} }; });
+      // 2) باقي الأوراق (Sheet1، كشف ...): نتعرف عليها من عناوين الأعمدة
+      const used = new Set(Object.values(plan).map(p => p.sheet));
+      wb.SheetNames.filter(n => !used.has(n)).forEach(n => {
+        let best = null;
+        this.xlsDefs.filter(d => !plan[d.key]).forEach(def => { const p = this.xlsDetect(def, n); if (p && (!best || p.score > best.p.score)) best = { def, p }; });
+        if (best) plan[best.def.key] = best.p;
       });
-      if (!Object.keys(parsed).length) { this.xls.error = 'الملف لا يحتوي على أوراق بالأسماء المطلوبة (' + this.xlsDefs.map(d => d.sheet).join('، ') + '). استخدم النموذج من البرنامج.'; return; }
-      await this.previewXls(parsed);
+      if (!Object.keys(plan).length) { this.xls.error = 'لم نتعرف على أي بيانات في الملف. لازم يكون فيه صف عناوين (مثلاً: الاسم، الصف، الرقم القومي) — أو استخدم النموذج من البرنامج.'; return; }
+      this.xls.plan = plan;
+      await this.previewXls();
+    },
+    /** يبحث في أول 20 صف عن صف العناوين ويطابق الأعمدة (تطابق تام، ثم عنوان يحتوي اسم العمود) */
+    xlsDetect(def, sheet) {
+      const aoa = XLS_BOOK[sheet] || [];
+      const labels = def.cols.map(c => [headerKey(c[1])].concat((c[4] || []).map(headerKey)));
+      let best = null;
+      for (let h = 0; h < Math.min(20, aoa.length); h++) {
+        const row = aoa[h].map(headerKey);
+        const map = {};
+        row.forEach((v, j) => { if (!v) return; const i = labels.findIndex(l => l.includes(v)); if (i >= 0 && map[def.cols[i][0]] === undefined) map[def.cols[i][0]] = j; });
+        const taken = new Set(Object.values(map));
+        row.forEach((v, j) => {
+          if (!v || taken.has(j)) return;
+          const i = def.cols.findIndex((c, ci) => map[c[0]] === undefined && labels[ci][0].length >= 4 && v.includes(labels[ci][0]));
+          if (i >= 0) { map[def.cols[i][0]] = j; taken.add(j); }
+        });
+        const req = def.cols.filter(c => c[2]);
+        if (!req.length || !req.some(c => map[c[0]] !== undefined)) continue;
+        const score = Object.keys(map).length;
+        if (!best || score > best.score) best = { sheet, h, map, score };
+      }
+      return best;
+    },
+    /** صفوف ورقة حسب خريطة الأعمدة */
+    xlsParse(def, p) {
+      const aoa = XLS_BOOK[p.sheet] || [];
+      const missing = def.cols.filter(c => c[2] && p.map[c[0]] === undefined).map(c => c[1]);
+      const rows = [];
+      if (p.h >= 0) for (let i = p.h + 1; i < aoa.length; i++) {
+        const item = { _row: i + 1 };
+        let any = false;
+        def.cols.forEach(c => { const j = p.map[c[0]]; const v = j === undefined ? '' : this.xlsCell(aoa[i][j], c[0], def.key); item[c[0]] = v; if (v !== '') any = true; });
+        if (any) rows.push(item);
+      }
+      return { def, rows, missing };
+    },
+    /** تغيير العمود المقابل لحقل من المعاينة */
+    xlsRemap(key, j, field) {
+      const p = this.xls.plan[key];
+      const map = Object.assign({}, p.map);
+      Object.keys(map).forEach(f => { if (map[f] === j) delete map[f]; });
+      if (field) map[field] = j;
+      this.xls.plan = Object.assign({}, this.xls.plan, { [key]: Object.assign({}, p, { map }) });
+      this.previewXls();
     },
     /** المعاينة بنفس منطق الحفظ (engine.js) على نسخة من البيانات بدون حفظ: الجديد والتحديث وأخطاء كل صف */
-    async previewXls(parsed) {
+    async previewXls() {
+      const parsed = {};
+      this.xlsDefs.forEach(def => { const p = this.xls.plan[def.key]; if (p) parsed[def.key] = this.xlsParse(def, p); });
       const payload = { preview: true };
       Object.keys(parsed).forEach(k => { if (!parsed[k].missing.length && parsed[k].rows.length) payload[k] = parsed[k].rows; });
       let out = { result: {}, errors: {} };
@@ -1488,11 +1558,15 @@ function schoolApp() {
         const p = parsed[def.key];
         const r = out.result[def.key] || {};
         const errors = (out.errors && out.errors[def.key]) || [];
+        const warnings = (out.warnings && out.warnings[def.key]) || [];
+        const pl = this.xls.plan[def.key], head = (XLS_BOOK[pl.sheet] || [])[pl.h] || [];
+        const field = j => Object.keys(pl.map).find(f => pl.map[f] === j) || '';
+        const cols = head.map((h, j) => ({ j, h: String(h).trim(), field: field(j) })).filter(c => c.h);
         const bad = new Set(errors.filter(e => e._row !== '').map(e => e._row));
         // خطأ على مستوى امتحان كامل: كل صفوفه تُستبعد
         const badExams = new Set(errors.filter(e => e._row === '').map(e => nameKey(e.name)));
         const rows = p.missing.length ? [] : p.rows.filter(x => !bad.has(x._row) && !(def.key === 'exams' && badExams.has(nameKey(x.Exam))));
-        return { key: def.key, title: def.title, missing: p.missing, total: p.missing.length ? 0 : p.rows.length, rows, added: r.added || 0, updated: r.updated || 0, skipped: r.skipped || 0, note: r.note || '', errors };
+        return { key: def.key, title: def.title, sheet: pl.sheet, cols, fields: def.cols.map(c => ({ f: c[0], t: c[1] + (c[2] ? ' *' : '') })), warnings, missing: p.missing, total: p.missing.length ? 0 : p.rows.length, rows, added: r.added || 0, updated: r.updated || 0, skipped: r.skipped || 0, note: r.note || '', errors };
       });
     },
     get xlsValidCount() { return this.xls.sections.reduce((s, x) => s + x.rows.length, 0); },
@@ -1538,12 +1612,14 @@ function schoolApp() {
       const byCode = {}, byName = {};
       list.forEach(s => { byCode[String(s.Code)] = s; (byName[nameKey(s.Name)] = byName[nameKey(s.Name)] || []).push(s); });
       let found = null;
+      // العناوين بعد التوحيد (headerKey): الدرجة ← الدرجه
+      const K = t => headerKey(t), isScore = v => v.startsWith(K('الدرجة')) && !v.startsWith(K('الدرجة النهائية'));
       wb.SheetNames.some(n => {
         const aoa = X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' });
-        const h = aoa.findIndex(r => r.some(v => headerKey(v).startsWith('الدرجة') && !headerKey(v).startsWith('الدرجة النهائية')));
+        const h = aoa.findIndex(r => r.some(v => isScore(headerKey(v))));
         if (h < 0) return false;
         const col = t => aoa[h].findIndex(v => t(headerKey(v)));
-        found = { aoa, h, score: col(v => v.startsWith('الدرجة') && !v.startsWith('الدرجة النهائية')), code: col(v => v === 'كود الطالب' || v === 'الكود'), name: col(v => v === 'اسم الطالب' || v === 'الاسم') };
+        found = { aoa, h, score: col(isScore), code: col(v => v === K('كود الطالب') || v === K('الكود') || v === K('كود')), name: col(v => v === K('اسم الطالب') || v === K('الاسم')) };
         return true;
       });
       if (!found || (found.code < 0 && found.name < 0)) return this.notify('لم أجد أعمدة "الدرجة" و"كود الطالب" أو "اسم الطالب" في الملف', 'error');

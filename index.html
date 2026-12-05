@@ -281,9 +281,9 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <p class="flex-1 text-xs font-black text-amber-900" x-text="unassignedCount + ' طالب بدون فصل' + (isAdmin ? ' — وزّعهم على الفصول تلقائياً' : ' — يوزعهم المدير على الفصول')"></p>
         <button x-show="isAdmin" @click="goTab('admin'); openDist(studentGrade(data.Students.find(s => !INACTIVE[s.Status] && !classById(s.Class_ID))))" class="chip bg-amber-600 text-white">توزيع</button>
       </div>
-      <div class="flex gap-2 justify-between items-center">
-        <p class="text-xs font-black text-slate-500" x-text="filteredStudents.length + ' طالب'"></p>
-        <div class="flex gap-2">
+      <div class="flex gap-2 justify-between items-start">
+        <p class="text-xs font-black text-slate-500 shrink-0 pt-1" x-text="filteredStudents.length + ' طالب'"></p>
+        <div class="flex gap-1.5 flex-wrap justify-end">
           <button x-show="isStaff" @click="openXls()" class="chip bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
           <button x-show="isStaff" @click="openImport()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-paste ml-1"></i>لصق أسماء</button>
           <button @click="printStudentList()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة كشف</button>
@@ -1260,7 +1260,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="space-y-3">
           <div class="card p-4 space-y-3">
             <p class="font-black text-sm">ترحيل الطلاب للعام الجديد</p>
-            <p class="text-[11px] font-bold text-slate-500">اختر لكل فصل الفصل الذي ينتقل إليه الناجحون (مقترح تلقائياً حسب الصف والشعبة). آخر صف ← تخرج. ننصح بتنزيل نسخة احتياطية قبل الترحيل.</p>
+            <p class="text-[11px] font-bold text-slate-500">الناجحون ينتقلون للصف التالي <b>بدون فصل</b>، وبعدها توزعهم تلقائياً من: الفصول ← توزيع الطلاب. آخر صف في المرحلة ← تخرج. ننصح بتنزيل نسخة احتياطية قبل الترحيل.</p>
+            <p x-show="!stageLastGrade" class="text-[11px] font-bold text-amber-700 bg-amber-50 p-2 rounded-xl"><i class="fa-solid fa-circle-exclamation ml-1"></i> المرحلة غير محددة في الإعدادات، فآخر صف متروك «يبقى كما هو». حدد المرحلة (ابتدائى / إعدادى / ثانوى) أو اختر «تخرج» بنفسك.</p>
             <div class="grid grid-cols-2 gap-2">
               <div><label class="lbl">النجاح حسب</label><select x-model="prom.term" class="inp inp-sm"><option value="">كل الفترات</option><template x-for="t in terms" :key="t"><option :value="t" x-text="t"></option></template></select></div>
               <div><label class="lbl">العام الدراسي الجديد (اختياري)</label><input type="text" x-model="prom.newYear" placeholder="2027/2028" class="inp inp-sm"></div>
@@ -1275,11 +1276,12 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 <i class="fa-solid fa-arrow-left text-slate-400"></i>
                 <select class="inp inp-sm w-36" :value="prom.map[r.c.ID] || ''" @change="prom.map = Object.assign({}, prom.map, { [r.c.ID]: $event.target.value })">
                   <option value="">يبقى كما هو</option>
+                  <option value="next" x-show="nextGradeName(r.c.Grade)" :selected="prom.map[r.c.ID] === 'next'" x-text="nextGradeName(r.c.Grade) + ' (بدون فصل)'"></option>
                   <option value="grad" :selected="prom.map[r.c.ID] === 'grad'">تخرج</option>
                   <template x-for="c2 in classes" :key="c2.ID"><option :value="c2.ID" :selected="prom.map[r.c.ID] === c2.ID" x-text="c2.Name"></option></template>
                 </select>
               </div>
-              <p x-show="r.target" class="text-[11px] font-bold" :class="r.failed.length ? 'text-amber-700' : 'text-emerald-700'" x-text="(r.target === 'grad' ? 'يتخرج ' : 'ينتقل ') + r.moving.length + (r.failed.length ? ' — يبقى ' + r.failed.length + ' راسب: ' + r.failed.slice(0, 5).map(s => s.Name).join('، ') + (r.failed.length > 5 ? '...' : '') : '')"></p>
+              <p x-show="r.target" class="text-[11px] font-bold" :class="r.failed.length ? 'text-amber-700' : 'text-emerald-700'" x-text="(r.target === 'grad' ? 'يتخرج ' : r.target === 'next' ? 'ينتقل إلى ' + nextGradeName(r.c.Grade) + ': ' : 'ينتقل ') + r.moving.length + (r.failed.length ? ' — يبقى ' + r.failed.length + ' راسب: ' + r.failed.slice(0, 5).map(s => s.Name).join('، ') + (r.failed.length > 5 ? '...' : '') : '')"></p>
             </div>
           </template>
           <button @click="runPromotion()" class="w-full btn btn-p"><i class="fa-solid fa-graduation-cap ml-1"></i> تنفيذ الترحيل</button>
@@ -1442,6 +1444,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
           <div><label class="lbl">مواعيد الحصص (اختياري، مفصولة بفاصلة)</label><input type="text" x-model="settingsForm.Period_Times" placeholder="8:00, 8:45, 9:30, ..." class="inp text-xs" dir="ltr"></div>
           <div><label class="lbl">الفترات / الترمات (مفصولة بفاصلة)</label><input type="text" x-model="settingsForm.Terms" class="inp"></div>
+          <div><label class="lbl">الترم الحالي</label><select x-model="settingsForm.Current_Term" class="inp"><template x-for="t in String(settingsForm.Terms || '').split(/[,،]/).map(x => x.trim()).filter(Boolean)" :key="t"><option :value="t" :selected="settingsForm.Current_Term === t" x-text="t"></option></template></select>
+            <p class="text-[10px] font-bold text-slate-400 mt-1">يُختار تلقائياً في رصد الدرجات والشهادات والامتحان الجديد، وفي الاستيراد لو خانة الترم فاضية.</p></div>
           <div>
             <label class="lbl">نظام المصروفات</label>
             <select x-model="settingsForm.Fees_Mode" class="inp">
@@ -1542,8 +1546,9 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <p x-show="nidState(stuForm.National_ID) === 'bad'" class="text-[10px] font-bold text-rose-600 mt-1">الرقم القومي 14 رقماً ويبدأ بـ 2 أو 3</p>
       </div>
       <div class="grid grid-cols-2 gap-2">
-        <div><label class="lbl">الفصل</label><select x-model="stuForm.Class_ID" class="inp"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select></div>
-        <div><label class="lbl">النوع</label><select x-model="stuForm.Gender" class="inp"><option>ذكر</option><option>أنثى</option></select></div>
+        <div><label class="lbl">الفصل</label><select x-model="stuForm.Class_ID" class="inp"><option value="" :selected="!stuForm.Class_ID">بدون فصل (يوزَّع لاحقاً)</option><template x-for="c in classes" :key="c.ID"><option :value="c.ID" :selected="stuForm.Class_ID === c.ID" x-text="c.Name"></option></template></select></div>
+        <div x-show="!stuForm.Class_ID"><label class="lbl">الصف</label><input type="text" x-model="stuForm.Grade" list="gradeList" placeholder="الصف الأول" class="inp"><datalist id="gradeList"><template x-for="g in gradeOptions" :key="g"><option :value="g"></option></template></datalist></div>
+        <div><label class="lbl">النوع</label><select x-model="stuForm.Gender" class="inp" :disabled="nidState(stuForm.National_ID) === 'ok'" :title="nidState(stuForm.National_ID) === 'ok' ? 'من الرقم القومي' : ''"><option value="">—</option><option>ذكر</option><option>أنثى</option></select></div>
         <div><label class="lbl">تاريخ الميلاد</label><input type="date" x-model="stuForm.Birth_Date" class="inp"></div>
         <div><label class="lbl">الحالة</label><select x-model="stuForm.Status" class="inp"><option>نشط</option><option>منقول</option><option>متخرج</option></select></div>
         <div><label class="lbl">اسم ولي الأمر</label><input type="text" x-model="stuForm.Guardian_Name" class="inp"></div>
@@ -1604,19 +1609,40 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="space-y-2">
           <p class="font-black text-sm"><span class="inline-flex w-6 h-6 rounded-full bg-emerald-600 text-white items-center justify-center text-xs ml-1">3</span> راجع ثم استورد</p>
           <template x-for="sec in xls.sections" :key="sec.key">
-            <div class="card p-3">
-              <div class="flex items-center justify-between">
+            <div class="card p-3 min-w-0 overflow-hidden break-words">
+              <div class="flex items-center justify-between gap-1 flex-wrap">
                 <p class="font-black text-sm" x-text="sec.title"></p>
-                <div class="flex gap-1">
+                <div class="flex gap-1 flex-wrap">
                   <span class="chip bg-emerald-50 text-emerald-700" x-text="sec.added + ' جديد'"></span>
                   <span class="chip bg-indigo-50 text-indigo-700" x-text="sec.updated + ' تحديث'"></span>
                   <span x-show="sec.skipped" class="chip bg-slate-100 text-slate-600" x-text="sec.skipped + ' موجود مسبقاً'"></span>
                   <span x-show="sec.errors.length" class="chip bg-rose-50 text-rose-700" x-text="sec.errors.length + ' خطأ'"></span>
+                  <span x-show="sec.warnings.length" class="chip bg-amber-50 text-amber-700" x-text="sec.warnings.length + ' تنبيه'"></span>
                 </div>
               </div>
-              <p x-show="sec.missing.length" class="text-[11px] font-bold text-rose-700 mt-1" x-text="'أعمدة إلزامية غير موجودة: ' + sec.missing.join('، ') + ' — لن تُستورد هذه الورقة'"></p>
+              <p class="text-[10px] font-bold text-slate-400 mt-1" x-text="'من ورقة: ' + sec.sheet"></p>
+              <p x-show="sec.missing.length" class="text-[11px] font-bold text-rose-700 mt-1" x-text="'أعمدة إلزامية غير موجودة: ' + sec.missing.join('، ') + ' — اختر العمود المقابل من «الأعمدة» تحت'"></p>
+              <details x-show="sec.cols.length" class="mt-1 text-[11px] font-bold" :open="sec.missing.length > 0">
+                <summary class="cursor-pointer text-indigo-600" x-text="'الأعمدة (' + sec.cols.filter(c => c.field).length + ' من ' + sec.cols.length + ' مقروءة) — اضغط للتعديل'"></summary>
+                <div class="mt-1 space-y-1 xls-map">
+                  <template x-for="c in sec.cols" :key="c.j">
+                    <div class="flex items-center gap-2">
+                      <span class="flex-1 min-w-0 truncate" :class="c.field ? 'text-slate-700' : 'text-slate-400'" x-text="c.h"></span>
+                      <i class="fa-solid fa-arrow-left text-slate-300"></i>
+                      <select class="inp inp-sm w-36 shrink-0" @change="xlsRemap(sec.key, c.j, $event.target.value)">
+                        <option value="" :selected="!c.field">— تجاهل —</option>
+                        <template x-for="f in sec.fields" :key="f.f"><option :value="f.f" :selected="c.field === f.f" x-text="f.t"></option></template>
+                      </select>
+                    </div>
+                  </template>
+                </div>
+              </details>
               <p x-show="!sec.missing.length && !sec.total" class="text-[11px] font-bold text-slate-400 mt-1">الورقة فارغة</p>
               <p x-show="sec.note" class="text-[11px] font-bold text-slate-500 mt-1" x-text="sec.note"></p>
+              <div x-show="sec.warnings.length" class="mt-2 text-[11px] font-bold text-amber-700 space-y-0.5">
+                <template x-for="(e, ei) in sec.warnings.slice(0, 15)" :key="ei"><p x-text="'⚠ صف ' + e._row + ' (' + (e.name || '-') + '): ' + e.msg"></p></template>
+                <p x-show="sec.warnings.length > 15" x-text="'و ' + (sec.warnings.length - 15) + ' تنبيهات أخرى...'"></p>
+              </div>
               <div x-show="sec.errors.length" class="mt-2 text-[11px] font-bold text-rose-700 space-y-0.5">
                 <template x-for="(e, ei) in sec.errors.slice(0, 15)" :key="ei"><p x-text="(e._row ? 'صف ' + e._row + ' (' + (e.name || '-') + '): ' : '') + e.msg"></p></template>
                 <p x-show="sec.errors.length > 15" x-text="'و ' + (sec.errors.length - 15) + ' أخطاء أخرى...'"></p>
