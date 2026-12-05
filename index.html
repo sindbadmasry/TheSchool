@@ -236,7 +236,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
 
       <!-- ملخص مالي -->
-      <div x-show="isAdmin" class="grid grid-cols-2 gap-3">
+      <div x-show="isAdmin && !isGovFees" class="grid grid-cols-2 gap-3">
         <div class="card p-4 border-r-4 border-emerald-500"><p class="text-[10px] font-black text-slate-400">المحصّل هذا الشهر</p><p class="text-xl font-black text-emerald-600 tabular-nums" x-text="fmt(finStats.collected)"></p></div>
         <div class="card p-4 border-r-4 border-rose-500"><p class="text-[10px] font-black text-slate-400">المتأخرات على الطلاب</p><p class="text-xl font-black text-rose-600 tabular-nums" x-text="fmt(finStats.outstanding)"></p></div>
       </div>
