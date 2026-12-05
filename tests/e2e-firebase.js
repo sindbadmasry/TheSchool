@@ -53,6 +53,8 @@ function del(url) {
     await ctx.route('https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css', r => r.fulfill({ contentType: 'text/css', body: fs.readFileSync(path.join(nm, '@fortawesome/fontawesome-free/css/all.min.css'), 'utf8').replace(/\.\.\/webfonts\//g, 'https://fa.local/webfonts/') }));
     await ctx.route('https://fa.local/webfonts/*', r => r.fulfill({ body: fs.readFileSync(path.join(nm, '@fortawesome/fontawesome-free/webfonts', path.basename(new URL(r.request().url()).pathname))) }));
     await ctx.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
+    await ctx.route('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(nm, 'exceljs/dist/exceljs.min.js')) }));
+    await ctx.route('https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.2/dist/html2pdf.bundle.min.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(nm, 'html2pdf.js/dist/html2pdf.bundle.min.js')) }));
     await ctx.route('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(nm, 'qrcode-generator/qrcode.js')) }));
   }
   // الاختبار الرئيسي يبدأ بدون قاعدة بيانات مدمجة (يختبر لصق الإعدادات يدوياً) ثم يتصل بالمحاكي
@@ -258,7 +260,8 @@ function del(url) {
   });
 
   await step('امتحان ورصد درجات', async () => {
-    await tab('الدرجات');
+    await tab('الكنترول');
+    await page.click('#ctlNav button:has-text("الرصد")');
     await page.click('button:has-text("امتحان / تقييم جديد")');
     const m = page.locator('.fixed:visible');
     await m.locator('input[type=text]').first().fill('اختبار نوفمبر');
@@ -279,7 +282,8 @@ function del(url) {
   await step('شهادة فردية: بحث عن طالب وطباعة شهادة مزخرفة', async () => {
     await page.evaluate(() => { const a = document.body._x_dataStack[0]; Object.assign(a.settingsForm, { Governorate: 'القاهرة', Edu_Admin: 'شرق مدينة نصر', Principal_Name: 'أ/ محمد علي' }); return a.saveSettings(); });
     await idle();
-    await tab('الدرجات');
+    await tab('الكنترول');
+    await page.click('#ctlNav button:has-text("الشهادات")');
     const st = await page.evaluate(() => { const a = document.body._x_dataStack[0]; const x = a.data.Exams[0]; const id = Object.keys(x._scores)[0]; const s = a.data.Students.find(r => r.ID === id); a.cardForm.term = ''; return { name: s.Name, code: s.Code }; });
     await page.fill('input[placeholder^="ابحث باسم الطالب"]', st.name);
     const rows = page.locator('div.py-2:has(button:has-text("طباعة الشهادة"))');
@@ -416,7 +420,8 @@ function del(url) {
   });
 
   if (XLSX) await step('رصد درجات امتحان من ملف Excel', async () => {
-    await tab('الدرجات');
+    await tab('الكنترول');
+    await page.click('#ctlNav button:has-text("الرصد")');
     await page.locator('div.card', { hasText: 'اختبار نوفمبر' }).locator('button:has-text("رصد الدرجات")').first().click();
     await page.waitForSelector('text=رفع الدرجات من Excel');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("كشف Excel")')]);
@@ -504,8 +509,8 @@ function del(url) {
       return { cls: x.Class_ID, sub: x.Subject_ID, sid: Object.keys(x._scores)[0] };
     });
     await idle();
-    await tab('الدرجات');
-    await page.click('.seg button:has-text("التحليل")');
+    await tab('الكنترول');
+    await page.click('#ctlNav button:has-text("التحليل")');
     const cw = await D(() => {
       const a = document.body._x_dataStack[0], x = a.data.Exams[0];
       a.cwForm = { classId: x.Class_ID, subjectId: x.Subject_ID, term: '' };
@@ -527,8 +532,64 @@ function del(url) {
     await idle();
   });
 
+  await step('مركز الكنترول: اللوحة وشيت النتيجة والأوائل والدور الثاني وتصدير Excel/PDF', async () => {
+    await tab('الكنترول');
+    await page.click('#ctlNav button:has-text("لوحة الكنترول")');
+    await page.waitForSelector('#ctlDash', { state: 'visible' });
+    const st = await D(() => { const a = document.body._x_dataStack[0]; const d = a.ctlData; return { exams: d.stats.examCount, res: d.stats.withRes, n: d.stats.students, subs: d.subjects.length, rate: d.stats.rate, pass: d.stats.pass, second: d.stats.second,
+      best: Math.max(...a.activeStudents.map(s => a.reportCard(s, '').percent)), top: d.ranked[0].pct, fails: d.rows.reduce((x, r) => x + r.fails, 0), failList: a.ctlFails.length, failStu: a.ctlFailStudents }; });
+    assert(st.exams > 0 && st.res > 0 && st.subs > 0 && st.top === st.best && st.pass + st.second === st.res && st.failList === st.fails, JSON.stringify(st));
+    await shot('f27-control-dash');
+    await page.click('#ctlNav button:has-text("شيت النتيجة")');
+    await page.waitForSelector('#ctlSheet tbody tr');
+    assert(await page.locator('#ctlSheet tbody tr').count() === Math.min(80, st.n), 'sheet rows');
+    await shot('f28-control-sheet');
+    // Excel منسق: ورقة باسم التقرير، عنوان، رأس أعمدة داكن، اتجاه من اليمين، والطلاب كلهم
+    const [x1] = await Promise.all([page.waitForEvent('download'), page.click('#ctlSheet button:has-text("Excel")')]);
+    const ExcelJS = require(path.join(LIBS || '', 'node_modules/exceljs'));
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(await x1.path());
+    const ws = wb.getWorksheet('شيت النتيجة');
+    assert(ws && ws.views[0].rightToLeft, 'rtl sheet');
+    let hr = 0; ws.eachRow((r, i) => { if (!hr && r.values.includes('اسم الطالب')) hr = i; });
+    assert(hr && ws.getRow(hr).getCell(1).fill.fgColor.argb === 'FF1E1B4B', 'header style');
+    let titleOk = false; ws.eachRow(r => { if (String(r.getCell(1).value || '').includes('شيت النتيجة') && r.getCell(1).fill && r.getCell(1).fill.fgColor.argb === 'FF312E81') titleOk = true; });
+    assert(titleOk, 'title band');
+    const nameCol = ws.getRow(hr).values.indexOf('اسم الطالب');
+    let n = 0; for (let i = hr + 1; i <= ws.rowCount; i++) { const v = ws.getRow(i).getCell(nameCol).value; if (v && st && i <= hr + st.n) n++; }
+    assert(n === st.n, 'xlsx students ' + n + '/' + st.n);
+    // PDF مباشر
+    const [p1] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#ctlSheet button:has-text("PDF")')]);
+    const pdf = fs.readFileSync(await p1.path());
+    assert(pdf.slice(0, 4).toString() === '%PDF' && pdf.length > 20000, 'pdf ' + pdf.length);
+    if (SHOTS) fs.writeFileSync(path.join(SHOTS, 'f29-sheet.pdf'), pdf);
+    const html = await printed(() => page.click('#ctlSheet button:has-text("طباعة")'), 'f30-sheet-print');
+    assert(html.includes('شيت النتيجة') && html.includes('rp-t'), 'print');
+    // نطاق فصل واحد
+    const cls = await D(() => { const a = document.body._x_dataStack[0]; const c = a.data.Exams[0].Class_ID; a.ctl.scope = 'c:' + c; return { c, n: a.classStudents(c).length }; });
+    assert(await D(() => document.body._x_dataStack[0].ctlRows.length) === cls.n, 'class scope');
+    // الأوائل والدور الثاني
+    await page.click('#ctlNav button:has-text("الأوائل")');
+    const top = await D(() => { const a = document.body._x_dataStack[0]; return a.ctlTop.map(r => r.pct); });
+    assert(top.length >= 1 && top.length <= 12 && top.every((v, i) => !i || v <= top[i - 1]), JSON.stringify(top));
+    await shot('f31-control-top');
+    await page.click('#ctlNav button:has-text("الدور الثاني")');
+    await D(() => { document.body._x_dataStack[0].ctl.scope = ''; });
+    await shot('f32-control-fail');
+    // مركز التقارير: إحصائية بورقتين، كشوف رصد فارغة PDF، متابعة الرصد طباعة
+    await page.click('#ctlNav button:has-text("التقارير")');
+    const [x2] = await Promise.all([page.waitForEvent('download'), page.click('[data-export="stats-xlsx"]')]);
+    const wb2 = new ExcelJS.Workbook(); await wb2.xlsx.readFile(await x2.path());
+    assert(wb2.worksheets.map(w => w.name).join() === 'حسب الفصول,حسب المواد', wb2.worksheets.map(w => w.name).join());
+    const [p2] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('[data-export="blank-pdf"]')]);
+    assert(fs.readFileSync(await p2.path()).slice(0, 4).toString() === '%PDF', 'blank pdf');
+    const eh = await printed(() => page.click('[data-export="entry-print"]'));
+    assert(eh.includes('متابعة رصد الدرجات'), 'entry print');
+    await shot('f33-control-exports');
+    await page.click('#ctlNav button:has-text("الرصد")');
+  });
+
   await step('اللجان وأرقام الجلوس', async () => {
-    await page.click('.seg button:text-is("اللجان")');
+    await page.click('#ctlNav button:has-text("اللجان")');
     const g = await D(() => document.body._x_dataStack[0].gradeNames[0]);
     await page.locator('button.chip', { hasText: g }).first().click();
     await page.locator('input[x-model="seat.size"]').fill('5');

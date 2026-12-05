@@ -655,7 +655,7 @@ function schoolApp() {
         { id: 'students', name: 'الطلاب', icon: 'fa-solid fa-user-graduate' },
         { id: 'attendance', name: 'الحضور', icon: 'fa-solid fa-clipboard-check' },
         { id: 'timetable', name: 'الجدول', icon: 'fa-solid fa-calendar-days' },
-        { id: 'grades', name: 'الدرجات', icon: 'fa-solid fa-file-pen' }
+        { id: 'grades', name: 'الكنترول', icon: 'fa-solid fa-building-columns' }
       ];
       if (this.isStaff) t.push({ id: 'finance', name: this.isGovFees ? 'المصروفات' : 'المالية', icon: 'fa-solid fa-wallet' });
       t.push({ id: 'admin', name: this.isAdmin ? 'الإدارة' : 'الإعدادات', icon: 'fa-solid fa-gear' });

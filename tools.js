@@ -58,7 +58,6 @@ function schoolTools() {
     msg: { show: false, audience: 'absent', classId: '', examId: '', text: '', sent: {} },
     warnClass: '',
     anaTerm: '', cwForm: { classId: '', subjectId: '', term: '' },
-    gradesView: 'exams',
     seat: { grades: [], size: 20, start: 1, committeeStart: 1, order: 'name', title: '' },
     scan: { show: false, status: '', last: '', count: 0, error: '' },
     enroll: { show: false, to: '' },
@@ -831,5 +830,7 @@ function schoolTools() {
 }
 /** دمج الأدوات في المكوّن مع الحفاظ على الـ getters */
 function withTools(base) {
-  return Object.defineProperties(base, Object.getOwnPropertyDescriptors(schoolTools()));
+  Object.defineProperties(base, Object.getOwnPropertyDescriptors(schoolTools()));
+  if (typeof controlTools === 'function') Object.defineProperties(base, Object.getOwnPropertyDescriptors(controlTools()));
+  return base;
 }
