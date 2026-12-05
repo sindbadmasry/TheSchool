@@ -58,7 +58,7 @@ function schoolTools() {
     msg: { show: false, audience: 'absent', classId: '', examId: '', text: '', sent: {} },
     warnClass: '',
     anaTerm: '', cwForm: { classId: '', subjectId: '', term: '' },
-    seat: { grades: [], size: 20, start: 1, committeeStart: 1, order: 'name', title: '' },
+    seat: { grades: [], size: 20, start: 1, committeeStart: 1, order: 'name', gender: 'mixed', title: '' },
     scan: { show: false, status: '', last: '', count: 0, error: '' },
     enroll: { show: false, to: '' },
     trf: { show: false, To: '', Reason: '', Date: '' },
@@ -391,29 +391,45 @@ function schoolTools() {
       const cls = this.classes.filter(c => set.has(c.Grade)).map(c => c.ID);
       const list = this.activeStudents.filter(s => cls.includes(s.Class_ID));
       list.sort((a, b) => (f.order === 'class' ? this.className(a.Class_ID).localeCompare(this.className(b.Class_ID), 'ar') : 0) || this.byName(a, b));
-      const start = Math.floor(this.num(f.start)) || 1, cs = Math.floor(this.num(f.committeeStart)) || 1;
-      return list.map((s, i) => ({ s, seat: start + i, committee: cs + Math.floor(i / size) }));
+      // نوع اللجان: مشتركة، أو منفصلة (بنين ثم بنات، وكل نوع يبدأ لجنة جديدة)، أو نوع واحد فقط
+      const mode = f.gender || 'mixed', gOf = s => this.studentGenderOf(s);
+      let groups;
+      if (mode === 'mixed') groups = [{ type: 'مشتركة', list }];
+      else {
+        const boys = list.filter(s => gOf(s) === 'ذكر'), girls = list.filter(s => gOf(s) === 'أنثى'), unk = list.filter(s => !gOf(s));
+        groups = mode === 'boys' ? [{ type: 'بنين', list: boys }] : mode === 'girls' ? [{ type: 'بنات', list: girls }]
+          : [{ type: 'بنين', list: boys }, { type: 'بنات', list: girls }, { type: 'غير محدد النوع', list: unk }];
+      }
+      const start = Math.floor(this.num(f.start)) || 1;
+      let seat = start, com = (Math.floor(this.num(f.committeeStart)) || 1);
+      const out = [];
+      groups.filter(g => g.list.length).forEach(g => {
+        g.list.forEach((s, i) => out.push({ s, seat: seat++, committee: com + Math.floor(i / size), type: g.type }));
+        com += Math.ceil(g.list.length / size);
+      });
+      return out;
     },
+    get seatUnknownGender() { return this.seat.gender === 'mixed' ? 0 : this.seatList.filter(x => x.type === 'غير محدد النوع').length; },
     get committees() {
       const g = {};
       this.seatList.forEach(x => { (g[x.committee] = g[x.committee] || []).push(x); });
-      return Object.keys(g).map(k => ({ no: +k, list: g[k], from: g[k][0].seat, to: g[k][g[k].length - 1].seat }));
+      return Object.keys(g).map(k => ({ no: +k, type: g[k][0].type, list: g[k], from: g[k][0].seat, to: g[k][g[k].length - 1].seat }));
     },
     printCommittees() {
       const e = x => this.escape(x), title = this.seat.title || 'الامتحانات';
       if (!this.seatList.length) return this.notify('اختر الصف الدراسي أولاً', 'error');
-      const pages = this.committees.map(c => `<div class="page">${this.printHeader(e(title) + ' — لجنة رقم ' + c.no)}
+      const pages = this.committees.map(c => `<div class="page">${this.printHeader(e(title) + ' — لجنة رقم ' + c.no + (this.seat.gender === 'mixed' ? '' : ' (' + e(c.type) + ')'))}
         <p class="muted">أرقام الجلوس من ${c.from} إلى ${c.to} — عدد الطلاب ${c.list.length}</p>
         <table><tr><th>م</th><th>رقم الجلوس</th><th>اسم الطالب</th><th>الفصل</th><th>توقيع الطالب</th><th>ملاحظات</th></tr>
         ${c.list.map((x, i) => `<tr><td>${i + 1}</td><td><b>${x.seat}</b></td><td class="left">${e(x.s.Name)}</td><td>${e(this.className(x.s.Class_ID))}</td><td></td><td></td></tr>`).join('')}</table>
         <div class="sign"><span>الملاحظ الأول: ............</span><span>الملاحظ الثاني: ............</span><span>رئيس اللجنة: ............</span></div></div>`).join('');
-      const summary = `<div class="page">${this.printHeader(e(title) + ' — توزيع اللجان')}<table><tr><th>اللجنة</th><th>من رقم</th><th>إلى رقم</th><th>العدد</th></tr>${this.committees.map(c => `<tr><td>${c.no}</td><td>${c.from}</td><td>${c.to}</td><td>${c.list.length}</td></tr>`).join('')}</table>${this.signRow(['رئيس الكنترول'])}</div>`;
+      const summary = `<div class="page">${this.printHeader(e(title) + ' — توزيع اللجان')}<table><tr><th>اللجنة</th><th>النوع</th><th>من رقم</th><th>إلى رقم</th><th>العدد</th></tr>${this.committees.map(c => `<tr><td>${c.no}</td><td>${e(c.type)}</td><td>${c.from}</td><td>${c.to}</td><td>${c.list.length}</td></tr>`).join('')}</table>${this.signRow(['رئيس الكنترول'])}</div>`;
       this.printHtml('كشوف اللجان', summary + pages);
     },
     printSeatCards() {
       const e = x => this.escape(x), title = this.seat.title || 'الامتحانات';
       if (!this.seatList.length) return this.notify('اختر الصف الدراسي أولاً', 'error');
-      const card = x => `<div class="seat"><div class="sn">${e(this.schoolName)}</div><div class="st">${e(title)}</div><div class="no">${x.seat}</div><div class="nm">${e(x.s.Name)}</div><div class="cl">${e(this.className(x.s.Class_ID))} — لجنة ${x.committee}</div></div>`;
+      const card = x => `<div class="seat"><div class="sn">${e(this.schoolName)}</div><div class="st">${e(title)}</div><div class="no">${x.seat}</div><div class="nm">${e(x.s.Name)}</div><div class="cl">${e(this.className(x.s.Class_ID))} — لجنة ${x.committee}${this.seat.gender === 'mixed' ? '' : ' ' + e(x.type)}</div></div>`;
       const css = `<style>.seats{display:grid;grid-template-columns:1fr 1fr;gap:4mm}.seat{border:2px solid #1e3a8a;border-radius:8px;padding:3mm;text-align:center;height:34mm;box-sizing:border-box;page-break-inside:avoid;font-family:Tahoma,Arial}
         .sn{font-size:11px;font-weight:bold}.st{font-size:10px;color:#555}.no{font-size:30px;font-weight:900;color:#1e3a8a;line-height:1.1}.nm{font-size:13px;font-weight:bold}.cl{font-size:10px;color:#333}</style>`;
       this.printHtml('بطاقات أرقام الجلوس', css + `<div class="seats">${this.seatList.map(card).join('')}</div>`);

@@ -600,6 +600,13 @@ function del(url) {
     assert(html.includes('لجنة رقم 1') && html.includes('1001'), 'committees');
     const cards = await printed(() => page.click('button:has-text("بطاقات أرقام الجلوس")'), 'f17-seat-cards');
     assert((cards.match(/class="seat"/g) || []).length === c.n, 'seat cards');
+    await page.click('#seatGender button:has-text("بنين وبنات منفصلة")');
+    const sep = await D(() => { const a = document.body._x_dataStack[0]; return { n: a.seatList.length, pure: a.committees.every(c => c.list.every(x => x.type === c.type)), types: [...new Set(a.committees.map(c => c.type))], cont: a.seatList.every((x, i, l) => !i || x.seat === l[i - 1].seat + 1), boysFirst: a.seatList.findIndex(x => x.type === 'بنات') === -1 || a.seatList.findIndex(x => x.type === 'بنات') > a.seatList.map(x => x.type).lastIndexOf('بنين') }; });
+    assert(sep.n === c.n && sep.pure && sep.cont && sep.boysFirst && sep.types.includes('بنين'), JSON.stringify(sep));
+    const sh = await printed(() => page.click('button:has-text("كشوف اللجان")'));
+    assert(sh.includes('(بنين)'), 'separate committees print');
+    await shot('f17b-committees-gender');
+    await page.click('#seatGender button:has-text("مشتركة")');
   });
 
   await step('بطاقة الطالب بالباركود والتسجيل بالمسح', async () => {

@@ -1022,6 +1022,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               <div><label class="lbl">أول رقم لجنة</label><input type="number" min="1" x-model="seat.committeeStart" class="inp inp-sm"></div>
             </div>
             <div class="seg text-xs"><button :class="seat.order === 'name' && 'on'" @click="seat.order = 'name'">ترتيب أبجدي</button><button :class="seat.order === 'class' && 'on'" @click="seat.order = 'class'">حسب الفصل ثم الاسم</button></div>
+            <div><p class="lbl">نوع اللجان</p>
+              <div class="seg text-xs" id="seatGender"><button :class="seat.gender === 'mixed' && 'on'" @click="seat.gender = 'mixed'">مشتركة</button><button :class="seat.gender === 'separate' && 'on'" @click="seat.gender = 'separate'">بنين وبنات منفصلة</button><button :class="seat.gender === 'boys' && 'on'" @click="seat.gender = 'boys'">بنين فقط</button><button :class="seat.gender === 'girls' && 'on'" @click="seat.gender = 'girls'">بنات فقط</button></div>
+              <p x-show="seatUnknownGender" class="text-[11px] text-amber-600 font-bold mt-1" x-text="seatUnknownGender + ' طالب بدون نوع (أضف الرقم القومي أو النوع) — وُضعوا في لجان منفصلة'"></p>
+            </div>
             <p class="text-xs font-bold text-slate-600" x-text="seatList.length ? seatList.length + ' طالب في ' + committees.length + ' لجنة — أرقام الجلوس ' + seatList[0].seat + ' إلى ' + seatList[seatList.length - 1].seat : 'اختر صفاً دراسياً أو أكثر'"></p>
             <div class="flex gap-2">
               <button @click="printCommittees()" class="flex-1 btn btn-p text-xs"><i class="fa-solid fa-print ml-1"></i> كشوف اللجان</button>
@@ -1029,7 +1033,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             </div>
           </div>
           <template x-for="c in committees" :key="c.no">
-            <div class="card p-3 flex items-center gap-2 text-sm font-bold"><span class="chip bg-indigo-600 text-white" x-text="'لجنة ' + c.no"></span><span class="flex-1" x-text="'من ' + c.from + ' إلى ' + c.to"></span><span class="text-slate-500" x-text="c.list.length + ' طالب'"></span></div>
+            <div class="card p-3 flex items-center gap-2 text-sm font-bold"><span class="chip bg-indigo-600 text-white" x-text="'لجنة ' + c.no"></span><span x-show="seat.gender !== 'mixed'" class="chip" :class="c.type === 'بنين' ? 'bg-sky-100 text-sky-700' : c.type === 'بنات' ? 'bg-pink-100 text-pink-700' : 'bg-amber-100 text-amber-700'" x-text="c.type"></span><span class="flex-1" x-text="'من ' + c.from + ' إلى ' + c.to"></span><span class="text-slate-500" x-text="c.list.length + ' طالب'"></span></div>
           </template>
         </div>
       </template>
