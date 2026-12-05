@@ -18,6 +18,8 @@
   const STUDENT_BUCKETS = 8;
   const MAX_DOCS = 450;
   const FINANCE = { FeePlans: 1, FeePayments: 1, Expenses: 1 };
+  /** الجداول التي يمكن للمدير تفريغها (الإعدادات والمستخدمون مستبعدون دائماً) */
+  const WIPEABLE = { Classes: 1, Subjects: 1, Teachers: 1, Students: 1, Assignments: 1, Timetable: 1, Attendance: 1, Exams: 1, FeePlans: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1, Duties: 1 };
   const NETWORK_CODES = { unavailable: 1, 'deadline-exceeded': 1, 'auth/network-request-failed': 1 };
   const AUTH_ERRORS = { 'auth/wrong-password': 1, 'auth/invalid-credential': 1, 'auth/user-not-found': 1, 'auth/invalid-login-credentials': 1, 'auth/invalid-email': 1 };
   const DEFAULT_SETTINGS = [
@@ -393,6 +395,55 @@
       return { success: true };
     }
 
+    /* ================= النسخة الكاملة وحذف البيانات (المدير فقط) ================= */
+    /** كل البيانات من قاعدة البيانات مباشرة (كل السنوات، وليس ما على الجهاز فقط) */
+    async function exportAll() {
+      const out = {};
+      await Promise.all(SHEET_NAMES.filter(n => n !== 'Users').map(async n => {
+        out[n] = sortRows(n, rowsOfDocs(n, (await buckets(n).get()).docs));
+      }));
+      out.Users = (await db.collection('users').get()).docs.map(d => ({ Username: d.id, Role: d.data().Role, Teacher_ID: String(d.data().Teacher_ID || ''), Created_At: d.data().Created_At || '' }));
+      return { success: true, data: out, exportedAt: new Date().toISOString() };
+    }
+
+    /**
+     * تفريغ جداول كاملة (كل السنوات). الإعدادات والمستخدمون لا يُحذفون أبداً.
+     * المستندات تُفرَّغ (لا تُحذف) برقم إصدار جديد، فتلتقط المزامنة التفاضلية على باقي الأجهزة الحذف.
+     */
+    async function wipeData(data) {
+      const sheets = Array.from(new Set((data && data.sheets) || [])).filter(n => WIPEABLE[n]);
+      if (!sheets.length) return { success: false, error: 'اختر البيانات المطلوب حذفها' };
+      const start = (await metaRef.get()).data();
+      const v = (Number(start.counter) || 0) + 1;
+      const refs = [];
+      let rowsDeleted = 0;
+      for (const n of sheets) {
+        (await buckets(n).get()).docs.forEach(d => {
+          const x = d.data();
+          const cnt = Array.isArray(x.list) ? x.list.length : Object.keys(x.rows || {}).length;
+          if (!cnt) return;
+          rowsDeleted += cnt;
+          refs.push({ ref: d.ref, doc: core.FULL_SHEETS[n] ? { v, m: '9999', list: [] } : { v, m: bucketMonth(n, d.id), rows: {} } });
+        });
+      }
+      for (let i = 0; i < refs.length; i += MAX_DOCS) {
+        const b = db.batch();
+        refs.slice(i, i + MAX_DOCS).forEach(x => b.set(x.ref, x.doc));
+        await b.commit();
+      }
+      const counter = await db.runTransaction(async tx => {
+        const meta = (await tx.get(metaRef)).data();
+        const c = (Number(meta.counter) || 0) + 1; // قواعد الأمان: العداد يزيد 1 فقط (يساوي v ما لم يكتب أحد أثناء الحذف)
+        const versions = Object.assign({}, meta.versions || {});
+        sheets.forEach(n => { versions[n] = c; });
+        tx.update(metaRef, { counter: c, versions });
+        return c;
+      });
+      const changes = {}, versions = {};
+      sheets.forEach(n => { changes[n] = { full: [] }; versions[n] = counter; });
+      return { success: true, rowsDeleted, sheets, changes, versions };
+    }
+
     /* ================= نقطة الدخول ================= */
     async function call(action, data, ctx) {
       ctx = ctx || {};
@@ -406,7 +457,7 @@
         }
         const user = me || await loadMe();
         if (!user) return { success: false, authError: true, error: 'انتهت الجلسة، سجّل الدخول مرة أخرى' };
-        const adminOnly = { addUser: addUser, deleteUser: deleteUser, resetPassword: resetPassword };
+        const adminOnly = { addUser: addUser, deleteUser: deleteUser, resetPassword: resetPassword, exportAll: exportAll, wipeData: wipeData };
         if (adminOnly[action]) {
           if (user.role !== 'admin') return { success: false, error: 'ليس لديك صلاحية لهذه العملية' };
           return await adminOnly[action](data || {});

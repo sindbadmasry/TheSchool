@@ -322,6 +322,44 @@ async function main() {
     assert.strictEqual(Object.keys(before.data).length, 0);
   });
 
+  await step('النسخة الكاملة وحذف البيانات (المدير فقط)', async () => {
+    fail(await teacher.call('exportAll', {}), /صلاحية/);
+    fail(await teacher.call('wipeData', { sheets: ['Students'] }), /صلاحية/);
+    const B = client();
+    ok(await B.call('login', { username: 'admin', password: 'secret1' }));
+    await B.sync();
+    const fresh = client();
+    ok(await fresh.call('login', { username: 'admin', password: 'secret1' }));
+    await fresh.sync(true);
+    const exp = ok(await A.call('exportAll', {}));
+    // النسخة الكاملة من قاعدة البيانات = كل البيانات (بما فيها السنوات القديمة والإعدادات والمستخدمين)
+    assert.strictEqual(exp.data.Students.length, fresh.data.Students.length);
+    assert.strictEqual(exp.data.Attendance.length, fresh.data.Attendance.length);
+    assert(exp.data.Attendance.some(r => r.Date === '2024-10-01'));
+    assert(exp.data.Settings.some(r => r.Key === 'School_Name'));
+    assert(exp.data.Users.some(u => u.Username === 'admin'));
+    fail(await A.call('wipeData', { sheets: ['Settings', 'Users'] }), /اختر/);
+    const classes = B.data.Classes.length;
+    const r = ok(await A.run('wipeData', { sheets: ['Students', 'Attendance', 'Exams', 'FeePayments', 'Warnings', 'Timetable', 'Duties'] }));
+    assert(r.rowsDeleted > 70, String(r.rowsDeleted));
+    assert.strictEqual(A.data.Students.length, 0);
+    // باقي الأجهزة تلتقط الحذف بالمزامنة التفاضلية العادية
+    await B.sync();
+    ['Students', 'Attendance', 'Exams', 'FeePayments', 'Timetable'].forEach(n => assert.strictEqual(B.data[n].length, 0, n));
+    assert.strictEqual(B.data.Classes.length, classes);
+    assert.strictEqual(B.data.Settings.find(x => x.Key === 'School_Name').Value, 'مدرسة النور');
+    // والدخول والمستخدمون كما هم، والإضافة بعد الحذف تعمل
+    ok(await client().call('login', { username: 'mona', password: 'reset99' }));
+    ok(await A.run('saveStudent', { Name: 'طالب بعد الحذف', Class_ID: A.data.Classes[0].ID }));
+    await B.sync();
+    assert.deepStrictEqual(B.data.Students.map(x => x.Name), ['طالب بعد الحذف']);
+    const F = client();
+    ok(await F.call('login', { username: 'admin', password: 'secret1' }));
+    await F.sync(true);
+    assert.strictEqual(F.data.Students.length, 1);
+    assert.strictEqual(F.data.Attendance.length, 0);
+  });
+
   console.log('all firebase tests passed');
   await Promise.all(firebase.apps.map(a => a.delete()));
   process.exit(0);

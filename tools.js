@@ -10,6 +10,15 @@ const EXAM_CATEGORIES = ['امتحان', 'شهري', 'أعمال سنة', 'شف�
 const WARN_NAMES = ['', 'الأول', 'الثاني', 'الثالث (الأخير)'];
 const DEFAULT_DUTY_PLACES = 'الطابور الصباحي,الفسحة - الفناء,الفسحة - الممرات,الانصراف';
 const ORDINALS = ['الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس', 'السابع', 'الثامن', 'التاسع', 'العاشر', 'الحادي عشر', 'الثاني عشر'];
+/** مجموعات حذف البيانات؛ needs = ما يُحذف معها إجبارياً حتى لا تبقى سجلات بلا أصل */
+const WIPE_GROUPS = [
+  { k: 'att', label: 'الحضور والغياب والإنذارات والاحتياط', sheets: ['Attendance', 'Warnings', 'Substitutes'] },
+  { k: 'exams', label: 'الامتحانات والدرجات', sheets: ['Exams'] },
+  { k: 'fin', label: 'المالية: المدفوعات والمصروفات وبنود الرسوم', sheets: ['FeePayments', 'Expenses', 'FeePlans'] },
+  { k: 'students', label: 'الطلاب', sheets: ['Students'], needs: ['att', 'exams', 'fin'] },
+  { k: 'tt', label: 'الجدول وخطة الحصص والإشراف', sheets: ['Timetable', 'Assignments', 'Duties'] },
+  { k: 'base', label: 'الفصول والمواد والمعلمين', sheets: ['Classes', 'Subjects', 'Teachers'], needs: ['att', 'exams', 'fin', 'students', 'tt'] }
+];
 const scriptOnce = {};
 function loadScriptOnce(src, global) {
   if (window[global]) return Promise.resolve(window[global]);
@@ -48,6 +57,7 @@ function schoolTools() {
     prom: { term: '', keepFailed: true, map: {}, newYear: '', done: '' },
     duty: { grid: {}, dirty: false },
     backupAt: 0,
+    wipe: { show: false, groups: {}, backupDone: false, backupBusy: false, code: '', input: '', busy: false, done: '' },
 
     initTools() {
       this.backupAt = Number(this.storageGet(BACKUP_KEY)) || 0;
@@ -553,6 +563,74 @@ function schoolTools() {
     get backupText() {
       if (!this.backupAt) return 'لم تُنزّل نسخة احتياطية من هذا الجهاز بعد';
       return 'آخر نسخة: ' + this.dateKey(new Date(this.backupAt));
+    },
+
+    /* ================= حذف البيانات (بعد نسخة احتياطية + كود تأكيد) ================= */
+    get wipeGroups() { return WIPE_GROUPS; },
+    openWipe() {
+      this.wipe = { show: true, groups: {}, backupDone: false, backupBusy: false, code: '', input: '', busy: false, done: '' };
+    },
+    /** المجموعة محددة إجبارياً لأن مجموعة أخرى محددة تحتاجها */
+    wipeForced(k) { return WIPE_GROUPS.some(g => this.wipe.groups[g.k] && (g.needs || []).includes(k)); },
+    wipeOn(k) { return !!this.wipe.groups[k] || this.wipeForced(k); },
+    toggleWipe(k) {
+      if (this.wipeForced(k)) return;
+      this.wipe.groups = Object.assign({}, this.wipe.groups, { [k]: !this.wipe.groups[k] });
+      this.wipe.input = '';
+    },
+    wipeAll() {
+      const all = WIPE_GROUPS.every(g => this.wipeOn(g.k));
+      const groups = {};
+      if (!all) WIPE_GROUPS.forEach(g => { groups[g.k] = true; });
+      this.wipe.groups = groups;
+      this.wipe.input = '';
+    },
+    get wipeSheets() {
+      const out = [];
+      WIPE_GROUPS.forEach(g => { if (this.wipeOn(g.k)) g.sheets.forEach(n => out.push(n)); });
+      return out;
+    },
+    wipeCount(g) { return g.sheets.reduce((n, sh) => n + ((this.data[sh] || []).length), 0); },
+    get wipeReady() { return this.wipeSheets.length > 0 && this.wipe.backupDone && !!this.wipe.code && this.wipe.input.trim() === this.wipe.code && !this.wipe.busy; },
+    /** نسخة كاملة من قاعدة البيانات نفسها (كل السنوات وكل الجداول) + نسخة Excel المعتادة */
+    async wipeBackup() {
+      if (this.wipe.backupBusy) return;
+      this.wipe.backupBusy = true;
+      try {
+        const res = await this.callApi('exportAll', {});
+        if (!res || !res.success) { this.notify((res && res.error) || 'تعذر تنزيل النسخة الاحتياطية', 'error'); return; }
+        const file = { app: 'school', type: 'full-backup', school: this.schoolName, exportedAt: res.exportedAt, data: res.data };
+        const blob = new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'نسخة-كاملة-' + this.today() + '.json';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        try { await this.doBackup(); } catch (e) { /* ملف Excel إضافي؛ النسخة الكاملة نزلت */ }
+        this.wipe.backupDone = true;
+        this.wipe.code = String(100000 + Math.floor(Math.random() * 900000));
+        this.wipe.input = '';
+        this.notify('تم تنزيل النسخة الاحتياطية');
+      } finally { this.wipe.backupBusy = false; }
+    },
+    async runWipe() {
+      if (!this.isAdmin) return;
+      if (!this.wipe.backupDone) return this.notify('نزّل النسخة الاحتياطية أولاً', 'error');
+      if (this.wipe.input.trim() !== this.wipe.code) return this.notify('كود التأكيد غير صحيح', 'error');
+      if (this.outbox && this.outbox.length) return this.notify('توجد عمليات لم تُرسل بعد. انتظر حتى تُرسل ثم احذف.', 'error');
+      const sheets = this.wipeSheets;
+      this.wipe.busy = true;
+      const res = await this.run('wipeData', { sheets });
+      this.wipe.busy = false;
+      this.wipe.code = '';
+      this.wipe.input = '';
+      if (res) {
+        this.wipe.groups = {};
+        this.wipe.done = 'تم حذف ' + res.rowsDeleted + ' سجل. الإعدادات وحسابات المستخدمين لم تُحذف.';
+      } else {
+        // كود جديد قبل أي محاولة أخرى
+        this.wipe.code = String(100000 + Math.floor(Math.random() * 900000));
+      }
     },
 
     /* ================= 11) النصاب ================= */

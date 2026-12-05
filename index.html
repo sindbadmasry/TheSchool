@@ -138,7 +138,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               </div>
               <span x-show="x.state === 'now' && x.e" class="chip bg-emerald-600 text-white">الآن</span>
               <span x-show="x.state === 'done' && x.e" class="text-emerald-600"><i class="fa-solid fa-check"></i></span>
-              <button x-show="x.e && myDay.isToday && x.state !== 'done'" @click="openAttFor(x.e.classId)" class="chip bg-emerald-50 text-emerald-700">الحضور</button>
+              <button x-show="x.e && myDay?.isToday && x.state !== 'done'" @click="openAttFor(x.e.classId)" class="chip bg-emerald-50 text-emerald-700">الحضور</button>
             </div>
           </template>
         </div>
@@ -1198,6 +1198,12 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button @click="doBackup()" class="w-full btn btn-s"><i class="fa-solid fa-download ml-1"></i> تنزيل نسخة احتياطية الآن</button>
         </div>
 
+        <div x-show="isAdmin" class="card p-4 space-y-2 border border-rose-200">
+          <p class="font-black text-sm text-rose-700"><i class="fa-solid fa-trash-can ml-1"></i> حذف البيانات</p>
+          <p class="text-[11px] font-bold text-slate-500">لبدء عام جديد أو تفريغ بيانات تجريبية. يُطلب تنزيل نسخة احتياطية كاملة أولاً ثم كتابة كود تأكيد. الإعدادات وحسابات المستخدمين لا تُحذف.</p>
+          <button @click="openWipe()" class="w-full btn bg-rose-600 text-white"><i class="fa-solid fa-trash-can ml-1"></i> حذف البيانات…</button>
+        </div>
+
         <div class="card p-4 space-y-2">
           <p class="font-black text-sm">تغيير كلمة المرور</p>
           <input type="password" x-model="pwForm.oldPassword" placeholder="كلمة المرور الحالية" class="inp inp-sm">
@@ -1804,6 +1810,53 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 </div>
 
 <!-- ===================== نقل طالب ===================== -->
+<div x-show="wipe.show" x-cloak class="fixed inset-0 z-[2400] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-white w-full max-w-sm rounded-[2rem] p-6 space-y-3 max-h-[92vh] overflow-y-auto">
+    <h3 class="font-black text-lg text-rose-700"><i class="fa-solid fa-triangle-exclamation ml-1"></i> حذف البيانات</h3>
+    <template x-if="wipe.done">
+      <div class="space-y-3">
+        <p class="text-sm font-black text-emerald-700 bg-emerald-50 rounded-2xl p-3" x-text="wipe.done"></p>
+        <button @click="wipe.show = false" class="w-full py-3 bg-slate-100 rounded-2xl font-black text-sm">إغلاق</button>
+      </div>
+    </template>
+    <template x-if="!wipe.done">
+      <div class="space-y-3">
+        <p class="text-[11px] font-bold text-slate-500">الحذف نهائي ويشمل كل السنوات، ويظهر على كل الأجهزة. الإعدادات وحسابات المستخدمين لا تُحذف.</p>
+        <div class="space-y-1">
+          <div class="flex items-center justify-between"><p class="font-black text-sm">1) ماذا تحذف؟</p><button @click="wipeAll()" class="chip bg-slate-100 text-slate-600">الكل</button></div>
+          <template x-for="g in wipeGroups" :key="g.k">
+            <label class="flex items-center gap-2 p-2 rounded-xl" :class="wipeOn(g.k) ? 'bg-rose-50' : 'bg-slate-50'">
+              <input type="checkbox" :checked="wipeOn(g.k)" :disabled="wipeForced(g.k) || wipe.busy" @change="toggleWipe(g.k)" class="w-4 h-4" :data-wipe="g.k">
+              <span class="flex-1 text-xs font-bold" x-text="g.label"></span>
+              <span class="text-[10px] font-bold text-slate-400" x-text="wipeForced(g.k) ? 'مطلوب' : wipeCount(g)"></span>
+            </label>
+          </template>
+        </div>
+        <div class="space-y-1">
+          <p class="font-black text-sm">2) نسخة احتياطية</p>
+          <p class="text-[11px] font-bold text-slate-500">تنزّل ملفين: نسخة كاملة من قاعدة البيانات (JSON، كل الجداول وكل السنوات) وملف Excel يمكن استيراده.</p>
+          <button @click="wipeBackup()" :disabled="wipe.backupBusy" class="w-full btn btn-s" :class="wipe.backupDone ? 'bg-emerald-50 text-emerald-700' : ''">
+            <i class="fa-solid ml-1" :class="wipe.backupDone ? 'fa-check' : (wipe.backupBusy ? 'fa-spinner fa-spin' : 'fa-download')"></i>
+            <span x-text="wipe.backupDone ? 'تم تنزيل النسخة الاحتياطية' : 'تنزيل النسخة الاحتياطية'"></span>
+          </button>
+        </div>
+        <div class="space-y-1" x-show="wipe.backupDone">
+          <p class="font-black text-sm">3) كود التأكيد</p>
+          <p class="text-[11px] font-bold text-slate-500">اكتب هذا الكود في الخانة للتأكيد:</p>
+          <p class="text-center text-2xl font-black tracking-[0.4em] text-rose-700 bg-rose-50 rounded-2xl py-2 select-none" x-text="wipe.code" data-wipe-code></p>
+          <input type="text" inputmode="numeric" x-model="wipe.input" placeholder="اكتب الكود هنا" class="inp text-center tracking-widest" autocomplete="off">
+        </div>
+        <div class="flex gap-2">
+          <button @click="wipe.show = false" :disabled="wipe.busy" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button>
+          <button @click="runWipe()" :disabled="!wipeReady" class="flex-1 py-3 bg-rose-600 text-white rounded-2xl font-black text-sm disabled:opacity-40">
+            <i class="fa-solid ml-1" :class="wipe.busy ? 'fa-spinner fa-spin' : 'fa-trash-can'"></i> حذف نهائي
+          </button>
+        </div>
+      </div>
+    </template>
+  </div>
+</div>
+
 <div x-show="trf.show" x-cloak class="fixed inset-0 z-[2400] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
   <div class="bg-white w-full max-w-sm rounded-[2rem] p-6 space-y-3">
     <h3 class="font-black text-lg">نقل الطالب لمدرسة أخرى</h3>

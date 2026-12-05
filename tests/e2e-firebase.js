@@ -724,6 +724,55 @@ function del(url) {
     await ctx2.close();
   });
 
+  await step('حذف البيانات: نسخة احتياطية كاملة أولاً ثم كود التأكيد', async () => {
+    await page.click('header button[title="خروج"]');
+    await page.waitForSelector('input[placeholder="اسم المستخدم"]');
+    await login('admin', 'secret1');
+    await page.waitForSelector('header', { timeout: 20000 });
+    await synced();
+    const before = await app(() => { const a = document.body._x_dataStack[0]; return { stu: a.data.Students.length, cls: a.data.Classes.length, att: a.data.Attendance.length, school: a.schoolName }; });
+    assert(before.stu > 0 && before.att > 0, JSON.stringify(before));
+    await page.addStyleTag({ content: '.firebase-emulator-warning{display:none!important}' });
+    await tab('الإدارة');
+    await page.locator('button.chip', { hasText: 'الإعدادات' }).click();
+    await page.click('button:has-text("حذف البيانات…")');
+    await page.check('input[data-wipe="students"]');
+    // اختيار الطلاب يفرض حذف سجلاتهم (حضور، درجات، مالية) ولا يمس الفصول
+    const forced = await app(() => { const a = document.body._x_dataStack[0]; return { sheets: a.wipeSheets.slice().sort().join(), forced: ['att', 'exams', 'fin'].every(k => a.wipeForced(k)), base: a.wipeOn('base') }; });
+    assert(forced.forced && !forced.base && forced.sheets === 'Attendance,Exams,Expenses,FeePayments,FeePlans,Students,Substitutes,Warnings', JSON.stringify(forced));
+    assert(await page.isDisabled('button:has-text("حذف نهائي")'), 'disabled before backup');
+    assert(!(await page.isVisible('[data-wipe-code]')), 'no code before backup');
+    const downloads = [];
+    page.on('download', d => downloads.push(d));
+    await page.click('button:has-text("تنزيل النسخة الاحتياطية")');
+    await page.waitForFunction(() => document.body._x_dataStack[0].wipe.backupDone, null, { timeout: 20000 });
+    await page.waitForTimeout(500);
+    // متصفح الاختبار لا يحفظ اسم الملف، فنميّز الملفين بالمحتوى: JSON كامل + Excel (ZIP يبدأ بـ PK)
+    assert(downloads.length === 2, 'downloads ' + downloads.length);
+    const bufs = await Promise.all(downloads.map(async d => fs.readFileSync(await d.path())));
+    const jsonBuf = bufs.find(b => b[0] === 0x7b);
+    assert(jsonBuf && bufs.some(b => b[0] === 0x50 && b[1] === 0x4b), 'json + xlsx');
+    const bk = JSON.parse(jsonBuf.toString('utf8'));
+    assert(bk.type === 'full-backup' && bk.data.Students.length === before.stu && bk.data.Timetable.length > 0 && bk.data.Users.some(u => u.Username === 'admin'), 'json backup');
+    const code = (await page.textContent('[data-wipe-code]')).trim();
+    assert(/^\d{6}$/.test(code), code);
+    await page.fill('input[placeholder="اكتب الكود هنا"]', '000000' === code ? '111111' : '000000');
+    assert(await page.isDisabled('button:has-text("حذف نهائي")'), 'disabled with wrong code');
+    await page.fill('input[placeholder="اكتب الكود هنا"]', code);
+    await shot('f24-wipe');
+    await page.click('button:has-text("حذف نهائي")');
+    await page.waitForSelector('text=الإعدادات وحسابات المستخدمين لم تُحذف', { timeout: 20000 });
+    const after = await app(() => { const a = document.body._x_dataStack[0]; return { stu: a.data.Students.length, cls: a.data.Classes.length, att: a.data.Attendance.length, tt: a.data.Timetable.length, school: a.schoolName }; });
+    assert(after.stu === 0 && after.att === 0 && after.cls === before.cls && after.tt > 0 && after.school === before.school, JSON.stringify(after));
+    // بعد إعادة التحميل من الخادم: نفس النتيجة
+    await page.click('button:has-text("إغلاق") >> visible=true');
+    await page.reload();
+    await page.waitForFunction(() => document.body._x_dataStack && document.body._x_dataStack[0].isLoggedIn);
+    await synced();
+    const again = await app(() => { const a = document.body._x_dataStack[0]; return [a.data.Students.length, a.data.Classes.length]; });
+    assert(again[0] === 0 && again[1] === before.cls, JSON.stringify(again));
+  });
+
   if (errors.length) { console.log('JS errors:\n' + errors.join('\n')); process.exitCode = 1; }
   else console.log('no JS errors');
   await browser.close();
