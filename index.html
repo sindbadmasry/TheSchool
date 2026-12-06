@@ -121,10 +121,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <template x-if="myDay && (myDay.current || myDay.next)">
             <div class="flex items-center gap-3">
               <div class="flex-1">
-                <p class="text-[11px] font-bold opacity-90" x-text="myDay.current ? 'الآن — الحصة ' + (myDay.current.p + 1) : 'الحصة القادمة — ' + (myDay.next.p + 1) + (myDay.next.time ? ' الساعة ' + myDay.next.time : '')"></p>
-                <p class="font-black text-lg" x-text="subjectName((myDay.current || myDay.next).e.subjectId) + ' — ' + className((myDay.current || myDay.next).e.classId)"></p>
+                <p class="text-[11px] font-bold opacity-90" x-text="myNow.none ? '' : myDay.current ? 'الآن — الحصة ' + (myDay.current.p + 1) : 'الحصة القادمة — ' + (myDay.next.p + 1) + (myDay.next.time ? ' الساعة ' + myDay.next.time : '')"></p>
+                <p class="font-black text-lg" x-text="subjectName(myNow.e.subjectId) + ' — ' + className(myNow.e.classId)"></p>
               </div>
-              <button @click="openAttFor((myDay.current || myDay.next).e.classId)" class="chip bg-white/20 text-white">الحضور</button>
+              <button @click="openAttFor(myNow.e.classId)" class="chip bg-white/20 text-white">الحضور</button>
             </div>
           </template>
         </div>
@@ -675,6 +675,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <div x-show="ttView === 'plan' && isAdmin" class="space-y-3">
         <div class="card p-4 space-y-3">
           <p class="text-xs font-bold text-slate-500">حدد لكل فصل المواد التي يدرسها، والمعلم، وعدد الحصص في الأسبوع. التوليد التلقائي يعتمد على هذه الخطة.</p>
+          <button @click="openTpl()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white bg-gradient-to-l from-emerald-600 to-teal-700 shadow-md" id="tplOpen">
+            <span class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-scroll"></i></span>
+            <span class="flex-1 min-w-0"><b class="block text-sm font-black">الخطة الافتراضية — القرار الوزاري 151 لسنة 2026</b><span class="block text-[11px] font-bold text-emerald-50">المرحلة الابتدائية: المواد وعدد الحصص لكل صف بضغطة واحدة</span></span>
+            <i class="fa-solid fa-chevron-left"></i>
+          </button>
           <div class="flex gap-2">
             <select x-model="asgClass" class="inp flex-1"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
             <button @click="openAsgModal()" class="btn btn-p"><i class="fa-solid fa-plus"></i></button>
@@ -1962,6 +1967,85 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
         </div>
       </template>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== الخطة الوزارية الجاهزة ===================== -->
+<div x-show="tpl.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4" id="tplModal">
+  <div class="bg-white w-full max-w-lg rounded-t-[2rem] sm:rounded-[2rem] p-5 max-h-[92vh] overflow-y-auto space-y-3">
+    <div class="flex justify-between items-start gap-2">
+      <div class="min-w-0"><h3 class="font-black text-lg" x-text="tplPlan.title"></h3><p class="text-[11px] font-bold text-slate-500" x-text="tplPlan.sub + ' — بتاريخ ' + tplPlan.date"></p></div>
+      <button @click="tpl.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+
+    <!-- تحليل القرار -->
+    <template x-for="g in tplPlan.groups" :key="g.label">
+      <div class="rounded-2xl border overflow-hidden">
+        <div class="flex items-center justify-between bg-emerald-700 text-white px-3 py-2 text-xs font-black"><span x-text="g.label"></span><span x-text="g.total + ' فترة = ' + (g.total * 2) + ' حصة أسبوعياً'"></span></div>
+        <table class="w-full text-xs">
+          <tr class="bg-slate-50 text-slate-500 font-black"><td class="p-1.5">المادة</td><td class="p-1.5 text-center">فترات</td><td class="p-1.5 text-center">حصص/أسبوع</td></tr>
+          <template x-for="r in g.rows.concat(tpl.lang ? [tplPlan.lang] : [])" :key="r[0]">
+            <tr class="border-t font-bold"><td class="p-1.5" x-text="r[0]"></td><td class="p-1.5 text-center tabular-nums" x-text="r[1] === 0.5 ? 'نصف فترة' : r[1] === 1 ? 'فترة واحدة' : r[1]"></td><td class="p-1.5 text-center tabular-nums font-black text-emerald-700" x-text="r[1] * 2"></td></tr>
+          </template>
+        </table>
+      </div>
+    </template>
+    <ul class="text-[11px] font-bold text-slate-600 space-y-0.5 list-disc pr-4"><template x-for="n in tplPlan.notes" :key="n"><li x-text="n"></li></template></ul>
+    <label class="flex items-center gap-2 text-sm font-black p-3 rounded-2xl bg-sky-50 text-sky-800"><input type="checkbox" x-model="tpl.lang" class="w-5 h-5"> مدرسة لغات (إضافة Connect Plus فترتين = 4 حصص)</label>
+
+    <!-- الفصول -->
+    <div class="space-y-2">
+      <div class="flex items-center gap-2"><p class="font-black text-sm flex-1">الفصول التي تُطبق عليها</p><button @click="tplToggleAll(true)" class="chip bg-slate-100 text-slate-600">الكل</button><button @click="tplToggleAll(false)" class="chip bg-slate-100 text-slate-600">لا شيء</button></div>
+      <p x-show="!tplClasses.length" class="text-xs font-bold text-amber-700 bg-amber-50 p-2 rounded-xl">لا توجد فصول ابتدائية (من الأول إلى السادس). أضف الفصول بأسماء الصفوف أولاً.</p>
+      <div class="flex flex-wrap gap-1"><template x-for="c in tplClasses" :key="c.ID"><button @click="tpl.classes[c.ID] = !tpl.classes[c.ID]" class="chip" :class="tpl.classes[c.ID] ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-500'" x-text="c.Name"></button></template></div>
+    </div>
+
+    <template x-if="tplPreview.classes.length">
+      <div class="space-y-3">
+        <!-- المواد والمعلمون -->
+        <div class="rounded-2xl bg-slate-50 p-3 space-y-2">
+          <p class="font-black text-sm">المواد في المدرسة</p>
+          <template x-for="x in tplPreview.subjects" :key="x.key">
+            <div class="flex items-center gap-2 text-xs font-bold">
+              <span class="w-2 h-6 rounded-full shrink-0" :style="'background:' + x.color"></span>
+              <span class="flex-1 min-w-0 truncate" x-text="x.name + (x.name !== x.decree ? ' (' + x.decree + ')' : '')"></span>
+              <span x-show="!x.exists" class="chip bg-sky-100 text-sky-700 shrink-0">مادة جديدة</span>
+              <select x-show="tplPreview.missingTeacher[x.key] || tpl.teachers[x.key]" x-model="tpl.teachers[x.key]" class="inp inp-sm w-32 shrink-0" :class="!tpl.teachers[x.key] ? 'border-amber-400' : ''"><option value="">اختر المعلم</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name"></option></template></select>
+            </div>
+          </template>
+          <p class="text-[10px] font-bold text-slate-400">المعلم: من خطة الفصل الحالية، وإلا معلم بنفس التخصص الأقل نصاباً، وإلا تختاره هنا لكل الفصول.</p>
+        </div>
+        <!-- الملخص -->
+        <div class="grid grid-cols-4 gap-2 text-center text-[11px] font-black">
+          <div class="rounded-xl bg-emerald-50 text-emerald-700 py-1.5"><p class="text-base tabular-nums" x-text="tplPreview.totals.add"></p>جديد</div>
+          <div class="rounded-xl bg-amber-50 text-amber-700 py-1.5"><p class="text-base tabular-nums" x-text="tplPreview.totals.update"></p>تعديل</div>
+          <div class="rounded-xl bg-slate-50 text-slate-600 py-1.5"><p class="text-base tabular-nums" x-text="tplPreview.totals.same"></p>مطابق</div>
+          <div class="rounded-xl py-1.5" :class="tplPreview.totals.skip ? 'bg-rose-50 text-rose-700' : 'bg-slate-50 text-slate-400'"><p class="text-base tabular-nums" x-text="tplPreview.totals.skip"></p>بدون معلم</div>
+        </div>
+        <div class="space-y-1">
+          <template x-for="c in tplPreview.classes" :key="c.id">
+            <div class="flex items-center gap-2 text-xs font-bold p-2 rounded-xl border">
+              <span class="font-black flex-1" x-text="c.name"></span>
+              <span class="tabular-nums" :class="c.total + (tpl.remove ? 0 : c.others) > totalSlots ? 'text-rose-600 font-black' : 'text-slate-600'" x-text="c.total + (c.others && !tpl.remove ? ' + ' + c.others : '') + ' / ' + totalSlots + ' خانة'"></span>
+            </div>
+          </template>
+        </div>
+        <div x-show="tplPreview.others.length" class="rounded-2xl bg-amber-50 p-3 space-y-1">
+          <p class="text-xs font-black text-amber-800" x-text="tplPreview.others.length + ' مادة في الخطة الحالية ليست في القرار: ' + [...new Set(tplPreview.others.map(o => o.name))].join('، ')"></p>
+          <label class="flex items-center gap-2 text-xs font-black text-amber-900"><input type="checkbox" x-model="tpl.remove" class="w-4 h-4"> حذفها من خطة الفصول المختارة</label>
+        </div>
+        <p class="text-[10px] font-bold text-slate-400">كل مادة بحد أقصى حصتين في اليوم (فترة كاملة). بعد التطبيق: الجدول ← توليد الجدول.</p>
+      </div>
+    </template>
+
+    <div x-show="tpl.done" class="text-xs font-black p-2 rounded-xl bg-emerald-50 text-emerald-800">
+      <p x-text="tpl.done ? 'تم: ' + tpl.done.added + ' مادة جديدة في الخطط، ' + tpl.done.updated + ' تعديل' + (tpl.done.subjects ? '، ' + tpl.done.subjects + ' مادة أُضيفت للمدرسة' : '') + (tpl.done.removed ? '، حُذف ' + tpl.done.removed : '') : ''"></p>
+      <p x-show="tpl.done && tpl.done.skipped.length" class="text-rose-700" x-text="tpl.done ? 'بدون معلم: ' + tpl.done.skipped.slice(0, 6).join('، ') : ''"></p>
+    </div>
+    <div class="flex gap-2 sticky bottom-0 bg-white pt-2 -mx-5 px-5 -mb-5 pb-5 border-t">
+      <button @click="tplApply()" :disabled="!tplPreview.classes.length" class="flex-1 btn btn-p disabled:opacity-50" id="tplApply"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> <span x-text="'تطبيق على ' + tplPreview.classes.length + ' فصل'"></span></button>
+      <button @click="tpl.show = false" class="btn btn-s">إغلاق</button>
     </div>
   </div>
 </div>

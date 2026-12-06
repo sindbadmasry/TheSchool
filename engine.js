@@ -142,7 +142,7 @@ const FB_ACTIONS_ = {
   saveStudent: d => saveStudent_(d), importStudents: d => importStudents_(d),
   bulkImport: (d, u) => bulkImport_(d, u), deleteStudent: d => deleteStudent_(d),
   saveAssignment: d => saveAssignment_(d), deleteAssignment: d => deleteById_('Assignments', d.id),
-  saveTimetable: d => saveTimetable_(d),
+  saveTimetable: d => saveTimetable_(d), applyPlanTemplate: d => applyPlanTemplate_(d),
   saveAttendance: (d, u) => saveAttendance_(d, u), deleteAttendance: d => deleteById_('Attendance', d.id),
   saveExam: (d, u) => saveExam_(d, u), deleteExam: d => deleteById_('Exams', d.id),
   saveFeePlan: d => saveFeePlan_(d), deleteFeePlan: d => deleteById_('FeePlans', d.id),
@@ -562,6 +562,52 @@ function saveAssignment_(data) {
     appendObj_('Assignments', obj);
   }
   return { success: true };
+}
+
+/** مفتاح مطابقة أسماء المواد: بدون "ال" التعريف والهمزات (اللغة العربية = لغة عربية) */
+const subjectKey_ = n => nameKey_(n).split(' ').map(w => w.replace(/^ال(?=..)/, '')).join(' ');
+
+/**
+ * تطبيق خطة جاهزة (مثل خطة القرار الوزاري) على فصول كثيرة في عملية واحدة.
+ * Rows: [{Class_ID, Subject_ID أو Subject_Name, Teacher_ID, Periods, Max_Per_Day, Color}]
+ * المادة غير الموجودة تُنشأ، والموجودة في خطة الفصل تُحدَّث حصصها (ويبقى معلمها لو لم يُحدد)،
+ * والسطر بدون معلم يُتخطى. Remove: معرفات بنود تُحذف (مواد ليست في الخطة).
+ */
+function applyPlanTemplate_(data) {
+  const rows = parseJson_(data.Rows, []);
+  if (!Array.isArray(rows) || !rows.length) throw new Error('لا توجد بنود في الخطة');
+  const out = { success: true, added: 0, updated: 0, subjects: 0, skipped: [], removed: 0 };
+  rows.forEach(r => {
+    const cls = findById_('Classes', clean_(r.Class_ID));
+    if (!cls) throw new Error('الفصل غير موجود');
+    let sub = clean_(r.Subject_ID) ? findById_('Subjects', clean_(r.Subject_ID)) : null;
+    if (clean_(r.Subject_ID) && !sub) throw new Error('المادة غير موجودة');
+    if (!sub) {
+      const name = requireField_(r.Subject_Name, 'اسم المادة مطلوب');
+      sub = readSheet_('Subjects').find(x => subjectKey_(x.Name) === subjectKey_(name));
+      if (!sub) {
+        sub = { ID: newId_('SUB'), Name: name, Color: clean_(r.Color), Notes: '', Created_At: new Date() };
+        appendObj_('Subjects', sub);
+        out.subjects++;
+      }
+    }
+    const periods = Math.floor(num_(r.Periods));
+    if (periods < 1 || periods > 30) throw new Error('عدد الحصص غير صحيح لمادة ' + sub.Name);
+    const ex = readSheet_('Assignments').find(a => String(a.Class_ID) === String(cls.ID) && String(a.Subject_ID) === String(sub.ID));
+    const teacherId = clean_(r.Teacher_ID) || (ex ? clean_(ex.Teacher_ID) : '');
+    if (!teacherId) { out.skipped.push(cls.Name + ' — ' + sub.Name); return; }
+    if (!findById_('Teachers', teacherId)) throw new Error('المعلم غير موجود');
+    const maxDay = Math.max(0, Math.floor(num_(r.Max_Per_Day)));
+    if (ex) {
+      updateRow_('Assignments', ex._row, { Periods: periods, Teacher_ID: teacherId, Max_Per_Day: num_(ex.Max_Per_Day) ? ex.Max_Per_Day : maxDay });
+      out.updated++;
+    } else {
+      appendObj_('Assignments', { ID: newId_('ASG'), Class_ID: cls.ID, Subject_ID: sub.ID, Teacher_ID: teacherId, Periods: periods, Max_Per_Day: maxDay, Notes: clean_(r.Notes) });
+      out.added++;
+    }
+  });
+  (Array.isArray(data.Remove) ? data.Remove : []).forEach(id => { const row = findById_('Assignments', id); if (row) { deleteRow_('Assignments', row); out.removed++; } });
+  return out;
 }
 
 function saveTimetable_(data) {

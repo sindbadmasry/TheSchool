@@ -51,6 +51,42 @@ function gradeRank(g) {
   return 0;
 }
 
+/**
+ * خطط الحصص الوزارية الجاهزة. الأعداد بالفترات كما في القرار (الفترة = 100 دقيقة = حصتان)،
+ * وكل مادة معها أسماء بديلة لمطابقة المواد الموجودة في المدرسة.
+ */
+const MOE_PLANS = [{
+  id: '151-2026', title: 'القرار الوزاري 151 لسنة 2026', sub: 'خطة الحلقة الابتدائية — اعتباراً من العام الدراسي 2026/2027',
+  date: '18/8/2026', minutes: 100,
+  notes: ['الفترة الدراسية = 100 دقيقة (حصتان).', 'تُخصص نصف فترة من فترات اللغة العربية للقراءة والاستماع.', 'مدارس اللغات (الرسمية والخاصة): فترتان إضافيتان للغة الإنجليزية (Connect Plus).',
+    'الأول والثاني والثالث: التربية البدنية والصحية تُنفَّذ من خلال دليل الأنشطة مع معلم التربية البدنية.', 'الرابع والخامس والسادس: يُقسَّم الفصل في المجالات على أنشطة (الصناعة، الزراعة، إدارة الأسرة، التربية المسرحية، المكتبات، الإعلام التربوي) حسب إمكانات المدرسة.'],
+  groups: [
+    { grades: [1, 2, 3], label: 'الصفوف الأول والثاني والثالث', total: 14.5, rows: [
+      ['اللغة العربية', 4.5, ['عربي', 'لغة عربية']],
+      ['اللغة الإنجليزية', 2.5, ['انجليزي', 'لغة انجليزية', 'لغة إنجليزية']],
+      ['الرياضيات', 3.5, ['رياضيات', 'حساب']],
+      ['التربية الدينية', 2.5, ['دين', 'تربية دينية', 'الدين', 'تربية دينية إسلامية']],
+      ['التربية البدنية والصحية', 1, ['تربية رياضية', 'التربية الرياضية', 'ألعاب', 'تربية بدنية', 'التربية البدنية']],
+      ['أنشطة التوكاتسو', 0.5, ['التوكاتسو', 'توكاتسو', 'أنشطة']]] },
+    { grades: [4, 5, 6], label: 'الصفوف الرابع والخامس والسادس', total: 18, rows: [
+      ['اللغة العربية', 4.5, ['عربي', 'لغة عربية']],
+      ['اللغة الإنجليزية', 2, ['انجليزي', 'لغة انجليزية', 'لغة إنجليزية']],
+      ['الرياضيات', 3, ['رياضيات', 'حساب']],
+      ['العلوم', 1.5, ['علوم']],
+      ['الدراسات الاجتماعية', 1.5, ['دراسات', 'دراسات اجتماعية', 'الدراسات']],
+      ['التربية الدينية', 2, ['دين', 'تربية دينية', 'الدين', 'تربية دينية إسلامية']],
+      ['التربية الفنية', 1, ['تربية فنية', 'رسم', 'فنون']],
+      ['تكنولوجيا الاتصال والمعلومات', 0.5, ['تكنولوجيا المعلومات', 'تكنولوجيا المعلومات والاتصالات', 'حاسب آلي', 'الحاسب الآلي', 'كمبيوتر', 'الكمبيوتر', 'ICT']],
+      ['المجالات', 0.5, ['مجالات', 'المهارات', 'مهارات حياتية']],
+      ['التربية الموسيقية', 0.5, ['تربية موسيقية', 'موسيقى', 'الموسيقى']],
+      ['التربية البدنية والصحية', 1, ['تربية رياضية', 'التربية الرياضية', 'ألعاب', 'تربية بدنية', 'التربية البدنية']]] }
+  ],
+  lang: ['اللغة الإنجليزية (Connect Plus)', 2, ['Connect Plus', 'كونكت بلس', 'كونكت']]
+}];
+const TPL_COLORS = ['#ef4444', '#8b5cf6', '#3b82f6', '#14b8a6', '#84cc16', '#f97316', '#10b981', '#f59e0b', '#ec4899', '#6366f1', '#0ea5e9', '#a855f7', '#64748b'];
+/** نفس مفتاح المطابقة في engine.js: بدون "ال" والهمزات */
+const subjectKey = n => nameKey(n).split(' ').map(w => w.replace(/^ال(?=..)/, '')).join(' ');
+
 function schoolTools() {
   return {
     /* ================= الحالة ================= */
@@ -65,6 +101,7 @@ function schoolTools() {
     duty: { grid: {}, dirty: false },
     backupAt: 0,
     dist: { grade: '', boys: 0, girls: 0, mixed: 2, plan: null, error: '', done: false },
+    tpl: { show: false, plan: '151-2026', classes: {}, lang: false, teachers: {}, remove: false, done: null },
     wipe: { show: false, groups: {}, backupDone: false, backupBusy: false, code: '', input: '', busy: false, done: '' },
 
     initTools() {
@@ -736,6 +773,83 @@ function schoolTools() {
         // كود جديد قبل أي محاولة أخرى
         this.wipe.code = String(100000 + Math.floor(Math.random() * 900000));
       }
+    },
+
+    /* ================= الخطة الوزارية الجاهزة (خطة الحصص) ================= */
+    get tplPlans() { return MOE_PLANS; },
+    get tplPlan() { return MOE_PLANS.find(p => p.id === this.tpl.plan) || MOE_PLANS[0]; },
+    /** رقم الصف الابتدائي (1-6) أو 0 لو الصف إعدادي/ثانوي */
+    tplRank(grade) {
+      const g = nameKey(grade), st = nameKey(this.setting('Stage', ''));
+      if (/اعداد|ثانو/.test(g)) return 0;
+      if (!/ابتدا/.test(g) && /اعداد|ثانو/.test(st)) return 0;
+      const r = gradeRank(grade);
+      return r >= 1 && r <= 6 ? r : 0;
+    },
+    tplGroupOf(c) { const r = this.tplRank(c.Grade); return r ? this.tplPlan.groups.find(g => g.grades.includes(r)) : null; },
+    get tplClasses() { return this.classes.filter(c => this.tplGroupOf(c)).sort((a, b) => this.tplRank(a.Grade) - this.tplRank(b.Grade) || String(a.Name).localeCompare(String(b.Name), 'ar', { numeric: true })); },
+    openTpl() {
+      const sel = {}; this.tplClasses.forEach(c => { sel[c.ID] = true; });
+      this.tpl = { show: true, plan: MOE_PLANS[0].id, classes: sel, lang: /لغات/.test(String(this.setting('Affiliation', ''))), teachers: {}, remove: false, done: null };
+    },
+    /** المادة الموجودة في المدرسة المطابقة لاسم القرار أو أحد أسمائه البديلة */
+    tplSubject(row) {
+      const keys = [row[0]].concat(row[2] || []).map(subjectKey);
+      return this.subjects.find(s => subjectKey(s.Name) === keys[0]) || this.subjects.find(s => keys.includes(subjectKey(s.Name))) || null;
+    },
+    /** المعاينة: لكل فصل مختار بنود القرار بالحصص، والمعلم المقترح، والفرق مع الخطة الحالية */
+    get tplPreview() {
+      const P = this.tplPlan, load = {}, out = { rows: [], classes: [], subjects: [], missingTeacher: {}, others: [], totals: { add: 0, update: 0, same: 0, skip: 0, newSubs: 0 } };
+      this.teachers.forEach(t => { load[t.ID] = this.teacherLoad(t.ID); });
+      const subs = {};
+      this.tplClasses.filter(c => this.tpl.classes[c.ID]).forEach(c => {
+        const g = this.tplGroupOf(c), cur = this.classAssignments(c.ID);
+        const rows = g.rows.concat(this.tpl.lang && P.lang ? [P.lang] : []);
+        const used = new Set();
+        let total = 0;
+        rows.forEach((row, i) => {
+          const sub = this.tplSubject(row), key = sub ? sub.ID : 'new:' + subjectKey(row[0]), name = sub ? sub.Name : row[0];
+          const periods = Math.round(row[1] * 2);
+          total += periods;
+          if (!subs[key]) subs[key] = { key, name, decree: row[0], fatra: row[1], periods, exists: !!sub, color: TPL_COLORS[i % TPL_COLORS.length] };
+          const ex = sub ? cur.find(a => String(a.Subject_ID) === String(sub.ID)) : null;
+          if (ex) used.add(ex.ID);
+          let teacher = ex ? ex.Teacher_ID : (this.tpl.teachers[key] || '');
+          if (!teacher) {
+            const cand = this.teachers.filter(t => this.hasSpec(t, name) || this.hasSpec(t, row[0]) || (row[2] || []).some(a => this.hasSpec(t, a)));
+            cand.sort((a, b) => load[a.ID] - load[b.ID]);
+            if (cand[0]) teacher = cand[0].ID;
+          }
+          if (!ex && teacher) load[teacher] = (load[teacher] || 0) + periods;
+          const status = !teacher ? 'skip' : !ex ? 'add' : this.num(ex.Periods) === periods ? 'same' : 'update';
+          if (!teacher) out.missingTeacher[key] = name;
+          out.totals[status]++;
+          out.rows.push({ classId: c.ID, className: c.Name, key, subjectId: sub ? sub.ID : '', name, periods, old: ex ? this.num(ex.Periods) : 0, teacher, status, color: subs[key].color });
+        });
+        const others = cur.filter(a => !used.has(a.ID));
+        others.forEach(a => out.others.push({ id: a.ID, className: c.Name, name: this.subjectName(a.Subject_ID), periods: this.num(a.Periods) }));
+        out.classes.push({ id: c.ID, name: c.Name, grade: c.Grade, total, others: others.reduce((t, a) => t + this.num(a.Periods), 0) });
+      });
+      out.subjects = Object.values(subs);
+      out.totals.newSubs = out.subjects.filter(x => !x.exists).length;
+      return out;
+    },
+    tplToggleAll(on) { this.tplClasses.forEach(c => { this.tpl.classes[c.ID] = on; }); },
+    async tplApply() {
+      const pv = this.tplPreview;
+      const rows = pv.rows.filter(r => r.teacher && r.status !== 'same').map(r => ({ Class_ID: r.classId, Subject_ID: r.subjectId, Subject_Name: r.subjectId ? '' : r.name, Color: r.color, Teacher_ID: r.teacher, Periods: r.periods, Max_Per_Day: 2, Notes: this.tplPlan.title }));
+      const remove = this.tpl.remove ? pv.others.map(o => o.id) : [];
+      if (!rows.length && !remove.length) return this.notify(pv.totals.skip ? 'حدد معلماً للمواد التي بدون معلم أولاً' : 'الخطة مطبقة بالفعل على الفصول المختارة', 'error');
+      const go = async () => {
+        const res = await this.run('applyPlanTemplate', { Rows: JSON.stringify(rows), Remove: remove });
+        if (!res) return;
+        const r = res.result || res;
+        this.tpl.done = r;
+        this.notify('تم تطبيق ' + this.tplPlan.title + ': ' + (r.added || 0) + ' مادة جديدة، ' + (r.updated || 0) + ' تعديل' + (r.subjects ? '، ' + r.subjects + ' مادة أُنشئت' : '') + (r.removed ? '، حُذف ' + r.removed : ''));
+      };
+      const over = pv.classes.filter(c => c.total + (this.tpl.remove ? 0 : c.others) > this.totalSlots);
+      const msg = 'تطبيق ' + this.tplPlan.title + ' على ' + pv.classes.length + ' فصل؟' + (over.length ? ' — ⚠️ الحصص أكثر من خانات الجدول (' + this.totalSlots + ') في: ' + over.map(c => c.name).join('، ') : '') + (remove.length ? ' — سيُحذف ' + remove.length + ' بند ليس في القرار.' : '');
+      this.confirmAction(msg, go);
     },
 
     /* ================= 11) النصاب ================= */

@@ -893,6 +893,44 @@ function del(url) {
     await ctx2.close();
   });
 
+  await step('خطة الحصص الافتراضية: القرار الوزاري 151 لسنة 2026 (مطابقة المواد، المعلمون، مدارس اللغات)', async () => {
+    await page.click('header button[title="خروج"]');
+    await page.waitForSelector('input[placeholder="اسم المستخدم"]');
+    await login('admin', 'secret1');
+    await page.waitForSelector('header', { timeout: 20000 });
+    await synced();
+    await page.addStyleTag({ content: '.firebase-emulator-warning{display:none!important}' });
+    await tab('الجدول');
+    await page.click('button:has-text("خطة الحصص")');
+    await page.click('#tplOpen');
+    await page.waitForSelector('#tplModal', { state: 'visible' });
+    const pv = await D(() => { const a = document.body._x_dataStack[0], p = a.tplPreview, sub = n => p.subjects.find(x => x.decree === n);
+      return { classes: p.classes.length, all: a.classes.filter(c => /الأول|الثاني|الثالث/.test(c.Grade)).length, ar: sub('اللغة العربية').exists && sub('اللغة العربية').name, pe: sub('التربية البدنية والصحية').name,
+        tok: !sub('أنشطة التوكاتسو').exists, miss: Object.values(p.missingTeacher), totals: p.classes.map(c => [a.tplRank(c.grade), c.total]) }; });
+    assert(pv.classes >= pv.all && pv.ar === 'لغة عربية' && pv.pe === 'تربية رياضية' && pv.tok && pv.miss.includes('أنشطة التوكاتسو') && pv.totals.every(t => t[1] === (t[0] <= 3 ? 29 : 36)), JSON.stringify(pv));
+    // مواد بدون معلم متخصص (التوكاتسو، الموسيقى...) ← نختار معلماً لكل منها
+    const pick = async idx => { const sel = page.locator('#tplModal select:visible'); for (let i = await sel.count() - 1; i >= 0; i--) if (!(await sel.nth(i).inputValue())) await sel.nth(i).selectOption({ index: idx }); };
+    await pick(1);
+    await shot('f35-plan-template');
+    assert(await page.evaluate(() => { const m = document.querySelector('#tplModal > div'); return m.scrollWidth <= m.clientWidth + 1; }), 'modal overflow');
+    await page.click('#tplApply');
+    await page.click('.fixed:visible button:text-is("تأكيد")');
+    await idle();
+    const res = await D(() => { const a = document.body._x_dataStack[0]; return a.tplPreview.classes.map(c => ({ load: a.classLoad(c.id), total: c.total, others: c.others, ar: +a.classAssignments(c.id).find(x => a.subjectName(x.Subject_ID) === 'لغة عربية').Periods })); });
+    assert(res.every(r => r.ar === 9 && r.load === r.total + r.others), JSON.stringify(res));
+    assert(await D(() => { const p = document.body._x_dataStack[0].tplPreview; return p.totals.add === 0 && p.totals.update === 0; }), 'idempotent');
+    // مدرسة لغات: Connect Plus (4 حصص) + حذف المواد غير الموجودة في القرار
+    await page.locator('#tplModal label:has-text("مدرسة لغات") input').check();
+    await pick(2);
+    await page.locator('#tplModal label:has-text("حذفها من خطة") input').check();
+    await page.click('#tplApply');
+    await page.click('.fixed:visible button:text-is("تأكيد")');
+    await idle();
+    const r2 = await D(() => { const a = document.body._x_dataStack[0]; return { loads: a.tplPreview.classes.map(c => [a.tplRank(c.grade), a.classLoad(c.id)]), cp: a.subjects.some(s => s.Name === 'اللغة الإنجليزية (Connect Plus)'), done: a.tpl.done }; });
+    assert(r2.cp && r2.loads.every(l => l[1] === (l[0] <= 3 ? 33 : 40)) && r2.done.removed > 0, JSON.stringify(r2));
+    await page.click('#tplModal button:has-text("إغلاق")');
+  });
+
   await step('حذف البيانات: نسخة احتياطية كاملة أولاً ثم كود التأكيد', async () => {
     await page.click('header button[title="خروج"]');
     await page.waitForSelector('input[placeholder="اسم المستخدم"]');

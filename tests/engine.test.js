@@ -510,4 +510,33 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   assert.strictEqual(db.Exams.find(x => x.ID.includes('_final_')).Term, 'الترم الثاني');
   fail(A('saveControl', { Session: 'xx', Grade: '1' }), /اختر الامتحان/);
 }
+
+// ===== الخطة الوزارية الجاهزة: إنشاء المواد الناقصة، تحديث الموجود، تخطي بدون معلم، حذف اختياري =====
+{
+  ok(A('saveClass', { Name: 'خطة 1', Grade: 'الصف الأول' }));
+  ok(A('saveTeacher', { Name: 'معلم خطة أ' })); ok(A('saveTeacher', { Name: 'معلم خطة ب' }));
+  const c = db.Classes.find(k => k.Name === 'خطة 1').ID, t0 = db.Teachers.find(t => t.Name === 'معلم خطة أ').ID, t1 = db.Teachers.find(t => t.Name === 'معلم خطة ب').ID;
+  ok(A('saveSubject', { Name: 'لغة عربية خطة' })); ok(A('saveSubject', { Name: 'رسم خطة' }));
+  db.Subjects.filter(x => /خطة$/.test(x.Name)).forEach(x => ok(A('saveAssignment', { Class_ID: c, Subject_ID: x.ID, Teacher_ID: t1, Periods: 4 })));
+  const before = db.Assignments.filter(a => a.Class_ID === c);
+  const keep = before.find(a => db.Subjects.find(x => x.ID === a.Subject_ID).Name === 'لغة عربية خطة'), drop = before.find(a => db.Subjects.find(x => x.ID === a.Subject_ID).Name === 'رسم خطة');
+  const nSubs = db.Subjects.length;
+  const subName = db.Subjects.find(x => x.ID === keep.Subject_ID).Name;
+  const r = ok(A('applyPlanTemplate', { Rows: JSON.stringify([
+    { Class_ID: c, Subject_ID: keep.Subject_ID, Periods: 9, Max_Per_Day: 2 },                 // تعديل: يبقى معلمه
+    { Class_ID: c, Subject_Name: 'أنشطة التوكاتسو', Teacher_ID: t0, Periods: 1, Max_Per_Day: 2 }, // مادة جديدة
+    { Class_ID: c, Subject_Name: 'ال' + subName, Teacher_ID: t0, Periods: 3 },                 // نفس المادة باسم بـ"ال" ← لا تُكرر
+    { Class_ID: c, Subject_Name: 'التربية الموسيقية', Periods: 1 }                            // بدون معلم ← تُتخطى
+  ]), Remove: [drop.ID] }));
+  assert.strictEqual(db.Subjects.length, nSubs + 2, 'subjects created once');
+  const k2 = db.Assignments.find(a => a.ID === keep.ID);
+  assert.strictEqual(+k2.Periods, 3); assert.strictEqual(k2.Teacher_ID, t0);
+  assert(!db.Assignments.find(a => a.ID === drop.ID), 'removed');
+  const tok = db.Subjects.find(x => x.Name === 'أنشطة التوكاتسو');
+  assert(db.Assignments.find(a => a.Class_ID === c && a.Subject_ID === tok.ID && +a.Periods === 1));
+  assert(!db.Assignments.find(a => a.Class_ID === c && a.Subject_ID === db.Subjects.find(x => x.Name === 'التربية الموسيقية').ID));
+  assert.strictEqual(r.result ? r.result.skipped.length : r.skipped.length, 1);
+  fail(A('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c, Subject_Name: 'x', Teacher_ID: t0, Periods: 0 }]) }), /عدد الحصص/);
+  fail(S('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c, Subject_ID: keep.Subject_ID, Periods: 2 }]) }), /صلاحية/);
+}
 console.log('all engine tests passed');

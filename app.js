@@ -812,6 +812,8 @@ function schoolApp() {
       this.nowSel = { d, p };
     },
     /** جدول المعلم المسجل: اليوم، أو أقرب يوم دراسة قادم لو اليوم إجازة */
+    /** الحصة الحالية أو القادمة للمعلم (آمن أثناء الخروج) */
+    get myNow() { const m = this.myDay; return (m && (m.current || m.next)) || { e: {}, p: 0, none: true }; },
     get myDay() {
       const tid = this.user.teacherId;
       if (!tid || !this.days.length) return null;
