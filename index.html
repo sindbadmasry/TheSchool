@@ -717,7 +717,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 <p class="text-[11px] text-slate-500 font-bold" x-text="teacherName(a.Teacher_ID) + (num(a.Max_Per_Day) ? ' — حد يومي ' + a.Max_Per_Day : '')"></p>
               </div>
               <span class="chip bg-indigo-50 text-indigo-700" x-text="a.Periods + ' حصة'"></span>
-              <button @click="openAsgModal(a)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
+              <button @click="openAsgModal(a)" class="p-2 text-slate-400" title="تعديل المادة: المعلم وعدد الحصص"><i class="fa-solid fa-pen"></i></button>
               <button @click="deleteAsg(a)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
             </div>
           </template>
@@ -727,11 +727,13 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="card p-4 overflow-x-auto">
           <p class="font-black text-sm mb-2">نصاب المعلمين</p>
           <table class="tbl w-full">
-            <tr><th>المعلم</th><th>الحصص</th><th>المتاح</th><th>الحد اليومي</th></tr>
+            <tr><th>المعلم</th><th>الحصص</th><th>النصاب</th><th>المتاح</th><th>الحد اليومي</th><th></th></tr>
             <template x-for="t in teachers" :key="t.ID">
-              <tr><td class="font-black" x-text="t.Name"></td>
-                <td :class="teacherLoad(t.ID) > totalSlots - (t._unav || []).length ? 'text-rose-600 font-black' : ''" x-text="teacherLoad(t.ID)"></td>
-                <td x-text="totalSlots - (t._unav || []).length"></td><td x-text="num(t.Max_Per_Day) || '-'"></td></tr>
+              <tr data-plan-teacher><td class="font-black" x-text="t.Name"></td>
+                <td :class="teacherLoad(t.ID) > totalSlots - (t._unav || []).length || (teacherQuota(t) && teacherLoad(t.ID) > teacherQuota(t)) ? 'text-rose-600 font-black' : ''" x-text="teacherLoad(t.ID)"></td>
+                <td x-text="teacherQuota(t) || '-'"></td>
+                <td x-text="totalSlots - (t._unav || []).length"></td><td x-text="num(t.Max_Per_Day) || '-'"></td>
+                <td class="w-8"><button @click="openTeacherModal(t)" class="p-1.5 text-slate-400" title="تعديل المعلم (النصاب، الحد اليومي، الأوقات غير المتاحة)" data-plan-teacher-edit><i class="fa-solid fa-pen"></i></button></td></tr>
             </template>
           </table>
         </div>

@@ -1235,6 +1235,17 @@ function del(url) {
     await card.locator('[data-quota-form] button', { hasText: 'حفظ' }).click();
     await idle();
     assert(await D(id => { const a = document.body._x_dataStack[0]; return a.teacherById(id).Quota === '' && a.quotaRows.find(r => r.t.ID === id).q === a.defaultQuota; }, t.id), 'default quota');
+    // خطة الحصص: قلم بجوار المعلم في جدول نصاب المعلمين يفتح نافذة المعلم
+    await D(() => { document.body._x_dataStack[0].ttView = 'plan'; });
+    const tr = page.locator('tr[data-plan-teacher]', { hasText: t.name }).first();
+    await tr.locator('[data-plan-teacher-edit]').click();
+    await page.waitForSelector('input[x-model="tchForm.Quota"]:visible');
+    assert(await D(() => document.body._x_dataStack[0].tchForm.Name) === t.name, 'teacher modal');
+    await page.fill('input[x-model="tchForm.Quota"]', String(t.load + 1));
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'f42-plan-teacher-edit.png') });
+    await page.locator('.fixed:visible button', { hasText: /حفظ/ }).last().click();
+    await idle();
+    assert(await tr.locator('td').nth(2).textContent() === String(t.load + 1), 'quota column updated');
   });
 
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
