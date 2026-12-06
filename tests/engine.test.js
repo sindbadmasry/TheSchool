@@ -572,15 +572,52 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   const asgA = db.Assignments.find(a => a.Class_ID === c1 && a.Subject_ID === sa);
   ok(A('saveAssignment', Object.assign({}, asgA, { Periods: 8 })));
   fail(A('saveAssignment', Object.assign({}, asgA, { Periods: 9 })), /النصاب/);
-  // الخطة الجاهزة تتخطى ما يتجاوز النصاب
+  const vac = (c, sub) => db.Assignments.find(a => a.Class_ID === c && a.Subject_ID === sub && !a.Teacher_ID);
+  const tRow = (c, sub) => db.Assignments.filter(a => a.Class_ID === c && a.Subject_ID === sub && a.Teacher_ID);
+  // الخطة الجاهزة: المعلم مكتمل ← المادة كلها «يحتاج مدرس»
   const r = ok(A('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c2, Subject_ID: sa, Teacher_ID: t, Periods: 2 }]) }));
-  assert.deepStrictEqual(r.result ? r.result.skipped : r.skipped, ['نصاب 2 — مادة نصاب أ (النصاب)']);
-  assert(!db.Assignments.find(a => a.Class_ID === c2));
-  // القيمة غير المعروفة = أولوية الخطة
+  const rr = r.result || r;
+  assert.strictEqual(rr.vacant, 2); assert.deepStrictEqual(rr.vacantList, ['نصاب 2 — مادة نصاب أ (2)']);
+  assert(!tRow(c2, sa).length && +vac(c2, sa).Periods === 2 && vac(c2, sa).Notes === 'يحتاج مدرس');
+  // بدون معلم أصلاً: «يحتاج مدرس» (وفي أولوية الخطة تُتخطى)
+  const r0 = ok(A('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c2, Subject_ID: sb, Periods: 3 }]) }));
+  assert.strictEqual((r0.result || r0).vacant, 3); assert.strictEqual(+vac(c2, sb).Periods, 3);
+  // الحفظ مع Split: المعلم يأخذ ما يسعه والباقي شاغر
+  ok(A('saveTeacher', { Name: 'معلم نصاب 2', Quota: 4 }));
+  const t2 = db.Teachers.find(x => x.Name === 'معلم نصاب 2').ID;
+  ok(A('saveSubject', { Name: 'مادة نصاب ج' }));
+  const sc = db.Subjects.find(x => x.Name === 'مادة نصاب ج').ID;
+  fail(A('saveAssignment', { Class_ID: c2, Subject_ID: sc, Teacher_ID: t2, Periods: 6 }), /النصاب/);
+  const sp = ok(A('saveAssignment', { Class_ID: c2, Subject_ID: sc, Teacher_ID: t2, Periods: 6, Split: true }));
+  assert.strictEqual((sp.result || sp).given, 4); assert.strictEqual((sp.result || sp).vacant, 2);
+  assert.strictEqual(+tRow(c2, sc)[0].Periods, 4); assert.strictEqual(+vac(c2, sc).Periods, 2);
+  // إسناد الحصص الشاغرة لمعلم جديد (معلم ثانٍ لنفس المادة)
+  ok(A('saveTeacher', { Name: 'معلم نصاب 3', Quota: 1 }));
+  const t3 = db.Teachers.find(x => x.Name === 'معلم نصاب 3').ID;
+  const v = vac(c2, sc);
+  ok(A('saveAssignment', Object.assign({}, v, { Teacher_ID: t3, Split: true })));   // نصابه 1 ← يأخذ 1 ويبقى 1
+  assert.deepStrictEqual(tRow(c2, sc).map(a => [a.Teacher_ID, +a.Periods]).sort(), [[t2, 4], [t3, 1]].sort());
+  assert.strictEqual(+vac(c2, sc).Periods, 1);
+  fail(A('saveAssignment', { Class_ID: c2, Subject_ID: sc, Teacher_ID: t3, Periods: 1 }), /مضافة بالفعل/);
+  // إلزام الخطة الحالية بالنصاب + حذف خانات الجدول الزائدة
+  ok(A('saveSettings', { values: { Quota_Priority: 'plan' } }));
+  ok(A('saveAssignment', Object.assign({}, tRow(c1, sb)[0], { Periods: 5 })));          // معلم نصاب: 8 + 5 = 13 > 10
+  const asgB2 = tRow(c1, sb)[0];
+  ok(A('saveTimetable', { rows: [0, 1, 2, 3, 4].map(d => ({ Class_ID: c1, Day: d, Period: 6, Subject_ID: sb, Teacher_ID: t, Assignment_ID: asgB2.ID, Locked: d === 4 })) }));
+  const en = ok(A('enforceQuota', {}));
+  const er = en.result || en;
+  assert(er.teachers >= 1 && er.moved >= 3, JSON.stringify(er));
+  assert.strictEqual(db.Assignments.filter(a => a.Teacher_ID === t).reduce((n, a) => n + +a.Periods, 0), 10);
+  assert.strictEqual(+tRow(c1, sb)[0].Periods, 2); assert.strictEqual(+vac(c1, sb).Periods, 3);
+  const left = db.Timetable.filter(e => e.Assignment_ID === asgB2.ID);
+  assert.strictEqual(left.length, 2); assert(left.some(e => e.Locked), 'locked kept');
+  assert.strictEqual(er.cells, 3);
+  fail(S('enforceQuota', {}), /صلاحية/);
+  // القيمة غير المعروفة = أولوية الخطة، وفيها تطبيق الخطة يلغي «يحتاج مدرس»
   ok(A('saveSettings', { values: { Quota_Priority: 'xx' } }));
   assert.strictEqual(db.Settings.find(r => r.Key === 'Quota_Priority').Value, 'plan');
   ok(A('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c2, Subject_ID: sa, Teacher_ID: t, Periods: 2 }]) }));
-  assert(db.Assignments.find(a => a.Class_ID === c2));
+  assert(tRow(c2, sa).length && !vac(c2, sa));
   fail(S('saveSettings', { values: { Quota_Priority: 'quota' } }), /صلاحية/);
 }
 console.log('all engine tests passed');

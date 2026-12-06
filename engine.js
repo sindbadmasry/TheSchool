@@ -141,7 +141,7 @@ const FB_ACTIONS_ = {
   saveTeacher: d => saveTeacher_(d), deleteTeacher: d => deleteTeacher_(d),
   saveStudent: d => saveStudent_(d), importStudents: d => importStudents_(d),
   bulkImport: (d, u) => bulkImport_(d, u), deleteStudent: d => deleteStudent_(d),
-  saveAssignment: d => saveAssignment_(d), deleteAssignment: d => deleteById_('Assignments', d.id),
+  saveAssignment: d => saveAssignment_(d), deleteAssignment: d => deleteById_('Assignments', d.id), enforceQuota: () => enforceQuota_(),
   saveTimetable: d => saveTimetable_(d), applyPlanTemplate: d => applyPlanTemplate_(d),
   saveAttendance: (d, u) => saveAttendance_(d, u), deleteAttendance: d => deleteById_('Attendance', d.id),
   saveExam: (d, u) => saveExam_(d, u), deleteExam: d => deleteById_('Exams', d.id),
@@ -562,6 +562,86 @@ function quotaBlock_(teacherId, periods, exceptId) {
   return load + periods > q ? 'نصاب ' + t.Name + ' ' + q + ' حصة ومعه ' + load + '، ولا يكفي لـ ' + periods + ' حصة (أولوية النصاب مفعلة)' : '';
 }
 
+/* ---- الحصص الشاغرة («يحتاج مدرس»): بند خطة بدون معلم لنفس الفصل والمادة ---- */
+const VACANT_NOTE_ = 'يحتاج مدرس';
+const isVacant_ = a => clean_(a.Teacher_ID) === '';
+function vacantOf_(classId, subjectId) {
+  return readSheet_('Assignments').find(a => String(a.Class_ID) === String(classId) && String(a.Subject_ID) === String(subjectId) && isVacant_(a));
+}
+/** يضبط عدد الحصص الشاغرة للمادة في الفصل (0 = حذف البند) */
+function setVacant_(classId, subjectId, n, maxDay) {
+  const v = vacantOf_(classId, subjectId);
+  if (n <= 0) { if (v) deleteRow_('Assignments', v); return; }
+  if (v) updateRow_('Assignments', v._row, { Periods: n });
+  else appendObj_('Assignments', { ID: newId_('ASG'), Class_ID: classId, Subject_ID: subjectId, Teacher_ID: '', Periods: n, Max_Per_Day: Math.max(0, Math.floor(num_(maxDay))), Notes: VACANT_NOTE_ });
+}
+function addVacant_(classId, subjectId, n, maxDay) {
+  if (n <= 0) return;
+  const v = vacantOf_(classId, subjectId);
+  setVacant_(classId, subjectId, (v ? num_(v.Periods) : 0) + n, maxDay);
+}
+/** المتبقي في نصاب المعلم (لا نهائي لو أولوية الخطة أو النصاب غير محدد) */
+function quotaRoom_(teacherId, exceptId) {
+  if (!quotaFirst_()) return Infinity;
+  const q = teacherQuota_(findById_('Teachers', teacherId));
+  return q ? Math.max(0, q - teacherLoad_(teacherId, exceptId)) : Infinity;
+}
+
+/**
+ * إلزام الخطة الحالية بالنصاب: كل معلم فوق نصابه تُنقل حصصه الزائدة إلى «يحتاج مدرس» لنفس الفصل والمادة
+ * (من آخر فصوله أولاً حتى تبقى فصوله الأولى كاملة)، وتُحذف خاناتها من الجدول (غير المثبتة والأخيرة أولاً).
+ */
+function enforceQuota_() {
+  const out = { success: true, teachers: 0, moved: 0, cells: 0, details: [] };
+  const clsKey = id => { const c = findById_('Classes', id); return c ? String(c.Grade) + ' ' + String(c.Name) : ''; };
+  let tt = readSheet_('Timetable'), ttChanged = false;
+  const byLockLate = (x, y) => (x.Locked ? 1 : 0) - (y.Locked ? 1 : 0) || num_(y.Day) - num_(x.Day) || num_(y.Period) - num_(x.Period);
+  readSheet_('Teachers').forEach(t => {
+    const q = teacherQuota_(t);
+    if (!q) return;
+    const mine = readSheet_('Assignments').filter(a => String(a.Teacher_ID) === String(t.ID));
+    let excess = mine.reduce((n, a) => n + num_(a.Periods), 0) - q;
+    if (excess <= 0) { trimCells(t, q); return; }
+    out.teachers++;
+    let moved = 0;
+    mine.sort((a, b) => clsKey(b.Class_ID).localeCompare(clsKey(a.Class_ID), 'ar') || num_(a.Periods) - num_(b.Periods)).forEach(a => {
+      if (excess <= 0) return;
+      const cur = findById_('Assignments', a.ID);
+      const p = num_(cur.Periods), cut = Math.min(excess, p);
+      excess -= cut; moved += cut;
+      if (cut === p) deleteRow_('Assignments', cur); else updateRow_('Assignments', cur._row, { Periods: p - cut });
+      addVacant_(cur.Class_ID, cur.Subject_ID, cut, cur.Max_Per_Day);
+      const cells = tt.filter(e => String(e.Assignment_ID) === String(cur.ID))
+        .sort(byLockLate);
+      const drop = new Set(cells.slice(0, Math.max(0, cells.length - (p - cut))));
+      if (drop.size) { tt = tt.filter(e => !drop.has(e)); out.cells += drop.size; ttChanged = true; }
+    });
+    out.moved += moved;
+    out.details.push(t.Name + ': ' + moved);
+    trimCells(t, q);
+  });
+  /**
+   * الجدول نفسه: لو خانات المعلم أكثر من نصابه (خانات قديمة لبنود حُذفت أو تغيّرت دون إعادة توليد)
+   * نحذف أولاً الخانات التي لم يعد بندها في الخطة، ثم ما يزيد عن حصص كل بند.
+   */
+  function trimCells(t, q) {
+    const cells = tt.filter(e => String(e.Teacher_ID) === String(t.ID));
+    if (cells.length <= q) return;
+    const asg = {};
+    readSheet_('Assignments').filter(a => String(a.Teacher_ID) === String(t.ID)).forEach(a => { asg[String(a.ID)] = num_(a.Periods); });
+    const drop = new Set(cells.filter(e => asg[String(e.Assignment_ID)] === undefined).sort(byLockLate));
+    Object.keys(asg).forEach(id => {
+      const mineCells = cells.filter(e => String(e.Assignment_ID) === id).sort(byLockLate);
+      mineCells.slice(0, Math.max(0, mineCells.length - asg[id])).forEach(e => drop.add(e));
+    });
+    if (!drop.size) return;
+    tt = tt.filter(e => !drop.has(e));
+    out.cells += drop.size; ttChanged = true;
+  }
+  if (ttChanged) writeAll_('Timetable', tt);
+  return out;
+}
+
 function saveAssignment_(data) {
   const classId = requireField_(data.Class_ID, 'اختر الفصل');
   const subjectId = requireField_(data.Subject_ID, 'اختر المادة');
@@ -572,20 +652,37 @@ function saveAssignment_(data) {
   if (!findById_('Subjects', subjectId)) throw new Error('المادة غير موجودة');
   if (!findById_('Teachers', teacherId)) throw new Error('المعلم غير موجود');
   const all = readSheet_('Assignments');
-  const dup = all.find(a => String(a.Class_ID) === classId && String(a.Subject_ID) === subjectId && String(a.ID) !== String(data.ID || ''));
-  if (dup) throw new Error('هذه المادة مضافة بالفعل لهذا الفصل');
-  const block = quotaBlock_(teacherId, periods, data.ID);
-  if (block) throw new Error(block);
-  const obj = { Class_ID: classId, Subject_ID: subjectId, Teacher_ID: teacherId, Periods: periods, Max_Per_Day: Math.max(0, Math.floor(num_(data.Max_Per_Day))), Notes: clean_(data.Notes) };
-  if (data.ID) {
-    const row = all.find(a => String(a.ID) === String(data.ID));
-    if (!row) throw new Error('السجل غير موجود');
-    updateRow_('Assignments', row._row, obj);
-  } else {
-    obj.ID = newId_('ASG');
-    appendObj_('Assignments', obj);
+  const self = data.ID ? all.find(a => String(a.ID) === String(data.ID)) : null;
+  if (data.ID && !self) throw new Error('السجل غير موجود');
+  // إسناد حصص «يحتاج مدرس» لمعلم: يُسمح بمعلم ثانٍ لنفس المادة في الفصل
+  const fromVacant = !!(self && isVacant_(self));
+  const same = all.filter(a => String(a.Class_ID) === classId && String(a.Subject_ID) === subjectId && !isVacant_(a) && (!self || String(a.ID) !== String(self.ID)));
+  if (!fromVacant && same.length) throw new Error('هذه المادة مضافة بالفعل لهذا الفصل');
+  const maxDay = Math.max(0, Math.floor(num_(data.Max_Per_Day)));
+  // أولوية النصاب: المعلم يأخذ ما يسعه نصابه فقط، والباقي «يحتاج مدرس» (بعد موافقة المستخدم: Split)
+  const room = quotaRoom_(teacherId, self && !fromVacant ? self.ID : '');
+  let give = periods, left = 0;
+  if (periods > room) {
+    if (!data.Split) throw new Error(quotaBlock_(teacherId, periods, self && !fromVacant ? self.ID : '') || 'تجاوز النصاب');
+    give = room; left = periods - room;
   }
-  return { success: true };
+  const obj = { Class_ID: classId, Subject_ID: subjectId, Teacher_ID: teacherId, Periods: give, Max_Per_Day: maxDay, Notes: clean_(data.Notes) === VACANT_NOTE_ ? '' : clean_(data.Notes) };
+  if (fromVacant) {
+    const vacantBefore = num_(self.Periods);
+    if (give > 0) {
+      const mergeInto = same.find(a => String(a.Teacher_ID) === teacherId);
+      if (mergeInto) updateRow_('Assignments', mergeInto._row, { Periods: num_(mergeInto.Periods) + give });
+      else { obj.ID = newId_('ASG'); appendObj_('Assignments', obj); }
+    }
+    setVacant_(classId, subjectId, Math.max(0, vacantBefore - give), maxDay);
+  } else {
+    if (give > 0) {
+      if (self) updateRow_('Assignments', self._row, obj);
+      else { obj.ID = newId_('ASG'); appendObj_('Assignments', obj); }
+    } else if (self) deleteRow_('Assignments', self);
+    addVacant_(classId, subjectId, left, maxDay);
+  }
+  return { success: true, given: give, vacant: left };
 }
 
 /** مفتاح مطابقة أسماء المواد: بدون "ال" التعريف والهمزات (اللغة العربية = لغة عربية) */
@@ -600,7 +697,7 @@ const subjectKey_ = n => nameKey_(n).split(' ').map(w => w.replace(/^ال(?=..)/
 function applyPlanTemplate_(data) {
   const rows = parseJson_(data.Rows, []);
   if (!Array.isArray(rows) || !rows.length) throw new Error('لا توجد بنود في الخطة');
-  const out = { success: true, added: 0, updated: 0, subjects: 0, skipped: [], removed: 0 };
+  const out = { success: true, added: 0, updated: 0, subjects: 0, skipped: [], removed: 0, vacant: 0, vacantList: [] };
   rows.forEach(r => {
     const cls = findById_('Classes', clean_(r.Class_ID));
     if (!cls) throw new Error('الفصل غير موجود');
@@ -617,19 +714,28 @@ function applyPlanTemplate_(data) {
     }
     const periods = Math.floor(num_(r.Periods));
     if (periods < 1 || periods > 30) throw new Error('عدد الحصص غير صحيح لمادة ' + sub.Name);
-    const ex = readSheet_('Assignments').find(a => String(a.Class_ID) === String(cls.ID) && String(a.Subject_ID) === String(sub.ID));
+    const ex = readSheet_('Assignments').find(a => String(a.Class_ID) === String(cls.ID) && String(a.Subject_ID) === String(sub.ID) && !isVacant_(a));
     const teacherId = clean_(r.Teacher_ID) || (ex ? clean_(ex.Teacher_ID) : '');
-    if (!teacherId) { out.skipped.push(cls.Name + ' — ' + sub.Name); return; }
-    if (!findById_('Teachers', teacherId)) throw new Error('المعلم غير موجود');
-    if (quotaBlock_(teacherId, periods, ex ? ex.ID : '')) { out.skipped.push(cls.Name + ' — ' + sub.Name + ' (النصاب)'); return; }
     const maxDay = Math.max(0, Math.floor(num_(r.Max_Per_Day)));
+    if (!teacherId) {
+      // أولوية النصاب: المادة كلها «يحتاج مدرس» بدل تخطيها
+      if (quotaFirst_()) { setVacant_(cls.ID, sub.ID, periods, maxDay); out.vacant += periods; out.vacantList.push(cls.Name + ' — ' + sub.Name + ' (' + periods + ')'); }
+      else out.skipped.push(cls.Name + ' — ' + sub.Name);
+      return;
+    }
+    if (!findById_('Teachers', teacherId)) throw new Error('المعلم غير موجود');
+    // أولوية النصاب: المعلم يأخذ ما يسعه نصابه، والباقي «يحتاج مدرس»
+    const give = Math.min(periods, quotaRoom_(teacherId, ex ? ex.ID : '')), left = periods - give;
     if (ex) {
-      updateRow_('Assignments', ex._row, { Periods: periods, Teacher_ID: teacherId, Max_Per_Day: num_(ex.Max_Per_Day) ? ex.Max_Per_Day : maxDay });
+      if (give > 0) updateRow_('Assignments', ex._row, { Periods: give, Teacher_ID: teacherId, Max_Per_Day: num_(ex.Max_Per_Day) ? ex.Max_Per_Day : maxDay });
+      else deleteRow_('Assignments', ex);
       out.updated++;
-    } else {
-      appendObj_('Assignments', { ID: newId_('ASG'), Class_ID: cls.ID, Subject_ID: sub.ID, Teacher_ID: teacherId, Periods: periods, Max_Per_Day: maxDay, Notes: clean_(r.Notes) });
+    } else if (give > 0) {
+      appendObj_('Assignments', { ID: newId_('ASG'), Class_ID: cls.ID, Subject_ID: sub.ID, Teacher_ID: teacherId, Periods: give, Max_Per_Day: maxDay, Notes: clean_(r.Notes) });
       out.added++;
     }
+    setVacant_(cls.ID, sub.ID, left, maxDay);
+    if (left) { out.vacant += left; out.vacantList.push(cls.Name + ' — ' + sub.Name + ' (' + left + ')'); }
   });
   (Array.isArray(data.Remove) ? data.Remove : []).forEach(id => { const row = findById_('Assignments', id); if (row) { deleteRow_('Assignments', row); out.removed++; } });
   return out;
@@ -1011,7 +1117,7 @@ function bulkImport_(data, user) {
       if (clean_(it.Max_Per_Day) !== '' && !(Number(it.Max_Per_Day) >= 0)) return 'أقصى حصص في اليوم يجب أن يكون رقماً';
       return Object.assign({}, it, { Class_ID: c, Subject_ID: sb, Teacher_ID: t, Periods: p });
     });
-    const r = upsert_('Assignments', items, o => ['a:' + o.Class_ID + '|' + o.Subject_ID], (it, old) => {
+    const r = upsert_('Assignments', items, o => [isVacant_(o) ? '' : 'a:' + o.Class_ID + '|' + o.Subject_ID], (it, old) => {
       const o = { Teacher_ID: it.Teacher_ID, Periods: it.Periods, Max_Per_Day: clean_(it.Max_Per_Day) !== '' ? Math.floor(num_(it.Max_Per_Day)) : (old ? old.Max_Per_Day : 0), Notes: pick_(it.Notes, old && old.Notes) };
       if (!old) { o.ID = id('ASG'); o.Class_ID = it.Class_ID; o.Subject_ID = it.Subject_ID; }
       return o;

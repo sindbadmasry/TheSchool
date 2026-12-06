@@ -1085,9 +1085,11 @@ function schoolApp() {
     },
     get ttConflicts() { return this.tt.filter(e => this.isConflict(e)).length; },
     placedCount(asgId) { return this.tt.filter(e => e.assignmentId === asgId).length; },
+    /** بند خطة بدون معلم = حصص «يحتاج مدرس» */
+    isVacant(a) { return !!a && !String(a.Teacher_ID == null ? '' : a.Teacher_ID).trim(); },
     classAssignments(classId) { return this.data.Assignments.filter(a => String(a.Class_ID) === String(classId)).sort((a, b) => this.subjectName(a.Subject_ID).localeCompare(this.subjectName(b.Subject_ID), 'ar')); },
     get ttMissing() {
-      return this.data.Assignments.map(a => ({ a, n: this.num(a.Periods) - this.placedCount(a.ID) })).filter(x => x.n > 0);
+      return this.data.Assignments.filter(a => !this.isVacant(a)).map(a => ({ a, n: this.num(a.Periods) - this.placedCount(a.ID) })).filter(x => x.n > 0);
     },
     teacherWeek(tid) { return this.tt.filter(e => e.teacherId === tid).length; },
     clickCell(classId, d, p) {
@@ -1152,7 +1154,8 @@ function schoolApp() {
             days: this.days.length, periods: this.periodsPerDay,
             classes: this.data.Classes.map(c => ({ id: String(c.ID), name: c.Name })),
             teachers: this.data.Teachers.map(t => ({ id: String(t.ID), name: t.Name, maxPerDay: this.num(t.Max_Per_Day), unavailable: t._unav || [] })),
-            assignments: this.data.Assignments.map(a => ({ id: String(a.ID), classId: String(a.Class_ID), teacherId: String(a.Teacher_ID), subjectId: String(a.Subject_ID), periods: this.num(a.Periods), maxPerDay: this.num(a.Max_Per_Day), label: this.subjectName(a.Subject_ID) })),
+            // حصص «يحتاج مدرس» لا تدخل التوزيع: تبقى خاناتها فارغة
+            assignments: this.data.Assignments.filter(a => !this.isVacant(a)).map(a => ({ id: String(a.ID), classId: String(a.Class_ID), teacherId: String(a.Teacher_ID), subjectId: String(a.Subject_ID), periods: this.num(a.Periods), maxPerDay: this.num(a.Max_Per_Day), label: this.subjectName(a.Subject_ID) })),
             locked: this.genModal.keepLocked ? this.tt.filter(e => e.locked).map(e => ({ classId: e.classId, day: e.day, period: e.period, assignmentId: e.assignmentId })) : [],
             seed: Math.floor(Math.random() * 1e9),
             timeLimitMs: this.genModal.thorough ? 15000 : 4000
@@ -1187,21 +1190,32 @@ function schoolApp() {
       this.asgModal.show = true;
     },
     async saveAsg() {
-      if (!this.asgForm.Class_ID || !this.asgForm.Subject_ID || !this.asgForm.Teacher_ID) return this.notify('اختر الفصل والمادة والمعلم', 'error');
-      const save = async () => { if (await this.run('saveAssignment', this.asgForm, 'تم الحفظ')) this.asgModal.show = false; };
-      // النصاب: أولوية النصاب = منع، أولوية الخطة = تنبيه وتأكيد
-      const t = this.teacherById(this.asgForm.Teacher_ID), q = this.teacherQuota(t);
-      const load = this.data.Assignments.filter(a => String(a.Teacher_ID) === String(this.asgForm.Teacher_ID) && String(a.ID) !== String(this.asgForm.ID || '')).reduce((n, a) => n + this.num(a.Periods), 0);
-      const after = load + Math.floor(this.num(this.asgForm.Periods));
-      if (q && after > q) {
-        if (this.quotaFirst) return this.notify('نصاب ' + t.Name + ' ' + q + ' حصة ومعه ' + load + ' — لا يكفي لـ ' + this.asgForm.Periods + ' حصة. اختر معلماً آخر أو غيّر الأولوية من «الجدول ← النصاب».', 'error');
-        return this.confirmAction(t.Name + ' سيصبح ' + after + ' حصة ونصابه ' + q + ' (زيادة ' + (after - q) + '). حفظ على أي حال؟', save);
+      const f = this.asgForm, vacant = this.isVacant(this.data.Assignments.find(a => a.ID === f.ID));
+      if (!f.Class_ID || !f.Subject_ID || !f.Teacher_ID) return this.notify(vacant ? 'اختر المعلم الذي يأخذ هذه الحصص' : 'اختر الفصل والمادة والمعلم', 'error');
+      const save = async split => {
+        const res = await this.run('saveAssignment', Object.assign({}, f, split ? { Split: true } : {}), 'تم الحفظ');
+        if (!res) return;
+        this.asgModal.show = false;
+        const r = res.result || res;
+        if (r.vacant) this.notify((r.given ? 'تم: ' + r.given + ' حصة للمعلم، و' : 'تم تسجيل ') + r.vacant + ' حصة «يحتاج مدرس» لإكمال النصاب', 'error');
+      };
+      // النصاب: أولوية النصاب = المعلم يأخذ ما يسعه نصابه والباقي «يحتاج مدرس»، أولوية الخطة = تنبيه وتأكيد
+      const t = this.teacherById(f.Teacher_ID), q = this.teacherQuota(t), p = Math.floor(this.num(f.Periods));
+      const load = this.data.Assignments.filter(a => String(a.Teacher_ID) === String(f.Teacher_ID) && String(a.ID) !== String(vacant ? '' : f.ID || '')).reduce((n, a) => n + this.num(a.Periods), 0);
+      if (q && load + p > q) {
+        if (this.quotaFirst) {
+          const room = Math.max(0, q - load);
+          return this.confirmAction(room
+            ? 'نصاب ' + t.Name + ' ' + q + ' ومعه ' + load + ': يتبقى له ' + room + ' حصة فقط. يُسند له ' + room + ' والباقي ' + (p - room) + ' حصة «يحتاج مدرس»؟'
+            : t.Name + ' مكتمل النصاب (' + load + '/' + q + '). تُسجل ' + p + ' حصة «يحتاج مدرس» حتى تختار معلماً آخر؟', () => save(true));
+        }
+        return this.confirmAction(t.Name + ' سيصبح ' + (load + p) + ' حصة ونصابه ' + q + ' (زيادة ' + (load + p - q) + '). حفظ على أي حال؟', () => save(false));
       }
-      await save();
+      await save(false);
     },
     deleteAsg(a) { this.confirmAction('حذف ' + this.subjectName(a.Subject_ID) + ' من خطة ' + this.className(a.Class_ID) + '؟', () => this.run('deleteAssignment', { id: a.ID }, 'تم الحذف')); },
     async copyPlan(fromClassId) {
-      const src = this.classAssignments(fromClassId);
+      const src = this.classAssignments(fromClassId).filter(a => !this.isVacant(a));
       const target = this.asgClass;
       if (!src.length || !target || fromClassId === target) return;
       const existing = new Set(this.classAssignments(target).map(a => String(a.Subject_ID)));

@@ -1196,24 +1196,64 @@ function del(url) {
     let subId = sub;
     if (!subId) { await D(() => document.body._x_dataStack[0].run('saveSubject', { Name: 'مادة اختبار النصاب' })); await idle(); subId = await D(() => document.body._x_dataStack[0].subjects.find(s => s.Name === 'مادة اختبار النصاب').ID); }
     const n0 = await D(() => document.body._x_dataStack[0].data.Assignments.length);
-    // أولوية النصاب: الحفظ ممنوع برسالة
+    // أولوية النصاب: الخطة الحالية فيها معلمون فوق النصاب ← عرض الإلزام فوراً
+    const over0 = await D(() => { const a = document.body._x_dataStack[0]; return a.overQuota.length + a.ttOverQuota.length; });
     await page.locator('[data-quota-priority]:visible button', { hasText: 'النصاب' }).click();
-    await page.waitForFunction(() => document.body._x_dataStack[0].quotaFirst, null, { timeout: 10000 }); await idle();
-    await D(([c, s, t]) => { const a = document.body._x_dataStack[0]; a.asgForm = { Class_ID: c, Subject_ID: s, Teacher_ID: t, Periods: 2, Max_Per_Day: 0, Notes: '' }; return a.saveAsg(); }, [cls, subId, t.id]);
-    assert(/لا يكفي/.test(await D(() => document.body._x_dataStack[0].toast.message)), 'blocked msg');
-    assert(await D(() => document.body._x_dataStack[0].data.Assignments.length) === n0, 'not saved');
-    // الخطة الافتراضية: لا معلم يتجاوز نصابه في المعاينة
-    const pv = await D(() => { const a = document.body._x_dataStack[0]; a.openTpl(); a.tplToggleAll(true); const p = a.tplPreview; const add = {}; p.rows.filter(r => r.teacher).forEach(r => { add[r.teacher] = (add[r.teacher] || 0) + r.periods - r.old; }); const bad = a.teachers.filter(x => a.teacherQuota(x) && add[x.ID] > 0 && a.teacherLoad(x.ID) + add[x.ID] > a.teacherQuota(x)).map(x => x.Name); a.tpl.show = false; return { bad, over: p.over.length, miss: p.quotaMiss.length, rows: p.rows.length }; });
-    assert(pv.rows > 0 && !pv.bad.length, JSON.stringify(pv));
-    // أولوية الخطة: تنبيه وتأكيد ثم يُحفظ
+    await page.waitForFunction(() => document.body._x_dataStack[0].quotaFirst, null, { timeout: 10000 });
+    if (over0) {
+      await page.waitForSelector('.fixed:visible:has-text("إلزام الخطة الحالية بالنصاب")');
+      if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'f43-enforce-confirm.png') });
+      await page.click('.fixed:visible button:text-is("تأكيد")');
+    }
+    await idle();
+    const en = await D(() => { const a = document.body._x_dataStack[0]; return { over: a.overQuota.length, vac: a.vacantTotal, bad: a.teachers.filter(t => a.teacherQuota(t) && (a.teacherLoad(t.ID) > a.teacherQuota(t) || a.tt.filter(e => e.teacherId === t.ID).length > a.teacherQuota(t))).map(t => t.Name), ttOver: a.ttOverQuota.length }; });
+    assert(!en.over && !en.ttOver && !en.bad.length, JSON.stringify(en));
+    const vac0 = en.vac;
+    // معلم مكتمل النصاب: تأكيد ثم تُسجل الحصص «يحتاج مدرس»
+    await D(([c, s, t]) => { const a = document.body._x_dataStack[0]; a.asgForm = { Class_ID: c, Subject_ID: s, Teacher_ID: t, Periods: 2, Max_Per_Day: 0, Notes: '' }; a.saveAsg(); }, [cls, subId, t.id]);
+    await page.waitForSelector('.fixed:visible:has-text("مكتمل النصاب")');
+    await page.click('.fixed:visible button:text-is("تأكيد")');
+    await idle();
+    const v1 = await D(([c, s]) => { const a = document.body._x_dataStack[0]; const v = a.data.Assignments.find(x => x.Class_ID === c && x.Subject_ID === s && a.isVacant(x)); return v && { id: v.ID, n: +v.Periods, total: a.vacantTotal }; }, [cls, subId]);
+    assert(v1 && v1.n === 2 && v1.total === vac0 + 2, JSON.stringify(v1));
+    assert(await D(id => document.body._x_dataStack[0].teacherLoad(id), t.id) === t.load, 'teacher load unchanged');
+    // تعيين مدرس للحصص الشاغرة: نصابه يسع حصة واحدة ← يأخذها ويبقى 1
+    const t2 = await D(id => { const a = document.body._x_dataStack[0]; const x = a.teachers.find(x => x.ID !== id); return { id: x.ID, load: a.teacherLoad(x.ID) }; }, t.id);
+    await D(async t2 => { const a = document.body._x_dataStack[0]; await a.run('saveTeacher', Object.assign({}, a.teacherById(t2.id), { Unavailable: a.teacherById(t2.id)._unav, Quota: t2.load + 1 })); }, t2);
+    await idle();
+    await D(() => { const a = document.body._x_dataStack[0]; a.ttView = 'plan'; });
+    await D(c => { document.body._x_dataStack[0].asgClass = c; }, cls);
+    const vrow = page.locator('[data-vacant]').first();
+    await vrow.waitFor();
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'f44-plan-vacant.png') });
+    await vrow.locator('button:has(.fa-user-plus)').click();
+    await page.waitForSelector('[data-vacant-note]:visible');
+    await page.selectOption('select[x-model="asgForm.Teacher_ID"]', t2.id);
+    await page.click('.fixed:visible button:text-is("حفظ")');
+    await page.waitForSelector('.fixed:visible:has-text("يتبقى له 1")');
+    await page.click('.fixed:visible button:text-is("تأكيد")');
+    await idle();
+    const v2 = await D(([c, s, t2]) => { const a = document.body._x_dataStack[0]; const rows = a.data.Assignments.filter(x => x.Class_ID === c && x.Subject_ID === s); return { t2: +((rows.find(x => x.Teacher_ID === t2) || {}).Periods || 0), vac: +((rows.find(x => a.isVacant(x)) || {}).Periods || 0) }; }, [cls, subId, t2.id]);
+    assert(v2.t2 === 1 && v2.vac === 1, JSON.stringify(v2));
+    // الخطة الافتراضية: لا معلم يتجاوز نصابه، والباقي «يحتاج مدرس»
+    const pv = await D(() => { const a = document.body._x_dataStack[0]; a.openTpl(); a.tplToggleAll(true); const p = a.tplPreview; const add = {}; p.rows.filter(r => r.teacher).forEach(r => { add[r.teacher] = (add[r.teacher] || 0) + r.give - r.old; }); const bad = a.teachers.filter(x => a.teacherQuota(x) && add[x.ID] > 0 && a.teacherLoad(x.ID) + add[x.ID] > a.teacherQuota(x)).map(x => x.Name); const sums = p.rows.every(r => r.give + r.vacant === r.periods); a.tpl.show = false; return { bad, sums, over: p.over.length, vac: p.totals.vacant, rows: p.rows.length }; });
+    assert(pv.rows > 0 && !pv.bad.length && pv.sums, JSON.stringify(pv));
+    // صفحة النصاب: لوحة «تحتاج مدرس»
+    await D(() => { document.body._x_dataStack[0].ttView = 'quota'; });
+    await page.waitForSelector('[data-vacant-panel]:visible');
+    assert(/تحتاج مدرس لإكمال النصاب/.test(await page.locator('[data-vacant-panel]').textContent()), 'vacant panel');
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'f45-quota-vacant.png') });
+    // أولوية الخطة: تنبيه وتأكيد ثم يُحفظ فوق النصاب
     await page.locator('[data-quota-priority]:visible button', { hasText: 'الخطة' }).click();
     await page.waitForFunction(() => !document.body._x_dataStack[0].quotaFirst, null, { timeout: 10000 }); await idle();
-    await D(([c, s, t]) => { const a = document.body._x_dataStack[0]; a.asgForm = { Class_ID: c, Subject_ID: s, Teacher_ID: t, Periods: 2, Max_Per_Day: 0, Notes: '' }; a.saveAsg(); }, [cls, subId, t.id]);
+    await D(() => document.body._x_dataStack[0].run('saveSubject', { Name: 'مادة اختبار النصاب 2' })); await idle();
+    const sub2 = await D(() => document.body._x_dataStack[0].subjects.find(s => s.Name === 'مادة اختبار النصاب 2').ID);
+    await D(([c, s, t]) => { const a = document.body._x_dataStack[0]; a.asgForm = { Class_ID: c, Subject_ID: s, Teacher_ID: t, Periods: 2, Max_Per_Day: 0, Notes: '' }; a.saveAsg(); }, [cls, sub2, t.id]);
     await page.waitForSelector('.fixed:visible:has-text("حفظ على أي حال")');
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'f39-quota-confirm.png') });
     await page.click('.fixed:visible button:text-is("تأكيد")');
     await idle();
-    assert(await D(() => document.body._x_dataStack[0].data.Assignments.length) === n0 + 1, 'saved over quota after confirm');
+    assert(await D(id => document.body._x_dataStack[0].teacherLoad(id), t.id) === t.load + 2, 'saved over quota after confirm');
     const st = await D(id => document.body._x_dataStack[0].quotaRows.find(r => r.t.ID === id).state, t.id);
     assert(st === 'زيادة', st);
     await D(() => { const a = document.body._x_dataStack[0]; a.ttView = 'quota'; });

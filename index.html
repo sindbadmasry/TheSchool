@@ -578,6 +578,19 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <p class="text-[11px] font-bold text-slate-500">النصاب المقرر لكل معلم من القلم ✏️ بجواره (أو نافذة المعلم)، أو النصاب الافتراضي من الإعدادات<span x-text="defaultQuota ? ' (' + defaultQuota + ' حصة)' : ''"></span>. الحصص الفعلية من خطة الحصص.</p>
             <button @click="printQuota()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة بيان النصاب</button><button @click="toXlsx(() => printQuota())" class="w-full btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printQuota"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           </div>
+          <div x-show="quotaFirst && (overQuota.length || ttOverQuota.length)" class="card p-3 border-2 border-rose-200 bg-rose-50 space-y-2" data-quota-over>
+            <p x-show="overQuota.length" class="text-xs font-black text-rose-800" x-text="overQuota.length + ' معلم فوق النصاب في الخطة الحالية: ' + overQuota.map(r => r.t.Name + ' +' + r.diff).join('، ')"></p>
+            <p x-show="ttOverQuota.length" class="text-xs font-black text-rose-800" x-text="'خانات الجدول أكثر من النصاب: ' + ttOverQuota.map(x => x.t.Name + ' ' + x.cells + '/' + x.q).join('، ')"></p>
+            <button x-show="isAdmin" @click="enforceQuota()" class="w-full btn bg-rose-600 text-white text-xs" id="enforceQuota"><i class="fa-solid fa-scale-balanced ml-1"></i> إلزام الخطة الحالية بالنصاب</button>
+            <p class="text-[10px] font-bold text-rose-700">الحصص الزائدة تُنقل إلى «يحتاج مدرس» لنفس الفصل والمادة، وتُترك خاناتها فارغة في الجدول.</p>
+          </div>
+          <div x-show="vacantTotal" class="card p-3 border-2 border-amber-300 bg-amber-50 space-y-2" data-vacant-panel>
+            <p class="text-sm font-black text-amber-900"><i class="fa-solid fa-triangle-exclamation ml-1"></i><span x-text="'تحتاج مدرس لإكمال النصاب: ' + vacantTotal + ' حصة'"></span></p>
+            <template x-for="g in vacantSummary" :key="g.id">
+              <p class="text-xs font-bold text-amber-900"><b x-text="g.name + ' — ' + g.total + ' حصة'"></b><span class="text-amber-700" x-text="': ' + g.classes.map(c => c.name + ' (' + c.n + ')').join('، ')"></span></p>
+            </template>
+            <p class="text-[10px] font-bold text-amber-700">عيّن لها مدرساً من «خطة الحصص» (زر <i class="fa-solid fa-user-plus"></i> بجوار المادة)، أو زِد نصاب معلم ثم عيّنه.</p>
+          </div>
           <template x-for="r in quotaRows" :key="r.t.ID">
             <div class="card p-3 flex flex-wrap items-center gap-x-3 gap-y-1">
               <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="r.t.Name"></p><p class="text-[11px] text-slate-500 font-bold" x-text="(r.t.Specialty || '') + (r.q ? ' — النصاب ' + r.q : '')"></p>
@@ -700,6 +713,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <select x-model="asgClass" class="inp flex-1"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
             <button @click="openAsgModal()" class="btn btn-p"><i class="fa-solid fa-plus"></i></button>
           </div>
+          <div x-show="vacantTotal" class="text-xs font-black text-amber-800 bg-amber-50 p-2 rounded-xl" data-vacant-banner><i class="fa-solid fa-triangle-exclamation ml-1"></i><span x-text="vacantTotal + ' حصة تحتاج مدرس لإكمال النصاب: ' + vacantSummary.map(g => g.name + ' ' + g.total).join('، ') + ' — التفاصيل في «النصاب»'"></span></div>
           <div x-show="asgClass" class="flex items-center justify-between text-xs font-black">
             <span :class="classLoad(asgClass) > totalSlots ? 'text-rose-600' : 'text-slate-600'" x-text="'إجمالي الحصص: ' + classLoad(asgClass) + ' من ' + totalSlots + ' خانة أسبوعياً'"></span>
             <select x-show="classes.length > 1" @change="copyPlan($event.target.value); $event.target.value = ''" class="inp inp-sm w-40">
@@ -710,14 +724,15 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         </div>
         <div class="space-y-2">
           <template x-for="a in classAssignments(asgClass)" :key="a.ID">
-            <div class="card p-3 flex items-center gap-3">
+            <div class="card p-3 flex items-center gap-3" :class="isVacant(a) && 'border-2 border-amber-300 bg-amber-50/60'" :data-vacant="isVacant(a) ? 1 : null">
               <span class="w-3 h-10 rounded-full" :style="'background:' + subjectColor(a.Subject_ID)"></span>
               <div class="flex-1">
                 <p class="font-black text-sm" x-text="subjectName(a.Subject_ID)"></p>
-                <p class="text-[11px] text-slate-500 font-bold" x-text="teacherName(a.Teacher_ID) + (num(a.Max_Per_Day) ? ' — حد يومي ' + a.Max_Per_Day : '')"></p>
+                <p x-show="!isVacant(a)" class="text-[11px] text-slate-500 font-bold" x-text="teacherName(a.Teacher_ID) + (num(a.Max_Per_Day) ? ' — حد يومي ' + a.Max_Per_Day : '')"></p>
+                <p x-show="isVacant(a)" class="text-[11px] text-amber-800 font-black"><i class="fa-solid fa-triangle-exclamation ml-1"></i>يحتاج مدرس لإكمال النصاب</p>
               </div>
-              <span class="chip bg-indigo-50 text-indigo-700" x-text="a.Periods + ' حصة'"></span>
-              <button @click="openAsgModal(a)" class="p-2 text-slate-400" title="تعديل المادة: المعلم وعدد الحصص"><i class="fa-solid fa-pen"></i></button>
+              <span class="chip" :class="isVacant(a) ? 'bg-amber-200 text-amber-900' : 'bg-indigo-50 text-indigo-700'" x-text="a.Periods + ' حصة'"></span>
+              <button @click="openAsgModal(a)" class="p-2" :class="isVacant(a) ? 'text-amber-700' : 'text-slate-400'" :title="isVacant(a) ? 'تعيين مدرس لهذه الحصص' : 'تعديل المادة: المعلم وعدد الحصص'"><i class="fa-solid" :class="isVacant(a) ? 'fa-user-plus' : 'fa-pen'"></i></button>
               <button @click="deleteAsg(a)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
             </div>
           </template>
@@ -2086,7 +2101,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <p class="text-[10px] font-bold text-indigo-700" x-text="quotaFirst ? 'النصاب أولاً: لا يُسند لمعلم أكثر من نصابه، والحصص الزائدة تبقى «بدون معلم» حتى تحددها.' : 'الخطة أولاً: تكتمل حصص كل فصل، مع اختيار من عنده مكان في نصابه أولاً وتنبيه عند التجاوز.'"></p>
           </div>
           <div x-show="tplPreview.over.length" class="rounded-2xl bg-rose-50 p-2 text-xs font-black text-rose-800" data-tpl-over x-text="'⚠️ فوق النصاب بعد التطبيق: ' + tplPreview.over.map(t => t.name + ' ' + t.load + '/' + t.q).join('، ')"></div>
-          <div x-show="tplPreview.quotaMiss.length" class="rounded-2xl bg-amber-50 p-2 text-xs font-black text-amber-800" data-tpl-quotamiss x-text="'بدون معلم لعدم كفاية النصاب (' + tplPreview.quotaMiss.length + '): ' + tplPreview.quotaMiss.join('، ')"></div>
+          <div x-show="tplPreview.quotaMiss.length" class="rounded-2xl bg-amber-50 p-2 text-xs font-black text-amber-800" data-tpl-quotamiss x-text="'⚠️ ' + tplPreview.totals.vacant + ' حصة ستبقى «يحتاج مدرس» لإكمال النصاب: ' + tplPreview.quotaMiss.join('، ')"></div>
           <div class="rounded-2xl bg-slate-50 p-3 space-y-2">
             <p class="font-black text-sm">المواد والمعلمون</p>
             <template x-for="x in tplPreview.subjects" :key="x.key">
@@ -2136,10 +2151,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 <div x-show="asgModal.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4">
   <div class="bg-white w-full max-w-md rounded-t-[2rem] sm:rounded-[2rem] p-6">
     <div class="flex justify-between items-center mb-4">
-      <h3 class="font-black text-xl" x-text="asgForm.ID ? 'تعديل مادة في الخطة' : 'إضافة مادة للفصل'"></h3>
+      <h3 class="font-black text-xl" x-text="isVacant(data.Assignments.find(a => a.ID === asgForm.ID)) ? 'تعيين مدرس للحصص الشاغرة' : asgForm.ID ? 'تعديل مادة في الخطة' : 'إضافة مادة للفصل'"></h3>
       <button @click="asgModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
     </div>
     <div class="space-y-3">
+      <p x-show="isVacant(data.Assignments.find(a => a.ID === asgForm.ID))" class="text-xs font-black text-amber-800 bg-amber-50 p-2 rounded-xl" data-vacant-note>حصص «يحتاج مدرس» لإكمال النصاب: اختر معلماً عنده مكان في نصابه. لو لا يسع كل الحصص يأخذ ما يسعه ويبقى الباقي شاغراً.</p>
       <div><label class="lbl">الفصل</label><select x-model="asgForm.Class_ID" class="inp"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select></div>
       <div><label class="lbl">المادة</label><select x-model="asgForm.Subject_ID" class="inp"><option value="">-- اختر --</option><template x-for="s in subjects" :key="s.ID"><option :value="s.ID" x-text="s.Name"></option></template></select></div>
       <div><label class="lbl">المعلم <span x-show="asgTeacherGroups.length > 1" class="text-[10px] text-slate-400">(المتخصصون في المادة أولاً)</span></label><select x-model="asgForm.Teacher_ID" class="inp"><option value="">-- اختر --</option>
