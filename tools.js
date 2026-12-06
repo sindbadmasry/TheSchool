@@ -99,6 +99,7 @@ function schoolTools() {
     duty: { grid: {}, dirty: false },
     backupAt: 0,
     dist: { grade: '', boys: 0, girls: 0, mixed: 2, plan: null, error: '', done: false },
+    quotaEdit: { id: '', v: '' },
     tpl: { show: false, tab: 'plan', classes: {}, lang: false, teachers: {}, remove: false, done: null, factor: 2, groups: [], langRow: null, dirty: false },
     wipe: { show: false, groups: {}, backupDone: false, backupBusy: false, code: '', input: '', busy: false, done: '' },
 
@@ -936,6 +937,14 @@ function schoolTools() {
     async setQuotaPriority(v) {
       if ((v === 'quota') === this.quotaFirst) return;
       await this.run('saveSettings', { values: { Quota_Priority: v } }, v === 'quota' ? 'أولوية النصاب: لن يُسند لمعلم أكثر من نصابه' : 'أولوية الخطة: تكتمل الخطة مع تنبيه عند تجاوز النصاب');
+    },
+    editQuota(t) { this.quotaEdit = { id: t.ID, v: t.Quota === '' || t.Quota === null || t.Quota === undefined ? '' : String(t.Quota) }; },
+    /** حفظ نصاب المعلم من صفحة النصاب (فارغ = النصاب الافتراضي) */
+    async saveQuota(t) {
+      const v = String(this.quotaEdit.v === null || this.quotaEdit.v === undefined ? '' : this.quotaEdit.v).trim();
+      if (v !== '' && !(/^\d+$/.test(v) && +v <= 60)) return this.notify('النصاب رقم من 0 إلى 60 (أو فارغ للافتراضي)', 'error');
+      const row = Object.assign({}, t, { Unavailable: (t._unav || []).slice(), Quota: v });
+      if (await this.run('saveTeacher', row, 'تم حفظ نصاب ' + t.Name + (v === '' ? ' (الافتراضي)' : ': ' + v))) this.quotaEdit = { id: '', v: '' };
     },
     /** نص الحمل للمعلم في القوائم: 18/24 */
     loadText(t) { const q = this.teacherQuota(t), l = this.teacherLoad(t.ID); return q ? l + '/' + q : String(l); },

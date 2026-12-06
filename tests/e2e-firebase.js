@@ -1218,6 +1218,23 @@ function del(url) {
     assert(st === 'زيادة', st);
     await D(() => { const a = document.body._x_dataStack[0]; a.ttView = 'quota'; });
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'f40-quota-priority.png') });
+    // القلم في صفحة النصاب: تعديل نصاب المعلم مباشرة
+    const card = page.locator('.card', { hasText: t.name }).filter({ has: page.locator('[data-quota-edit]') }).first();
+    await card.locator('[data-quota-edit]').click();
+    const qi = card.locator('[data-quota-form] input');
+    assert(await qi.inputValue() === String(t.load), 'prefilled ' + await qi.inputValue());
+    await qi.fill(String(t.load + 6));
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'f41-quota-edit.png') });
+    await qi.press('Enter');
+    await idle();
+    const after = await D(id => { const a = document.body._x_dataStack[0]; const r = a.quotaRows.find(r => r.t.ID === id); return { q: r.q, state: r.state, open: a.quotaEdit.id, unav: a.teacherById(id)._unav.length }; }, t.id);
+    assert(after.q === t.load + 6 && after.state === 'عجز' && !after.open, JSON.stringify(after));
+    // فارغ = الافتراضي، ورقم غير صحيح يُرفض
+    await card.locator('[data-quota-edit]').click();
+    await card.locator('[data-quota-form] input').fill('');
+    await card.locator('[data-quota-form] button', { hasText: 'حفظ' }).click();
+    await idle();
+    assert(await D(id => { const a = document.body._x_dataStack[0]; return a.teacherById(id).Quota === '' && a.quotaRows.find(r => r.t.ID === id).q === a.defaultQuota; }, t.id), 'default quota');
   });
 
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {

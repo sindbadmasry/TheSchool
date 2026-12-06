@@ -575,16 +575,26 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 <div class="seg text-xs"><button :class="!quotaFirst && 'on'" :disabled="!isAdmin" @click="setQuotaPriority('plan')">الخطة</button><button :class="quotaFirst && 'on'" :disabled="!isAdmin" @click="setQuotaPriority('quota')">النصاب</button></div></div>
               <p class="text-[10px] font-bold text-indigo-700" x-text="quotaFirst ? 'النصاب أولاً: لا يُسند لمعلم أكثر من نصابه، والحصص الزائدة تبقى «بدون معلم» حتى تحددها.' : 'الخطة أولاً: تكتمل حصص كل فصل، مع اختيار من عنده مكان في نصابه أولاً وتنبيه عند التجاوز.'"></p>
             </div>
-            <p class="text-[11px] font-bold text-slate-500">النصاب المقرر لكل معلم من نافذة المعلم، أو النصاب الافتراضي من الإعدادات<span x-text="defaultQuota ? ' (' + defaultQuota + ' حصة)' : ''"></span>. الحصص الفعلية من خطة الحصص.</p>
+            <p class="text-[11px] font-bold text-slate-500">النصاب المقرر لكل معلم من القلم ✏️ بجواره (أو نافذة المعلم)، أو النصاب الافتراضي من الإعدادات<span x-text="defaultQuota ? ' (' + defaultQuota + ' حصة)' : ''"></span>. الحصص الفعلية من خطة الحصص.</p>
             <button @click="printQuota()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة بيان النصاب</button><button @click="toXlsx(() => printQuota())" class="w-full btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printQuota"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           </div>
           <template x-for="r in quotaRows" :key="r.t.ID">
-            <div class="card p-3 flex items-center gap-3">
+            <div class="card p-3 flex flex-wrap items-center gap-x-3 gap-y-1">
               <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="r.t.Name"></p><p class="text-[11px] text-slate-500 font-bold" x-text="(r.t.Specialty || '') + (r.q ? ' — النصاب ' + r.q : '')"></p>
                 <div x-show="r.q" class="h-1.5 bg-slate-100 rounded-full mt-1 overflow-hidden"><div class="h-full rounded-full" :class="r.diff > 0 ? 'bg-rose-500' : r.diff < 0 ? 'bg-amber-500' : 'bg-emerald-500'" :style="'width:' + Math.min(100, r.q ? r.load / r.q * 100 : 0) + '%'"></div></div>
               </div>
               <span class="font-black tabular-nums text-sm" x-text="r.load + (r.q ? ' / ' + r.q : '')"></span>
               <span class="chip" :class="quotaChip(r.state)" x-text="r.state + (r.q && r.diff ? ' ' + Math.abs(r.diff) : '')"></span>
+              <button x-show="isAdmin" @click="editQuota(r.t)" class="p-2 text-slate-400" title="تعديل النصاب" data-quota-edit><i class="fa-solid fa-pen"></i></button>
+              <template x-if="quotaEdit.id === r.t.ID">
+                <div class="w-full flex items-center gap-2 pt-2 border-t" data-quota-form>
+                  <label class="text-xs font-black text-slate-600 shrink-0">النصاب الأسبوعي</label>
+                  <input type="number" min="0" max="60" x-model="quotaEdit.v" @keydown.enter="saveQuota(r.t)" @keydown.escape="quotaEdit.id = ''" :placeholder="defaultQuota ? 'الافتراضي ' + defaultQuota : 'غير محدد'" class="inp inp-sm w-24 text-center" x-init="$nextTick(() => { $el.focus(); $el.select(); })">
+                  <span class="text-[10px] font-bold text-slate-400 flex-1 min-w-0" x-text="'معه ' + r.load + ' حصة' + (quotaEdit.v === '' && defaultQuota ? ' — فارغ = الافتراضي' : '')"></span>
+                  <button @click="saveQuota(r.t)" class="btn btn-p text-xs px-3">حفظ</button>
+                  <button @click="quotaEdit.id = ''" class="p-2 text-slate-400" title="إلغاء"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+              </template>
             </div>
           </template>
         </div>
