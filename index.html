@@ -676,8 +676,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="card p-4 space-y-3">
           <p class="text-xs font-bold text-slate-500">حدد لكل فصل المواد التي يدرسها، والمعلم، وعدد الحصص في الأسبوع. التوليد التلقائي يعتمد على هذه الخطة.</p>
           <button @click="openTpl()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white bg-gradient-to-l from-emerald-600 to-teal-700 shadow-md" id="tplOpen">
-            <span class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-scroll"></i></span>
-            <span class="flex-1 min-w-0"><b class="block text-sm font-black">الخطة الافتراضية — القرار الوزاري 151 لسنة 2026</b><span class="block text-[11px] font-bold text-emerald-50">المرحلة الابتدائية: المواد وعدد الحصص لكل صف بضغطة واحدة</span></span>
+            <span class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
+            <span class="flex-1 min-w-0"><b class="block text-sm font-black">الخطة الافتراضية</b><span class="block text-[11px] font-bold text-emerald-50">المواد وعدد الحصص لكل صف — عدّلها ثم طبقها على الفصول بضغطة</span></span>
             <i class="fa-solid fa-chevron-left"></i>
           </button>
           <div class="flex gap-2">
@@ -1971,81 +1971,117 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   </div>
 </div>
 
-<!-- ===================== الخطة الوزارية الجاهزة ===================== -->
+<!-- ===================== الخطة الافتراضية ===================== -->
 <div x-show="tpl.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4" id="tplModal">
   <div class="bg-white w-full max-w-lg rounded-t-[2rem] sm:rounded-[2rem] p-5 max-h-[92vh] overflow-y-auto space-y-3">
-    <div class="flex justify-between items-start gap-2">
-      <div class="min-w-0"><h3 class="font-black text-lg" x-text="tplPlan.title"></h3><p class="text-[11px] font-bold text-slate-500" x-text="tplPlan.sub + ' — بتاريخ ' + tplPlan.date"></p></div>
+    <div class="flex justify-between items-center gap-2">
+      <h3 class="font-black text-lg"><i class="fa-solid fa-wand-magic-sparkles text-emerald-600 ml-1"></i> الخطة الافتراضية</h3>
       <button @click="tpl.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
     </div>
+    <div class="seg text-xs"><button :class="tpl.tab === 'plan' && 'on'" @click="tpl.tab = 'plan'"><i class="fa-solid fa-pen-to-square ml-1"></i>المواد والحصص</button><button :class="tpl.tab === 'apply' && 'on'" @click="tpl.tab = 'apply'" id="tplTabApply"><i class="fa-solid fa-school ml-1"></i>التطبيق على الفصول</button></div>
 
-    <!-- تحليل القرار -->
-    <template x-for="g in tplPlan.groups" :key="g.label">
-      <div class="rounded-2xl border overflow-hidden">
-        <div class="flex items-center justify-between bg-emerald-700 text-white px-3 py-2 text-xs font-black"><span x-text="g.label"></span><span x-text="g.total + ' فترة = ' + (g.total * 2) + ' حصة أسبوعياً'"></span></div>
-        <table class="w-full text-xs">
-          <tr class="bg-slate-50 text-slate-500 font-black"><td class="p-1.5">المادة</td><td class="p-1.5 text-center">فترات</td><td class="p-1.5 text-center">حصص/أسبوع</td></tr>
-          <template x-for="r in g.rows.concat(tpl.lang ? [tplPlan.lang] : [])" :key="r[0]">
-            <tr class="border-t font-bold"><td class="p-1.5" x-text="r[0]"></td><td class="p-1.5 text-center tabular-nums" x-text="r[1] === 0.5 ? 'نصف فترة' : r[1] === 1 ? 'فترة واحدة' : r[1]"></td><td class="p-1.5 text-center tabular-nums font-black text-emerald-700" x-text="r[1] * 2"></td></tr>
-          </template>
-        </table>
+    <!-- 1) تعديل الخطة -->
+    <div x-show="tpl.tab === 'plan'" class="space-y-3" id="tplEdit">
+      <div class="flex items-center gap-2 p-3 rounded-2xl bg-slate-50 text-xs font-black">
+        <span class="flex-1">عدد الحصص في الفترة الواحدة</span>
+        <input type="number" min="1" max="4" :value="tpl.factor" @input="tpl.factor = Math.max(1, Math.round(num($event.target.value)) || 1); tpl.dirty = true" class="inp inp-sm w-16 text-center" id="tplFactor">
       </div>
-    </template>
-    <ul class="text-[11px] font-bold text-slate-600 space-y-0.5 list-disc pr-4"><template x-for="n in tplPlan.notes" :key="n"><li x-text="n"></li></template></ul>
-    <label class="flex items-center gap-2 text-sm font-black p-3 rounded-2xl bg-sky-50 text-sky-800"><input type="checkbox" x-model="tpl.lang" class="w-5 h-5"> مدرسة لغات (إضافة Connect Plus فترتين = 4 حصص)</label>
-
-    <!-- الفصول -->
-    <div class="space-y-2">
-      <div class="flex items-center gap-2"><p class="font-black text-sm flex-1">الفصول التي تُطبق عليها</p><button @click="tplToggleAll(true)" class="chip bg-slate-100 text-slate-600">الكل</button><button @click="tplToggleAll(false)" class="chip bg-slate-100 text-slate-600">لا شيء</button></div>
-      <p x-show="!tplClasses.length" class="text-xs font-bold text-amber-700 bg-amber-50 p-2 rounded-xl">لا توجد فصول ابتدائية (من الأول إلى السادس). أضف الفصول بأسماء الصفوف أولاً.</p>
-      <div class="flex flex-wrap gap-1"><template x-for="c in tplClasses" :key="c.ID"><button @click="tpl.classes[c.ID] = !tpl.classes[c.ID]" class="chip" :class="tpl.classes[c.ID] ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-500'" x-text="c.Name"></button></template></div>
+      <p class="text-[10px] font-bold text-slate-400 -mt-1 px-1">اكتب عدد الفترات أو عدد الحصص لأي مادة والآخر يتحسب تلقائياً. اختر «مادة المدرسة» لربط كل سطر باسم المادة المكتوب عندك، أو «مادة جديدة» لإضافتها.</p>
+      <template x-for="(g, gi) in tpl.groups" :key="gi">
+        <div class="rounded-2xl border overflow-hidden">
+          <div class="flex items-center justify-between bg-emerald-700 text-white px-3 py-2 text-xs font-black"><span x-text="g.label"></span><span class="tabular-nums" x-text="tplGroupTotal(g) + ' حصة = ' + (Math.round(tplGroupTotal(g) / tpl.factor * 100) / 100) + ' فترة'"></span></div>
+          <div class="divide-y">
+            <template x-for="(r, ri) in g.rows" :key="gi + '-' + ri">
+              <div class="p-2 space-y-1.5" :data-tpl-row="r.name">
+                <div class="flex gap-1.5 items-center">
+                  <select :value="r.subjectId" @change="tplSetSubject(r, $event.target.value)" class="inp inp-sm flex-1 min-w-0" :class="r.subjectId ? '' : 'border-sky-300 bg-sky-50'">
+                    <option value="">＋ مادة جديدة</option>
+                    <template x-for="sb in subjects" :key="sb.ID"><option :value="sb.ID" :selected="sb.ID === r.subjectId" x-text="sb.Name"></option></template>
+                  </select>
+                  <button @click="tplDelRow(g, ri)" class="w-8 h-8 shrink-0 rounded-xl bg-rose-50 text-rose-500"><i class="fa-solid fa-trash text-xs"></i></button>
+                </div>
+                <input x-show="!r.subjectId" type="text" :value="r.name" @input="tplSetName(r, $event.target.value)" placeholder="اسم المادة الجديدة" class="inp inp-sm">
+                <div class="grid grid-cols-2 gap-1.5">
+                  <label class="flex items-center gap-1 text-[11px] font-black text-slate-500"><input type="number" min="0.5" step="0.5" :value="tplFatra(r)" @change="tplSetFatra(r, $event.target.value); $event.target.value = tplFatra(r)" class="inp inp-sm text-center w-full" data-tpl="fatra"> فترة</label>
+                  <label class="flex items-center gap-1 text-[11px] font-black text-emerald-700"><input type="number" min="1" :value="r.periods" @input="tplSetPeriods(r, $event.target.value)" class="inp inp-sm text-center w-full font-black" data-tpl="periods"> حصة</label>
+                </div>
+              </div>
+            </template>
+          </div>
+          <button @click="tplAddRow(g)" class="w-full py-2 text-xs font-black text-emerald-700 bg-emerald-50"><i class="fa-solid fa-plus ml-1"></i>إضافة مادة</button>
+        </div>
+      </template>
+      <div class="rounded-2xl border p-2 space-y-1.5" x-show="tpl.langRow">
+        <label class="flex items-center gap-2 text-xs font-black text-sky-800"><input type="checkbox" x-model="tpl.lang" class="w-5 h-5"> مدرسة لغات — مادة إضافية لكل الصفوف</label>
+        <template x-if="tpl.langRow">
+          <div class="space-y-1.5">
+            <select :value="tpl.langRow.subjectId" @change="tplSetSubject(tpl.langRow, $event.target.value)" class="inp inp-sm"><option value="">＋ مادة جديدة</option><template x-for="sb in subjects" :key="sb.ID"><option :value="sb.ID" :selected="sb.ID === tpl.langRow.subjectId" x-text="sb.Name"></option></template></select>
+            <input x-show="!tpl.langRow.subjectId" type="text" :value="tpl.langRow.name" @input="tplSetName(tpl.langRow, $event.target.value)" class="inp inp-sm">
+            <div class="grid grid-cols-2 gap-1.5">
+              <label class="flex items-center gap-1 text-[11px] font-black text-slate-500"><input type="number" min="0.5" step="0.5" :value="tplFatra(tpl.langRow)" @change="tplSetFatra(tpl.langRow, $event.target.value); $event.target.value = tplFatra(tpl.langRow)" class="inp inp-sm text-center w-full"> فترة</label>
+              <label class="flex items-center gap-1 text-[11px] font-black text-emerald-700"><input type="number" min="1" :value="tpl.langRow.periods" @input="tplSetPeriods(tpl.langRow, $event.target.value)" class="inp inp-sm text-center w-full font-black"> حصة</label>
+            </div>
+          </div>
+        </template>
+      </div>
+      <div class="flex gap-2">
+        <button @click="tplSave()" class="flex-1 btn btn-p text-xs" :class="tpl.dirty ? '' : 'opacity-70'" id="tplSave"><i class="fa-solid fa-floppy-disk ml-1"></i> <span x-text="tpl.dirty ? 'حفظ الخطة' : 'محفوظة'"></span></button>
+        <button @click="tplReset()" class="btn btn-s text-xs"><i class="fa-solid fa-rotate-left ml-1"></i>الأصلية</button>
+        <button @click="tpl.tab = 'apply'" class="btn bg-emerald-600 text-white text-xs">التطبيق <i class="fa-solid fa-chevron-left mr-1"></i></button>
+      </div>
     </div>
 
-    <template x-if="tplPreview.classes.length">
-      <div class="space-y-3">
-        <!-- المواد والمعلمون -->
-        <div class="rounded-2xl bg-slate-50 p-3 space-y-2">
-          <p class="font-black text-sm">المواد في المدرسة</p>
-          <template x-for="x in tplPreview.subjects" :key="x.key">
-            <div class="flex items-center gap-2 text-xs font-bold">
-              <span class="w-2 h-6 rounded-full shrink-0" :style="'background:' + x.color"></span>
-              <span class="flex-1 min-w-0 truncate" x-text="x.name + (x.name !== x.decree ? ' (' + x.decree + ')' : '')"></span>
-              <span x-show="!x.exists" class="chip bg-sky-100 text-sky-700 shrink-0">مادة جديدة</span>
-              <select x-show="tplPreview.missingTeacher[x.key] || tpl.teachers[x.key]" x-model="tpl.teachers[x.key]" class="inp inp-sm w-32 shrink-0" :class="!tpl.teachers[x.key] ? 'border-amber-400' : ''"><option value="">اختر المعلم</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name"></option></template></select>
-            </div>
-          </template>
-          <p class="text-[10px] font-bold text-slate-400">المعلم: من خطة الفصل الحالية، وإلا معلم بنفس التخصص الأقل نصاباً، وإلا تختاره هنا لكل الفصول.</p>
-        </div>
-        <!-- الملخص -->
-        <div class="grid grid-cols-4 gap-2 text-center text-[11px] font-black">
-          <div class="rounded-xl bg-emerald-50 text-emerald-700 py-1.5"><p class="text-base tabular-nums" x-text="tplPreview.totals.add"></p>جديد</div>
-          <div class="rounded-xl bg-amber-50 text-amber-700 py-1.5"><p class="text-base tabular-nums" x-text="tplPreview.totals.update"></p>تعديل</div>
-          <div class="rounded-xl bg-slate-50 text-slate-600 py-1.5"><p class="text-base tabular-nums" x-text="tplPreview.totals.same"></p>مطابق</div>
-          <div class="rounded-xl py-1.5" :class="tplPreview.totals.skip ? 'bg-rose-50 text-rose-700' : 'bg-slate-50 text-slate-400'"><p class="text-base tabular-nums" x-text="tplPreview.totals.skip"></p>بدون معلم</div>
-        </div>
-        <div class="space-y-1">
-          <template x-for="c in tplPreview.classes" :key="c.id">
-            <div class="flex items-center gap-2 text-xs font-bold p-2 rounded-xl border">
-              <span class="font-black flex-1" x-text="c.name"></span>
-              <span class="tabular-nums" :class="c.total + (tpl.remove ? 0 : c.others) > totalSlots ? 'text-rose-600 font-black' : 'text-slate-600'" x-text="c.total + (c.others && !tpl.remove ? ' + ' + c.others : '') + ' / ' + totalSlots + ' خانة'"></span>
-            </div>
-          </template>
-        </div>
-        <div x-show="tplPreview.others.length" class="rounded-2xl bg-amber-50 p-3 space-y-1">
-          <p class="text-xs font-black text-amber-800" x-text="tplPreview.others.length + ' مادة في الخطة الحالية ليست في القرار: ' + [...new Set(tplPreview.others.map(o => o.name))].join('، ')"></p>
-          <label class="flex items-center gap-2 text-xs font-black text-amber-900"><input type="checkbox" x-model="tpl.remove" class="w-4 h-4"> حذفها من خطة الفصول المختارة</label>
-        </div>
-        <p class="text-[10px] font-bold text-slate-400">كل مادة بحد أقصى حصتين في اليوم (فترة كاملة). بعد التطبيق: الجدول ← توليد الجدول.</p>
+    <!-- 2) التطبيق على الفصول -->
+    <div x-show="tpl.tab === 'apply'" class="space-y-3" id="tplApplyBox">
+      <div class="space-y-2">
+        <div class="flex items-center gap-2"><p class="font-black text-sm flex-1">الفصول</p><button @click="tplToggleAll(true)" class="chip bg-slate-100 text-slate-600">الكل</button><button @click="tplToggleAll(false)" class="chip bg-slate-100 text-slate-600">لا شيء</button></div>
+        <p x-show="!tplClasses.length" class="text-xs font-bold text-amber-700 bg-amber-50 p-2 rounded-xl">لا توجد فصول ابتدائية (من الأول إلى السادس). أضف الفصول بأسماء الصفوف أولاً.</p>
+        <div class="flex flex-wrap gap-1"><template x-for="c in tplClasses" :key="c.ID"><button @click="tpl.classes[c.ID] = !tpl.classes[c.ID]" class="chip" :class="tpl.classes[c.ID] ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-500'" x-text="c.Name"></button></template></div>
+        <label class="flex items-center gap-2 text-xs font-black text-sky-800"><input type="checkbox" x-model="tpl.lang" class="w-4 h-4"> <span x-text="'مدرسة لغات (+ ' + (tpl.langRow ? tpl.langRow.name + ' ' + tpl.langRow.periods + ' حصة' : '') + ')'"></span></label>
       </div>
-    </template>
-
-    <div x-show="tpl.done" class="text-xs font-black p-2 rounded-xl bg-emerald-50 text-emerald-800">
-      <p x-text="tpl.done ? 'تم: ' + tpl.done.added + ' مادة جديدة في الخطط، ' + tpl.done.updated + ' تعديل' + (tpl.done.subjects ? '، ' + tpl.done.subjects + ' مادة أُضيفت للمدرسة' : '') + (tpl.done.removed ? '، حُذف ' + tpl.done.removed : '') : ''"></p>
-      <p x-show="tpl.done && tpl.done.skipped.length" class="text-rose-700" x-text="tpl.done ? 'بدون معلم: ' + tpl.done.skipped.slice(0, 6).join('، ') : ''"></p>
-    </div>
-    <div class="flex gap-2 sticky bottom-0 bg-white pt-2 -mx-5 px-5 -mb-5 pb-5 border-t">
-      <button @click="tplApply()" :disabled="!tplPreview.classes.length" class="flex-1 btn btn-p disabled:opacity-50" id="tplApply"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> <span x-text="'تطبيق على ' + tplPreview.classes.length + ' فصل'"></span></button>
-      <button @click="tpl.show = false" class="btn btn-s">إغلاق</button>
+      <template x-if="tplPreview.classes.length">
+        <div class="space-y-3">
+          <div class="rounded-2xl bg-slate-50 p-3 space-y-2">
+            <p class="font-black text-sm">المواد والمعلمون</p>
+            <template x-for="x in tplPreview.subjects" :key="x.key">
+              <div class="flex items-center gap-2 text-xs font-bold">
+                <span class="w-2 h-6 rounded-full shrink-0" :style="'background:' + x.color"></span>
+                <span class="flex-1 min-w-0 truncate" x-text="x.name"></span>
+                <span x-show="!x.exists" class="chip bg-sky-100 text-sky-700 shrink-0">جديدة</span>
+                <select x-show="tplPreview.missingTeacher[x.key] || tpl.teachers[x.key]" x-model="tpl.teachers[x.key]" class="inp inp-sm w-32 shrink-0" :class="!tpl.teachers[x.key] ? 'border-amber-400' : ''"><option value="">اختر المعلم</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name"></option></template></select>
+              </div>
+            </template>
+            <p class="text-[10px] font-bold text-slate-400">المعلم: من خطة الفصل الحالية، وإلا معلم بنفس التخصص الأقل نصاباً، وإلا تختاره هنا لكل الفصول.</p>
+          </div>
+          <div class="grid grid-cols-4 gap-2 text-center text-[11px] font-black">
+            <div class="rounded-xl bg-emerald-50 text-emerald-700 py-1.5"><p class="text-base tabular-nums" x-text="tplPreview.totals.add"></p>جديد</div>
+            <div class="rounded-xl bg-amber-50 text-amber-700 py-1.5"><p class="text-base tabular-nums" x-text="tplPreview.totals.update"></p>تعديل</div>
+            <div class="rounded-xl bg-slate-50 text-slate-600 py-1.5"><p class="text-base tabular-nums" x-text="tplPreview.totals.same"></p>مطابق</div>
+            <div class="rounded-xl py-1.5" :class="tplPreview.totals.skip ? 'bg-rose-50 text-rose-700' : 'bg-slate-50 text-slate-400'"><p class="text-base tabular-nums" x-text="tplPreview.totals.skip"></p>بدون معلم</div>
+          </div>
+          <div class="space-y-1">
+            <template x-for="c in tplPreview.classes" :key="c.id">
+              <div class="flex items-center gap-2 text-xs font-bold p-2 rounded-xl border">
+                <span class="font-black flex-1" x-text="c.name"></span>
+                <span class="tabular-nums" :class="c.total + (tpl.remove ? 0 : c.others) > totalSlots ? 'text-rose-600 font-black' : 'text-slate-600'" x-text="c.total + (c.others && !tpl.remove ? ' + ' + c.others : '') + ' / ' + totalSlots + ' خانة'"></span>
+              </div>
+            </template>
+          </div>
+          <div x-show="tplPreview.others.length" class="rounded-2xl bg-amber-50 p-3 space-y-1">
+            <p class="text-xs font-black text-amber-800" x-text="tplPreview.others.length + ' مادة في خطة الفصول ليست في الخطة الافتراضية: ' + [...new Set(tplPreview.others.map(o => o.name))].join('، ')"></p>
+            <label class="flex items-center gap-2 text-xs font-black text-amber-900"><input type="checkbox" x-model="tpl.remove" class="w-4 h-4"> حذفها من خطة الفصول المختارة</label>
+          </div>
+          <p class="text-[10px] font-bold text-slate-400" x-text="'كل مادة بحد أقصى ' + tpl.factor + ' حصة في اليوم (فترة كاملة). بعد التطبيق: الجدول ← توليد الجدول.'"></p>
+        </div>
+      </template>
+      <div x-show="tpl.done" class="text-xs font-black p-2 rounded-xl bg-emerald-50 text-emerald-800">
+        <p x-text="tpl.done ? 'تم: ' + tpl.done.added + ' مادة جديدة في الخطط، ' + tpl.done.updated + ' تعديل' + (tpl.done.subjects ? '، ' + tpl.done.subjects + ' مادة أُضيفت للمدرسة' : '') + (tpl.done.removed ? '، حُذف ' + tpl.done.removed : '') : ''"></p>
+        <p x-show="tpl.done && tpl.done.skipped.length" class="text-rose-700" x-text="tpl.done ? 'بدون معلم: ' + tpl.done.skipped.slice(0, 6).join('، ') : ''"></p>
+      </div>
+      <div class="flex gap-2 sticky bottom-0 bg-white pt-2 -mx-5 px-5 -mb-5 pb-5 border-t">
+        <button @click="tplApply()" :disabled="!tplPreview.classes.length" class="flex-1 btn btn-p disabled:opacity-50" id="tplApply"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> <span x-text="'تطبيق على ' + tplPreview.classes.length + ' فصل'"></span></button>
+        <button @click="tpl.show = false" class="btn btn-s">إغلاق</button>
+      </div>
     </div>
   </div>
 </div>

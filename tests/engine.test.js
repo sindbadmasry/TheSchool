@@ -539,4 +539,14 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   fail(A('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c, Subject_Name: 'x', Teacher_ID: t0, Periods: 0 }]) }), /عدد الحصص/);
   fail(S('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c, Subject_ID: keep.Subject_ID, Periods: 2 }]) }), /صلاحية/);
 }
+
+// ===== الخطة الافتراضية المعدلة تُحفظ في الإعدادات بعد التحقق =====
+{
+  const plan = { factor: 2, groups: [{ label: 'أ', grades: [1, 2, 3], rows: [{ name: 'لغة عربية', periods: 10, subjectId: '' }] }], lang: { name: 'كونكت', periods: 4, subjectId: '' } };
+  ok(A('saveSettings', { values: { Default_Plan: JSON.stringify(plan) } }));
+  assert.strictEqual(JSON.parse(db.Settings.find(r => r.Key === 'Default_Plan').Value).groups[0].rows[0].periods, 10);
+  plan.groups[0].rows[0].periods = 0;
+  fail(A('saveSettings', { values: { Default_Plan: JSON.stringify(plan) } }), /عدد الحصص/);
+  fail(A('saveSettings', { values: { Default_Plan: 'xx' } }), /غير صحيحة/);
+}
 console.log('all engine tests passed');

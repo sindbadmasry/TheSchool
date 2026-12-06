@@ -53,7 +53,7 @@ const PERMS = {
 /** حالات الحضور (الحاضر بدون رمز): هروب = خرج دون إذن أثناء اليوم، إ = خروج بإذن */
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
 const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name',
-  'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section'];
+  'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section', 'Default_Plan'];
 /** أنواع التقييم (لكشف أعمال السنة بالأوزان) */
 const EXAM_CATEGORIES = ['امتحان', 'شهري', 'أعمال سنة', 'شفوي', 'واجبات', 'مواظبة وسلوك'];
 /** حالات الطالب غير النشط */
@@ -1266,6 +1266,13 @@ function saveSettings_(data) {
       v = JSON.stringify(arr);
     }
     if (k === 'Fees_Mode' && !FEES_MODES[clean_(v)]) throw new Error('نظام المصروفات غير صحيح');
+    if (k === 'Default_Plan') {
+      // الخطة الافتراضية المعدلة: {factor, lang, groups:[{label, grades, rows:[{name, periods, subjectId}]}]}
+      const p = parseJson_(v, null);
+      if (!p || !Array.isArray(p.groups) || JSON.stringify(p).length > 30000) throw new Error('الخطة الافتراضية غير صحيحة');
+      p.groups.forEach(g => (g.rows || []).forEach(r => { if (!clean_(r.name) || !(num_(r.periods) >= 1 && num_(r.periods) <= 30)) throw new Error('راجع المواد وعدد الحصص في الخطة الافتراضية'); }));
+      v = JSON.stringify(p);
+    }
     if (k === 'Warn_Levels') {
       const lv = String(v || '').split(/[,،\s]+/).filter(Boolean).map(Number);
       if (lv.length > 3 || lv.some((x, i) => !(x >= 1 && x <= 365) || (i && x <= lv[i - 1]))) throw new Error('حدود الإنذارات: حتى 3 أرقام تصاعدية مثل 5, 10, 15');
