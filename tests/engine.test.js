@@ -256,22 +256,27 @@ assert.deepStrictEqual([stR.Fee_Status, stR.Fee_Note], ['سدد', '']);
 {
   const T = (a, d) => run({ username: 't1', role: 'teacher', teacherId: db.Teachers[0].ID }, a, d);
   ok(A('saveSettings', { values: { Days: ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'] } }));
-  // جدول بسيط: يوم الأحد (0) الحصة 0: المعلم 1 في الفصل 1، المعلم 2 في الفصل 2
+  // جدول بسيط من بنود الخطة الفعلية (المحرك يطابق الخانات مع الخطة): الأحد (0) الحصة 0 لفصلين بمعلمين مختلفين
+  const a0 = db.Assignments.find(x => x.Teacher_ID);
+  const a1 = db.Assignments.find(x => x.Teacher_ID && x.Class_ID !== a0.Class_ID && x.Teacher_ID !== a0.Teacher_ID);
+  const [TA, TB] = [a0.Teacher_ID, a1.Teacher_ID];
+  const [TC, TD] = db.Teachers.map(t => t.ID).filter(id => id !== TA && id !== TB);
   ok(A('saveTimetable', { rows: [
-    { Class_ID: db.Classes[0].ID, Day: 0, Period: 0, Subject_ID: db.Subjects[0].ID, Teacher_ID: db.Teachers[0].ID },
-    { Class_ID: db.Classes[1].ID, Day: 0, Period: 0, Subject_ID: db.Subjects[0].ID, Teacher_ID: db.Teachers[1].ID }] }));
+    { Class_ID: a0.Class_ID, Day: 0, Period: 0, Subject_ID: a0.Subject_ID, Teacher_ID: TA, Assignment_ID: a0.ID },
+    { Class_ID: a1.Class_ID, Day: 0, Period: 0, Subject_ID: a1.Subject_ID, Teacher_ID: TB, Assignment_ID: a1.ID }] }));
+  assert.strictEqual(db.Timetable.length, 2);
   const sun = '2026-11-29'; // أحد
-  const item = { Period: 0, Class_ID: db.Classes[0].ID, Subject_ID: db.Subjects[0].ID, Absent_Teacher_ID: db.Teachers[0].ID };
-  fail(S('saveSubstitutes', { Date: sun, items: [Object.assign({}, item, { Sub_Teacher_ID: db.Teachers[1].ID })] }), /لديه حصة/);
-  fail(S('saveSubstitutes', { Date: sun, items: [Object.assign({}, item, { Sub_Teacher_ID: db.Teachers[0].ID })] }), /نفسه الغائب/);
+  const item = { Period: 0, Class_ID: a0.Class_ID, Subject_ID: a0.Subject_ID, Absent_Teacher_ID: TA };
+  fail(S('saveSubstitutes', { Date: sun, items: [Object.assign({}, item, { Sub_Teacher_ID: TB })] }), /لديه حصة/);
+  fail(S('saveSubstitutes', { Date: sun, items: [Object.assign({}, item, { Sub_Teacher_ID: TA })] }), /نفسه الغائب/);
   fail(S('saveSubstitutes', { Date: '2026-11-27', items: [] }), /ليس من أيام الدراسة/); // جمعة
   fail(T('saveSubstitutes', { Date: sun, items: [] }), /صلاحية/);
-  ok(S('saveSubstitutes', { Date: sun, items: [Object.assign({}, item, { Sub_Teacher_ID: db.Teachers[2].ID })] }));
+  ok(S('saveSubstitutes', { Date: sun, items: [Object.assign({}, item, { Sub_Teacher_ID: TC })] }));
   assert.strictEqual(db.Substitutes.length, 1);
-  assert.deepStrictEqual([db.Substitutes[0].Sub_Teacher_ID, db.Substitutes[0].Day, db.Substitutes[0].Date], [db.Teachers[2].ID, 0, sun]);
+  assert.deepStrictEqual([db.Substitutes[0].Sub_Teacher_ID, db.Substitutes[0].Day, db.Substitutes[0].Date], [TC, 0, sun]);
   // إعادة الحفظ تستبدل احتياط اليوم
-  ok(S('saveSubstitutes', { Date: sun, items: [Object.assign({}, item, { Sub_Teacher_ID: db.Teachers[3].ID })] }));
-  assert.strictEqual(db.Substitutes.length, 1); assert.strictEqual(db.Substitutes[0].Sub_Teacher_ID, db.Teachers[3].ID);
+  ok(S('saveSubstitutes', { Date: sun, items: [Object.assign({}, item, { Sub_Teacher_ID: TD })] }));
+  assert.strictEqual(db.Substitutes.length, 1); assert.strictEqual(db.Substitutes[0].Sub_Teacher_ID, TD);
   ok(S('saveSubstitutes', { Date: sun, items: [] }));
   assert.strictEqual(db.Substitutes.length, 0);
 
@@ -619,5 +624,44 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   ok(A('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c2, Subject_ID: sa, Teacher_ID: t, Periods: 2 }]) }));
   assert(tRow(c2, sa).length && !vac(c2, sa));
   fail(S('saveSettings', { values: { Quota_Priority: 'quota' } }), /صلاحية/);
+}
+
+// ===== مطابقة الجدول مع الخطة (لا خانات يتيمة ولا معلم قديم ولا زيادة) =====
+{
+  const c = db.Classes[2].ID;
+  const tch = db.Teachers.map(x => x.ID);
+  ok(A('saveSettings', { values: { Quota_Priority: 'plan', Periods_Per_Day: 7 } }));
+  const mine = db.Assignments.filter(a => a.Class_ID === c && a.Teacher_ID);
+  const a1 = mine[0], a2 = mine[1];
+  const row = (a, d, p, extra) => Object.assign({ Class_ID: c, Day: d, Period: p, Subject_ID: a.Subject_ID, Teacher_ID: a.Teacher_ID, Assignment_ID: a.ID }, extra || {});
+  // حفظ: خانة لبند غير موجود + خانة لبند من فصل آخر + زيادة عن الحصص + خارج الحصص → تُحذف، والمعلم الخطأ يُصحَّح
+  const other = db.Assignments.find(a => a.Class_ID !== c && a.Teacher_ID);
+  const n1 = +a1.Periods;
+  const rows = Array.from({ length: n1 + 1 }, (_, i) => row(a1, i % 5, 1 + Math.floor(i / 5)));
+  rows.push(row(a2, 0, 0, { Teacher_ID: 'WRONG' }));
+  rows.push(row(a2, 1, 9));
+  rows.push({ Class_ID: c, Day: 2, Period: 0, Subject_ID: a2.Subject_ID, Teacher_ID: a2.Teacher_ID, Assignment_ID: 'ASG-GONE' });
+  rows.push(Object.assign(row(other, 3, 0), { Class_ID: c }));
+  const sv = ok(A('saveTimetable', { rows }));
+  assert.strictEqual(sv.count, n1 + 1, JSON.stringify(sv));
+  assert.strictEqual(sv.dropped, 4); assert.strictEqual(sv.remapped, 1);
+  assert.strictEqual(db.Timetable.find(e => e.Assignment_ID === a2.ID).Teacher_ID, a2.Teacher_ID);
+  assert.strictEqual(db.Timetable.filter(e => e.Assignment_ID === a1.ID).length, n1);
+  // تغيير معلم البند في الخطة → الجدول يتبعه تلقائياً
+  const newT = tch.find(id => id !== a1.Teacher_ID && id !== a2.Teacher_ID);
+  ok(A('saveAssignment', Object.assign({}, db.Assignments.find(a => a.ID === a1.ID), { Teacher_ID: newT })));
+  assert(db.Timetable.filter(e => e.Assignment_ID === a1.ID).every(e => e.Teacher_ID === newT), 'teacher follows plan');
+  // تقليل حصص البند → حذف الزائد (غير المثبت والأحدث أولاً)
+  ok(A('saveTimetable', { rows: db.Timetable.map(e => Object.assign({}, e, { Locked: e.Assignment_ID === a1.ID && +e.Day === 2 })) }));
+  ok(A('saveAssignment', Object.assign({}, db.Assignments.find(a => a.ID === a1.ID), { Periods: 1 })));
+  const left = db.Timetable.filter(e => e.Assignment_ID === a1.ID);
+  assert.strictEqual(left.length, 1); assert(left[0].Locked === 'نعم', 'locked one kept');
+  // تقليل الحصص اليومية → حذف ما خرج عن الجدول
+  ok(A('saveSettings', { values: { Periods_Per_Day: 1 } }));
+  assert(db.Timetable.every(e => +e.Period < 1), 'range');
+  ok(A('saveSettings', { values: { Periods_Per_Day: 7 } }));
+  // حذف البند → حذف خاناته
+  ok(A('deleteAssignment', { id: a2.ID }));
+  assert(!db.Timetable.some(e => e.Assignment_ID === a2.ID), 'orphan removed');
 }
 console.log('all engine tests passed');

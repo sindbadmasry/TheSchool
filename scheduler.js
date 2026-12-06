@@ -50,13 +50,17 @@
       return { id: t.id, name: t.name || t.id, maxPerDay: Math.max(0, t.maxPerDay | 0), avail, availCount, load: 0 };
     });
 
-    const assignments = [];
+    const assignments = [], groupIdx = {};
+    let G = 0;
     (input.assignments || []).forEach(a => {
       const c = classIdx[a.classId], t = teacherIdx[a.teacherId];
       const n = Math.max(0, a.periods | 0);
       if (c === undefined || t === undefined || !n) { warnings.push({ type: 'skip', assignmentId: a.id }); return; }
       const maxPerDay = a.maxPerDay > 0 ? a.maxPerDay | 0 : Math.ceil(n / D);
-      assignments.push({ id: a.id, c, t, subjectId: a.subjectId, n, maxPerDay, label: a.label || a.subjectId });
+      // المجموعة = الفصل + المادة (لو المادة مقسومة على أكثر من معلم يبقى التوزيع على الأيام للمادة كلها)
+      const gk = c + '|' + a.subjectId;
+      const g = groupIdx[gk] === undefined ? (groupIdx[gk] = G++) : groupIdx[gk];
+      assignments.push({ id: a.id, c, t, g, subjectId: a.subjectId, n, maxPerDay, label: a.label || a.subjectId });
       classes[c].load += n; teachers[t].load += n;
     });
 
@@ -68,14 +72,14 @@
     assignments.forEach(a => {
       if (a.n > a.maxPerDay * D) errors.push({ type: 'assignmentDayLimit', name: classes[a.c].name + ' / ' + a.label, load: a.n, slots: a.maxPerDay * D });
     });
-    return { D, P, S, classes, teachers, assignments, errors, warnings, classIdx };
+    return { D, P, S, G, classes, teachers, assignments, errors, warnings, classIdx };
   }
 
   function generate(input) {
     const started = now();
     const timeLimit = input.timeLimitMs || 5000;
     const prep = prepare(input);
-    const { D, P, S, classes, teachers, assignments } = prep;
+    const { D, P, S, G, classes, teachers, assignments } = prep;
     const C = classes.length, T = teachers.length, A = assignments.length;
 
     // الحصص (وحدات)
@@ -85,8 +89,10 @@
     // الحصص المقفولة أولاً
     (input.locked || []).forEach(l => {
       const ai = asgIndex[l.assignmentId];
-      if (ai === undefined || placedCount[ai] >= assignments[ai].n) return;
-      if (l.day >= D || l.period >= P) return;
+      if (ai === undefined || placedCount[ai] >= assignments[ai].n || l.day >= D || l.period >= P || (l.classId !== undefined && String(l.classId) !== String(classes[assignments[ai].c].id))) {
+        prep.warnings.push({ type: 'lockedDropped', assignmentId: l.assignmentId, classId: l.classId, day: l.day, period: l.period });
+        return;
+      }
       placedCount[ai]++;
       unitA.push(ai); unitLocked.push(1); lockedSlot.push(l.day * P + l.period);
     });
@@ -94,7 +100,7 @@
       for (let k = placedCount[ai]; k < a.n; k++) { unitA.push(ai); unitLocked.push(0); lockedSlot.push(-1); }
     });
     const U = unitA.length;
-    const unitC = unitA.map(ai => assignments[ai].c), unitT = unitA.map(ai => assignments[ai].t);
+    const unitC = unitA.map(ai => assignments[ai].c), unitT = unitA.map(ai => assignments[ai].t), unitG = unitA.map(ai => assignments[ai].g);
 
     let best = null;
     let attempt = 0;
@@ -139,19 +145,20 @@
         teachOcc: new Int32Array(T * S).fill(-1),
         unitSlot: new Int32Array(U).fill(-1),
         dayA: new Int16Array(A * D),
+        dayG: new Int16Array(Math.max(1, G) * D),
         dayT: new Int16Array(T * D)
       };
     }
     function place(st, u, s) {
       const d = (s / P) | 0;
       st.classOcc[unitC[u] * S + s] = u; st.teachOcc[unitT[u] * S + s] = u; st.unitSlot[u] = s;
-      st.dayA[unitA[u] * D + d]++; st.dayT[unitT[u] * D + d]++;
+      st.dayA[unitA[u] * D + d]++; st.dayG[unitG[u] * D + d]++; st.dayT[unitT[u] * D + d]++;
     }
     function remove(st, u) {
       const s = st.unitSlot[u]; if (s < 0) return;
       const d = (s / P) | 0;
       st.classOcc[unitC[u] * S + s] = -1; st.teachOcc[unitT[u] * S + s] = -1; st.unitSlot[u] = -1;
-      st.dayA[unitA[u] * D + d]--; st.dayT[unitT[u] * D + d]--;
+      st.dayA[unitA[u] * D + d]--; st.dayG[unitG[u] * D + d]--; st.dayT[unitT[u] * D + d]--;
     }
     function canPlace(st, u, s) {
       const t = unitT[u], a = assignments[unitA[u]], d = (s / P) | 0;
@@ -235,7 +242,7 @@
             }
             let cost = 0;
             for (let k = 0; k < conf.length; k++) cost += 10 + ejected[conf[k]] * 2;
-            cost += st.dayA[ai * D + d] * 2 + (s % P) * 0.15 + rand() * 0.5;
+            cost += st.dayG[unitG[u] * D + d] * 2 + (s % P) * 0.15 + rand() * 0.5;
             if (cost < bestCost) { bestCost = cost; bestS = s; bestConf = conf.slice(); }
           }
         }
@@ -267,15 +274,15 @@
       for (let p = 0; p < P; p++) if (st.teachOcc[t * S + d * P + p] >= 0) { if (first < 0) first = p; last = p; n++; }
       return first < 0 ? 0 : (last - first + 1 - n) * W_TEACHER_GAP;
     }
-    function assignDayCost(st, ai, d) {
-      const n = st.dayA[ai * D + d];
+    function assignDayCost(st, g, d) {
+      const n = st.dayG[g * D + d];
       return n > 1 ? (n - 1) * W_SPREAD : 0;
     }
     function fullScore(st) {
       let classGaps = 0, teacherGaps = 0, repeats = 0;
       for (let c = 0; c < C; c++) for (let d = 0; d < D; d++) classGaps += classDayCost(st, c, d) / W_CLASS_GAP;
       for (let t = 0; t < T; t++) for (let d = 0; d < D; d++) teacherGaps += teacherDayCost(st, t, d) / W_TEACHER_GAP;
-      for (let ai = 0; ai < A; ai++) for (let d = 0; d < D; d++) repeats += assignDayCost(st, ai, d) / W_SPREAD;
+      for (let g = 0; g < G; g++) for (let d = 0; d < D; d++) repeats += assignDayCost(st, g, d) / W_SPREAD;
       return { classGaps, teacherGaps, repeats, score: classGaps * W_CLASS_GAP + teacherGaps * W_TEACHER_GAP + repeats * W_SPREAD };
     }
 
@@ -309,10 +316,10 @@
         keysC.length = 0; keysT.length = 0; keysA.length = 0;
         addKey(keysC, c * D + d1); addKey(keysC, c * D + d2);
         addKey(keysT, unitT[u] * D + d1); addKey(keysT, unitT[u] * D + d2);
-        addKey(keysA, unitA[u] * D + d1); addKey(keysA, unitA[u] * D + d2);
+        addKey(keysA, unitG[u] * D + d1); addKey(keysA, unitG[u] * D + d2);
         if (v >= 0) {
           addKey(keysT, unitT[v] * D + d1); addKey(keysT, unitT[v] * D + d2);
-          addKey(keysA, unitA[v] * D + d1); addKey(keysA, unitA[v] * D + d2);
+          addKey(keysA, unitG[v] * D + d1); addKey(keysA, unitG[v] * D + d2);
         }
         const before = localCost();
         remove(st, u); if (v >= 0) remove(st, v);

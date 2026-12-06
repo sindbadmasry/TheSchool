@@ -59,5 +59,34 @@ assert(r.placements.find(p => p.locked && p.classId === 'C0' && p.day === 2 && p
 // overload detection
 const bad = school(2, 5, 7); bad.assignments[0].periods = 40;
 assert(S.generate(bad).errors.some(e => e.type === 'classOverload'));
+// locked cells that no longer fit the plan are reported, not silently lost
+{
+  const i2 = school(6, 5, 7);
+  i2.locked = [{ classId: 'C0', day: 0, period: 0, assignmentId: 'GONE' }, { classId: 'C0', day: 9, period: 0, assignmentId: 'A0ma' }, { classId: 'C1', day: 0, period: 1, assignmentId: 'A0ma' }];
+  const r2 = S.generate(i2);
+  assert.strictEqual(r2.warnings.filter(w => w.type === 'lockedDropped').length, 3, 'lockedDropped');
+}
+// subject split across two teachers in the same class is still spread over the week (one per day)
+{
+  const i3 = { days: 5, periods: 7, seed: 3, timeLimitMs: 1500, classes: [{ id: 'C', name: 'C' }],
+    teachers: [{ id: 'T1' }, { id: 'T2' }, { id: 'T3' }],
+    assignments: [{ id: 'X1', classId: 'C', subjectId: 'ar', teacherId: 'T1', periods: 3 }, { id: 'X2', classId: 'C', subjectId: 'ar', teacherId: 'T2', periods: 2 },
+      { id: 'Y', classId: 'C', subjectId: 'ma', teacherId: 'T3', periods: 5 }] };
+  const r3 = S.generate(i3);
+  assert.strictEqual(r3.unplaced.length, 0);
+  const perDay = {}; r3.placements.filter(p => p.subjectId === 'ar').forEach(p => { perDay[p.day] = (perDay[p.day] || 0) + 1; });
+  assert(Object.values(perDay).every(n => n === 1), 'split subject spread: ' + JSON.stringify(perDay));
+}
+// "fill missing": every existing cell is kept where it is, only missing units are added
+{
+  const i4 = school(6, 5, 7);
+  const full = S.generate(i4);
+  const keep = full.placements.filter((p, i) => i % 3);              // drop a third
+  i4.locked = keep.map(p => ({ classId: p.classId, day: p.day, period: p.period, assignmentId: p.assignmentId }));
+  const r4 = S.generate(i4);
+  check(i4, r4);
+  assert.strictEqual(r4.unplaced.length, 0, 'fill placed all');
+  keep.forEach(p => assert(r4.placements.find(q => q.classId === p.classId && q.day === p.day && q.period === p.period && q.assignmentId === p.assignmentId), 'kept'));
+}
 console.log(failed ? `${failed} failed` : 'all scheduler tests passed');
 process.exit(failed ? 1 : 0);

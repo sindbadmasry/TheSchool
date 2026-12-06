@@ -196,6 +196,15 @@ function memo_(arr, key, fn, deps) {
   return v;
 }
 const AR_COLLATOR_ = new Intl.Collator('ar');
+/* ---- فحص خانات الجدول ---- */
+const TT_ISSUE_TEXT_ = {
+  teacher: 'المعلم عنده حصة أخرى في نفس الوقت', unav: 'المعلم غير متاح في هذا الوقت', class: 'أكثر من حصة للفصل في نفس الخانة',
+  orphan: 'البند لم يعد في خطة الحصص', vacant: 'بند «يحتاج مدرس» لا يوضع في الجدول', extra: 'زيادة عن عدد حصص المادة في الخطة',
+  range: 'خارج أيام/حصص الجدول الحالية (لا تظهر)', tday: 'تجاوز الحد اليومي للمعلم', aday: 'تجاوز الحد اليومي للمادة'
+};
+const TT_HARD_ = { teacher: 1, unav: 1, class: 1, orphan: 1, vacant: 1, extra: 1, range: 1 };
+/** مخالفات يحلها «إصلاح» بالحذف مباشرة */
+const TT_FIX_ = { class: 1, orphan: 1, vacant: 1, extra: 1, range: 1 };
 
 /* ---- ذاكرة محلية على الجهاز (IndexedDB): التطبيق يفتح فوراً بآخر بيانات ثم يحدّث في الخلفية ---- */
 const idb = {
@@ -271,9 +280,9 @@ function schoolApp() {
 
     // الجدول
     ttView: 'grid', ttMode: 'class', ttClass: '', ttTeacher: '',
-    tt: [], ttIndex: { c: {}, t: {} }, ttDirty: false, swapFrom: null,
+    tt: [], ttIndex: { c: {}, t: {}, iss: new WeakMap(), v: 0 }, ttDirty: false, swapFrom: null,
     cellModal: { show: false, classId: '', day: 0, period: 0 },
-    genModal: { show: false, keepLocked: true, thorough: false, result: null },
+    genModal: { show: false, mode: 'full', keepLocked: true, thorough: false, result: null },
     asgClass: '', asgModal: { show: false }, asgForm: {},
 
     // الدرجات
@@ -476,7 +485,7 @@ function schoolApp() {
       this.outbox = []; this.since = '';
       this.storageRemove(SESSION_KEY);
       this.isLoggedIn = false; this.token = ''; this.user = { username: '', role: '', teacherId: '' };
-      this.data = EMPTY_DATA(); this.versions = {}; this.tt = []; this.ttIndex = { c: {}, t: {} }; this.ttDirty = false;
+      this.data = EMPTY_DATA(); this.versions = {}; this.tt = []; this.ttIndex = { c: {}, t: {}, iss: new WeakMap(), v: 0 }; this.ttDirty = false;
     },
 
     /* ================= المزامنة ================= */
@@ -664,6 +673,9 @@ function schoolApp() {
       if (initial || ch.has('Timetable')) {
         if (!this.ttDirty) this.loadTT();
         else this.notify('تم تعديل الجدول من مستخدم آخر. احفظ تعديلاتك أو تراجع عنها لرؤية آخر نسخة.', 'error');
+      } else if (['Assignments', 'Teachers', 'Classes', 'Settings'].some(n => ch.has(n))) {
+        // تغيّر الخطة/المعلمين/الأيام يغيّر صحة الخانات: نعيد الفحص (ونعيد التحميل لو لا توجد تعديلات معلّقة)
+        if (!this.ttDirty) this.loadTT(); else this.reindexTT();
       }
       this.fillDefaults(initial || ch.has('Settings'));
       if (initial || ch.has('Attendance')) this.loadAttForm();
@@ -1062,36 +1074,91 @@ function schoolApp() {
 
     /* ================= الجدول الدراسي ================= */
     loadTT() {
-      this.tt = this.data.Timetable.map(r => ({ classId: String(r.Class_ID), day: this.num(r.Day), period: this.num(r.Period), subjectId: String(r.Subject_ID), teacherId: String(r.Teacher_ID), assignmentId: String(r.Assignment_ID), locked: r.Locked === 'نعم' }));
+      // الخطة هي المرجع: لو تغيّر معلم البند تُعرض الخانة بمعلمه الحالي (والمحرك يحفظ ذلك مع أي تعديل للخطة)
+      this.tt = this.data.Timetable.map(r => {
+        const e = { classId: String(r.Class_ID), day: this.num(r.Day), period: this.num(r.Period), subjectId: String(r.Subject_ID), teacherId: String(r.Teacher_ID), assignmentId: String(r.Assignment_ID), locked: r.Locked === 'نعم' };
+        const a = this.byId_(this.data.Assignments, e.assignmentId);
+        if (a && !this.isVacant(a) && String(a.Class_ID) === e.classId) { e.teacherId = String(a.Teacher_ID); e.subjectId = String(a.Subject_ID); }
+        return e;
+      });
       this.ttDirty = false; this.swapFrom = null;
       this.reindexTT();
     },
+    /** فهرسة الجدول + فحص كل خانة: تعارضات المعلم/الفصل، عدم التواجد، الحدود اليومية، وتطابقها مع الخطة */
     reindexTT() {
-      const c = {}, t = {};
-      this.tt.forEach(e => {
-        c[e.classId + '|' + e.day + '|' + e.period] = e;
-        const k = e.teacherId + '|' + e.day + '|' + e.period;
-        (t[k] = t[k] || []).push(e);
+      const c = {}, t = {}, iss = new WeakMap(), D = this.days.length, P = this.periodsPerDay;
+      const add = (e, code) => { const r = rawOf_(e), l = iss.get(r); if (!l) iss.set(r, [code]); else if (l.indexOf(code) < 0) l.push(code); };
+      const used = {}, dayA = {}, dayT = {};
+      // المثبتة ثم الأقدم أولاً (نفس ترتيب المحرك عند الحفظ): الزيادة والتكرار يُحسبان على الأحدث
+      const list = rawOf_(this.tt).slice().sort((x, y) => (y.locked ? 1 : 0) - (x.locked ? 1 : 0) || x.day - y.day || x.period - y.period);
+      list.forEach(e => {
+        const kc = e.classId + '|' + e.day + '|' + e.period;
+        if (c[kc]) add(e, 'class'); else c[kc] = e;
+        const kt = e.teacherId + '|' + e.day + '|' + e.period;
+        (t[kt] = t[kt] || []).push(e);
+        if (e.day < 0 || e.day >= D || e.period < 0 || e.period >= P) add(e, 'range');
+        const a = this.byId_(this.data.Assignments, e.assignmentId);
+        if (!a || String(a.Class_ID) !== e.classId) add(e, 'orphan');
+        else if (this.isVacant(a)) add(e, 'vacant');
+        else {
+          used[a.ID] = (used[a.ID] || 0) + 1;
+          if (used[a.ID] > this.num(a.Periods)) add(e, 'extra');
+          const ka = a.ID + '|' + e.day;
+          dayA[ka] = (dayA[ka] || 0) + 1;
+          if (this.num(a.Max_Per_Day) && dayA[ka] > this.num(a.Max_Per_Day)) add(e, 'aday');
+        }
+        const tch = this.teacherById(e.teacherId);
+        if (tch) {
+          const kd = e.teacherId + '|' + e.day;
+          dayT[kd] = (dayT[kd] || 0) + 1;
+          if (this.num(tch.Max_Per_Day) && dayT[kd] > this.num(tch.Max_Per_Day)) add(e, 'tday');
+          if (tch._unav && tch._unav.indexOf(e.day + '-' + e.period) >= 0) add(e, 'unav');
+        }
       });
-      this.ttIndex = { c, t };
+      Object.keys(t).forEach(k => { if (t[k].length > 1) t[k].forEach(e => add(e, 'teacher')); });
+      this.ttIndex = { c, t, iss, v: (this.ttIndex.v || 0) + 1 };
     },
     cellAt(classId, d, p) { return this.ttIndex.c[classId + '|' + d + '|' + p]; },
     teacherCells(tid, d, p) { return this.ttIndex.t[tid + '|' + d + '|' + p] || []; },
-    isConflict(e) {
-      if (!e) return false;
-      if (this.teacherCells(e.teacherId, e.day, e.period).length > 1) return true;
-      const t = this.teacherById(e.teacherId);
-      return !!(t && t._unav && t._unav.indexOf(e.day + '-' + e.period) >= 0);
+    cellIssues(e) { return e ? (this.ttIndex.iss.get(rawOf_(e)) || []) : []; },
+    /** تعارض حقيقي (أحمر) */
+    isConflict(e) { return this.cellIssues(e).some(k => TT_HARD_[k]); },
+    /** تجاوز حد يومي فقط (برتقالي) */
+    isTTWarn(e) { const l = this.cellIssues(e); return l.length > 0 && !l.some(k => TT_HARD_[k]); },
+    cellIssueTexts(e) {
+      return this.cellIssues(e).map(k => {
+        if (k === 'teacher') {
+          const others = [...new Set(this.teacherCells(e.teacherId, e.day, e.period).filter(x => x.classId !== e.classId).map(x => this.className(x.classId)))];
+          return TT_ISSUE_TEXT_.teacher + (others.length ? ' (' + others.join('، ') + ')' : '');
+        }
+        return TT_ISSUE_TEXT_[k];
+      });
+    },
+    get ttIssueCounts() {
+      const n = {};
+      rawOf_(this.tt).forEach(e => this.cellIssues(e).forEach(k => { n[k] = (n[k] || 0) + 1; }));
+      return n;
     },
     get ttConflicts() { return this.tt.filter(e => this.isConflict(e)).length; },
-    placedCount(asgId) { return this.tt.filter(e => e.assignmentId === asgId).length; },
+    get ttWarnings() { return this.tt.filter(e => this.isTTWarn(e)).length; },
+    get ttIssueList() { const n = this.ttIssueCounts; return Object.keys(TT_ISSUE_TEXT_).filter(k => n[k]).map(k => ({ k, n: n[k], text: TT_ISSUE_TEXT_[k], hard: !!TT_HARD_[k] })); },
+    placedCount(asgId) {
+      const m = memo_(this.tt, 'placed', () => { const o = {}; this.tt.forEach(e => { o[e.assignmentId] = (o[e.assignmentId] || 0) + 1; }); return o; });
+      return m[String(asgId)] || 0;
+    },
     /** بند خطة بدون معلم = حصص «يحتاج مدرس» */
     isVacant(a) { return !!a && !String(a.Teacher_ID == null ? '' : a.Teacher_ID).trim(); },
     classAssignments(classId) { return this.data.Assignments.filter(a => String(a.Class_ID) === String(classId)).sort((a, b) => this.subjectName(a.Subject_ID).localeCompare(this.subjectName(b.Subject_ID), 'ar')); },
     get ttMissing() {
       return this.data.Assignments.filter(a => !this.isVacant(a)).map(a => ({ a, n: this.num(a.Periods) - this.placedCount(a.ID) })).filter(x => x.n > 0);
     },
-    teacherWeek(tid) { return this.tt.filter(e => e.teacherId === tid).length; },
+    get ttMissingTotal() { return this.ttMissing.reduce((s, x) => s + x.n, 0); },
+    get ttRequired() { return this.data.Assignments.filter(a => !this.isVacant(a)).reduce((s, a) => s + this.num(a.Periods), 0); },
+    get ttVacantPeriods() { return this.data.Assignments.filter(a => this.isVacant(a)).reduce((s, a) => s + this.num(a.Periods), 0); },
+    teacherWeek(tid) {
+      const m = memo_(this.tt, 'perTeacher', () => { const o = {}; this.tt.forEach(e => { o[e.teacherId] = (o[e.teacherId] || 0) + 1; }); return o; });
+      return m[String(tid)] || 0;
+    },
     clickCell(classId, d, p) {
       if (!this.isAdmin) return;
       if (this.swapFrom) {
@@ -1110,61 +1177,116 @@ function schoolApp() {
       this.cellModal = { show: true, classId: e.classId, day: d, period: p };
     },
     get cellEntry() { return this.cellAt(this.cellModal.classId, this.cellModal.day, this.cellModal.period); },
+    /** حالة كل اختيار في نافذة الخانة: مشغول/غير متاح/مكتمل/الحد اليومي */
     cellOptionState(a) {
-      const busy = this.teacherCells(a.Teacher_ID, this.cellModal.day, this.cellModal.period).filter(e => e.classId !== this.cellModal.classId);
+      const { classId, day, period } = this.cellModal;
+      const cur = this.cellEntry, same = cur && cur.assignmentId === String(a.ID);
+      if (this.isVacant(a)) return { vacant: true, busy: '', unav: false, remaining: 0, full: true, dayFull: false, block: 'يحتاج مدرس' };
+      const busy = this.teacherCells(a.Teacher_ID, day, period).filter(e => e.classId !== classId);
       const t = this.teacherById(a.Teacher_ID);
-      const unav = t && t._unav && t._unav.indexOf(this.cellModal.day + '-' + this.cellModal.period) >= 0;
-      return { busy: busy.length ? this.className(busy[0].classId) : '', unav, remaining: this.num(a.Periods) - this.placedCount(a.ID) };
+      const unav = !!(t && t._unav && t._unav.indexOf(day + '-' + period) >= 0);
+      const remaining = this.num(a.Periods) - this.placedCount(a.ID);
+      const tDay = this.tt.filter(e => e.teacherId === String(a.Teacher_ID) && e.day === day && !(e.classId === classId && e.period === period)).length;
+      const aDay = this.tt.filter(e => e.assignmentId === String(a.ID) && e.day === day && !(e.classId === classId && e.period === period)).length;
+      const dayFull = (this.num(t && t.Max_Per_Day) && tDay >= this.num(t.Max_Per_Day)) || (this.num(a.Max_Per_Day) && aDay >= this.num(a.Max_Per_Day));
+      const busyName = busy.length ? this.className(busy[0].classId) : '';
+      const block = same ? '' : busyName ? 'المعلم ' + this.teacherName(a.Teacher_ID) + ' عنده حصة في ' + busyName + ' في نفس الوقت'
+        : unav ? 'المعلم ' + this.teacherName(a.Teacher_ID) + ' غير متاح في هذا الوقت'
+        : remaining <= 0 ? 'المادة استوفت حصصها في الخطة (' + a.Periods + '). فرّغ خانة أخرى لها أو استخدم التبديل.' : '';
+      return { vacant: false, busy: busyName, unav, remaining, full: remaining <= 0, dayFull: !!dayFull, block };
     },
     setCell(a) {
       const { classId, day, period } = this.cellModal;
-      this.tt = this.tt.filter(e => !(e.classId === classId && e.day === day && e.period === period));
-      if (a) this.tt.push({ classId, day, period, subjectId: String(a.Subject_ID), teacherId: String(a.Teacher_ID), assignmentId: String(a.ID), locked: false });
+      if (a) {
+        const st = this.cellOptionState(a);
+        if (st.block) return this.notify(st.block, 'error');
+      }
+      const next = this.tt.filter(e => !(e.classId === classId && e.day === day && e.period === period));
+      if (a) next.push({ classId, day, period, subjectId: String(a.Subject_ID), teacherId: String(a.Teacher_ID), assignmentId: String(a.ID), locked: false });
+      this.tt = next;
       this.ttDirty = true; this.reindexTT();
       this.cellModal.show = false;
       const e = a && this.cellAt(classId, day, period);
-      if (e && this.isConflict(e)) this.notify('تنبيه: يوجد تعارض للمعلم في هذه الحصة', 'error');
+      if (e && this.isTTWarn(e)) this.notify('تنبيه: ' + this.cellIssueTexts(e).join(' — '), 'error');
     },
     toggleLock() {
       const e = this.cellEntry; if (!e) return;
       e.locked = !e.locked; this.tt = this.tt.slice(); this.ttDirty = true; this.reindexTT();
     },
     startSwap() { const { classId, day, period } = this.cellModal; this.swapFrom = { classId, day, period }; this.cellModal.show = false; this.notify('اختر الحصة التي تريد التبديل معها'); },
+    /** تبديل/نقل داخل الفصل: يُرفض لو أنشأ تعارضاً جديداً للمعلم، ولا يحرّك حصة مثبتة */
     swapCells(classId, d1, p1, d2, p2) {
       const a = this.cellAt(classId, d1, p1), b = this.cellAt(classId, d2, p2);
-      if (a) { a.day = d2; a.period = p2; }
-      if (b) { b.day = d1; b.period = p1; }
-      this.tt = this.tt.slice(); this.ttDirty = true; this.reindexTT();
-      if ((a && this.isConflict(a)) || (b && this.isConflict(b))) this.notify('تم التبديل لكن يوجد تعارض للمعلم (باللون الأحمر)', 'error');
-      else this.notify('تم التبديل');
+      if ((a && a.locked) || (b && b.locked)) return this.notify('ألغِ تثبيت الحصة أولاً قبل نقلها', 'error');
+      const hardOf = e => (e ? this.cellIssues(e).filter(k => TT_HARD_[k]) : []);
+      const before = new Set([...hardOf(a), ...hardOf(b)]);
+      const move = (x, d, p) => { if (x) { x.day = d; x.period = p; } };
+      move(a, d2, p2); move(b, d1, p1);
+      this.tt = this.tt.slice(); this.reindexTT();
+      const fresh = [...hardOf(a), ...hardOf(b)].filter(k => !before.has(k));
+      if (fresh.length) {
+        const why = [a, b].filter(Boolean).flatMap(x => this.cellIssueTexts(x).filter((t, i) => TT_HARD_[this.cellIssues(x)[i]]));
+        move(a, d1, p1); move(b, d2, p2);
+        this.tt = this.tt.slice(); this.reindexTT();
+        return this.notify('لم يتم التبديل: ' + (why[0] || 'ينشئ تعارضاً'), 'error');
+      }
+      this.ttDirty = true;
+      const warn = [a, b].filter(Boolean).some(x => this.isTTWarn(x));
+      this.notify(warn ? 'تم التبديل (تنبيه: تجاوز حد يومي — باللون البرتقالي)' : 'تم التبديل', warn ? 'error' : 'ok');
     },
     clearTT() {
       this.confirmAction('مسح الجدول الحالي (ما عدا الحصص المثبتة)؟ لن يُحفظ إلا بعد الضغط على حفظ.', () => {
         this.tt = this.tt.filter(e => e.locked); this.ttDirty = true; this.reindexTT();
       });
     },
-    openGenerate() { this.genModal = { show: true, keepLocked: true, thorough: false, result: null }; },
+    /**
+     * إصلاح تلقائي: حذف الخانات المخالفة للخطة (محذوفة/«يحتاج مدرس»/زائدة/مكررة/خارج الأيام والحصص)
+     * وحل تعارضات المعلم بإبقاء خانة واحدة (المثبتة أولاً) وتفريغ الباقي — ثم يمكن «إكمال الناقص».
+     */
+    fixTT() {
+      const drop = new Set();
+      rawOf_(this.tt).forEach(e => { if (this.cellIssues(e).some(k => TT_FIX_[k])) drop.add(e); });
+      Object.values(this.ttIndex.t).forEach(list => {
+        const live = list.filter(e => !drop.has(rawOf_(e)));
+        if (live.length < 2) return;
+        live.slice().sort((x, y) => (y.locked ? 1 : 0) - (x.locked ? 1 : 0)).slice(1).forEach(e => { if (!e.locked) drop.add(rawOf_(e)); });
+      });
+      rawOf_(this.tt).forEach(e => { if (!e.locked && this.cellIssues(e).indexOf('unav') >= 0) drop.add(e); });
+      if (!drop.size) return this.notify('لا توجد خانات تحتاج إصلاحاً تلقائياً');
+      this.tt = this.tt.filter(e => !drop.has(rawOf_(e)));
+      this.ttDirty = true; this.swapFrom = null; this.reindexTT();
+      const left = this.ttConflicts;
+      this.notify('تم تفريغ ' + drop.size + ' خانة مخالفة' + (this.ttMissingTotal ? ' — استخدم «إكمال الناقص» لتوزيع ' + this.ttMissingTotal + ' حصة' : '') + (left ? ' — بقي ' + left + ' تعارض في حصص مثبتة' : ''), left ? 'error' : 'ok');
+    },
+    openGenerate(mode) { this.genModal = { show: true, mode: mode || 'full', keepLocked: true, thorough: false, result: null }; },
     runGenerate() {
       if (!window.SchoolScheduler) return this.notify('تعذر تحميل محرك الجدول', 'error');
-      if (!this.data.Assignments.length) return this.notify('أضف خطة الحصص أولاً (المواد والمعلمين وعدد الحصص لكل فصل)', 'error');
+      if (!this.ttRequired) return this.notify('أضف خطة الحصص أولاً (المواد والمعلمين وعدد الحصص لكل فصل)', 'error');
+      const fill = this.genModal.mode === 'fill';
+      if (fill && this.ttConflicts) return this.notify('أصلح التعارضات أولاً (زر «إصلاح») ثم أكمل الناقص', 'error');
       this.loading = true;
       setTimeout(() => {
         try {
+          const D = this.days.length, P = this.periodsPerDay;
+          // «إكمال الناقص»: كل الخانات الحالية تبقى مكانها ويُوزَّع الناقص فقط في الخانات الفارغة
+          const keep = fill ? this.tt : (this.genModal.keepLocked ? this.tt.filter(e => e.locked) : []);
+          const wasLocked = new Set(this.tt.filter(e => e.locked).map(e => e.classId + '|' + e.day + '|' + e.period));
           const input = {
-            days: this.days.length, periods: this.periodsPerDay,
+            days: D, periods: P,
             classes: this.data.Classes.map(c => ({ id: String(c.ID), name: c.Name })),
             teachers: this.data.Teachers.map(t => ({ id: String(t.ID), name: t.Name, maxPerDay: this.num(t.Max_Per_Day), unavailable: t._unav || [] })),
             // حصص «يحتاج مدرس» لا تدخل التوزيع: تبقى خاناتها فارغة
             assignments: this.data.Assignments.filter(a => !this.isVacant(a)).map(a => ({ id: String(a.ID), classId: String(a.Class_ID), teacherId: String(a.Teacher_ID), subjectId: String(a.Subject_ID), periods: this.num(a.Periods), maxPerDay: this.num(a.Max_Per_Day), label: this.subjectName(a.Subject_ID) })),
-            locked: this.genModal.keepLocked ? this.tt.filter(e => e.locked).map(e => ({ classId: e.classId, day: e.day, period: e.period, assignmentId: e.assignmentId })) : [],
+            locked: keep.filter(e => !this.cellIssues(e).some(k => TT_FIX_[k])).map(e => ({ classId: e.classId, day: e.day, period: e.period, assignmentId: e.assignmentId })),
             seed: Math.floor(Math.random() * 1e9),
             timeLimitMs: this.genModal.thorough ? 15000 : 4000
           };
           const res = window.SchoolScheduler.generate(input);
-          this.tt = res.placements.map(p => ({ classId: p.classId, day: p.day, period: p.period, subjectId: p.subjectId, teacherId: p.teacherId, assignmentId: p.assignmentId, locked: p.locked }));
+          this.tt = res.placements.map(p => ({ classId: p.classId, day: p.day, period: p.period, subjectId: p.subjectId, teacherId: p.teacherId, assignmentId: p.assignmentId, locked: p.locked && wasLocked.has(p.classId + '|' + p.day + '|' + p.period) }));
           this.ttDirty = true; this.swapFrom = null; this.reindexTT();
+          res.lockedDropped = (res.warnings || []).filter(w => w.type === 'lockedDropped').length;
           this.genModal.result = res;
-          this.notify(res.unplaced.length ? 'تم التوليد مع حصص لم توزع' : 'تم توليد الجدول بنجاح ✓', res.unplaced.length ? 'error' : 'ok');
+          this.notify(res.unplaced.length ? 'تم التوليد مع حصص لم توزع' : (fill ? 'تم إكمال الحصص الناقصة ✓' : 'تم توليد الجدول بنجاح ✓'), res.unplaced.length ? 'error' : 'ok');
         } catch (e) {
           this.notify('خطأ أثناء التوليد: ' + e.message, 'error');
         }
@@ -1182,8 +1304,10 @@ function schoolApp() {
     },
     async saveTT() {
       const rows = this.tt.map(e => ({ Class_ID: e.classId, Day: e.day, Period: e.period, Subject_ID: e.subjectId, Teacher_ID: e.teacherId, Assignment_ID: e.assignmentId, Locked: e.locked }));
+      const bad = this.ttConflicts;
       this.ttDirty = false;
-      if (!(await this.run('saveTimetable', { rows }, 'تم حفظ الجدول'))) this.ttDirty = true;
+      const res = await this.run('saveTimetable', { rows }, bad ? 'تم حفظ الجدول — يوجد ' + bad + ' تعارض (باللون الأحمر)' : 'تم حفظ الجدول');
+      if (!res) this.ttDirty = true;
     },
     openAsgModal(a) {
       this.asgForm = a ? Object.assign({}, a) : { Class_ID: this.asgClass, Subject_ID: '', Teacher_ID: '', Periods: 2, Max_Per_Day: 0, Notes: '' };

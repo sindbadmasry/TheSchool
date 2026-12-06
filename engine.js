@@ -161,6 +161,7 @@ function fbRun_(action, data, user, cache) {
   if (user.role !== 'admin' && (PERMS[user.role] || []).indexOf(action) < 0) throw new Error('ليس لديك صلاحية لهذه العملية');
   fbBegin_(cache || {});
   const result = fn(data || {}, user);
+  if (action !== 'saveTimetable' && (TOUCH_.Assignments || TOUCH_.Classes || TOUCH_.Settings)) autoSyncTimetable_();
   return { result: result, touched: TOUCH_, mem: MEM_, base: BASE_, del: DEL_ };
 }
 
@@ -741,23 +742,80 @@ function applyPlanTemplate_(data) {
   return out;
 }
 
+/** حدود الجدول الحالية من الإعدادات (نفس منطق الواجهة) */
+function ttLimits_() {
+  const d = parseJson_(setting_('Days'), []);
+  return { days: Array.isArray(d) && d.length ? d.length : 5, periods: Math.max(1, Math.min(12, Math.floor(num_(setting_('Periods_Per_Day'))) || 7)) };
+}
+/**
+ * مطابقة خانات الجدول مع خطة الحصص الحالية (مصدر الحقيقة = الخطة):
+ *  - تحذف الخانات خارج الأيام/الحصص الحالية، ولفصول محذوفة، ولبنود حُذفت أو صارت «يحتاج مدرس».
+ *  - تحدّث المعلم والمادة من البند (لو تغيّر المعلم في الخطة).
+ *  - لا تسمح بخانتين لنفس الفصل في نفس الوقت، ولا بخانات أكثر من حصص البند (المثبتة والأقدم تبقى).
+ */
+function syncTimetableRows_(rows) {
+  const { days, periods } = ttLimits_();
+  const classes = {}; readSheet_('Classes').forEach(c => { classes[String(c.ID)] = 1; });
+  const asg = {}, byCS = {};
+  readSheet_('Assignments').forEach(a => {
+    if (isVacant_(a)) return;
+    asg[String(a.ID)] = a;
+    const k = String(a.Class_ID) + '|' + String(a.Subject_ID);
+    (byCS[k] = byCS[k] || []).push(a);
+  });
+  const isLocked = r => (r.Locked === true || r.Locked === 'نعم') ? 1 : 0;
+  const list = rows.map(r => ({ r, d: Math.floor(num_(r.Day)), p: Math.floor(num_(r.Period)), lk: isLocked(r) }))
+    .sort((x, y) => y.lk - x.lk || x.d - y.d || x.p - y.p);
+  const seen = {}, used = {}, out = [];
+  let dropped = 0, remapped = 0;
+  list.forEach(x => {
+    const cls = clean_(x.r.Class_ID);
+    let a = asg[clean_(x.r.Assignment_ID)];
+    if (!a && !clean_(x.r.Assignment_ID)) a = (byCS[cls + '|' + clean_(x.r.Subject_ID)] || [])[0];
+    const slot = cls + '|' + x.d + '|' + x.p;
+    if (x.d < 0 || x.d >= days || x.p < 0 || x.p >= periods || !classes[cls] || !a || String(a.Class_ID) !== cls ||
+      seen[slot] || (used[a.ID] || 0) >= num_(a.Periods)) { dropped++; return; }
+    seen[slot] = 1; used[a.ID] = (used[a.ID] || 0) + 1;
+    if (clean_(x.r.Teacher_ID) !== clean_(a.Teacher_ID) || clean_(x.r.Subject_ID) !== clean_(a.Subject_ID) || clean_(x.r.Assignment_ID) !== clean_(a.ID)) remapped++;
+    out.push({ Class_ID: cls, Day: x.d, Period: x.p, Subject_ID: clean_(a.Subject_ID), Teacher_ID: clean_(a.Teacher_ID), Assignment_ID: clean_(a.ID), Locked: x.lk ? 'نعم' : '' });
+  });
+  out.sort((x, y) => x.Class_ID.localeCompare(y.Class_ID) || x.Day - y.Day || x.Period - y.Period);
+  return { rows: out, dropped, remapped };
+}
+/** تعارضات المعلمين في صفوف جدول (نفس المعلم في خانتين بنفس الوقت أو في وقت عدم تواجده) */
+function ttTeacherConflicts_(rows) {
+  const unav = {};
+  readSheet_('Teachers').forEach(t => { unav[String(t.ID)] = parseJson_(t.Unavailable, []); });
+  const busy = {};
+  let n = 0;
+  rows.forEach(r => {
+    const k = r.Teacher_ID + '|' + r.Day + '|' + r.Period;
+    if (busy[k]) n++; else busy[k] = 1;
+    if ((unav[r.Teacher_ID] || []).indexOf(r.Day + '-' + r.Period) >= 0) n++;
+  });
+  return n;
+}
+/** بعد أي تغيير في الخطة/الفصول/الإعدادات: الجدول المحفوظ يُطابَق تلقائياً */
+function autoSyncTimetable_() {
+  const cur = readSheet_('Timetable');
+  if (!cur.length) return;
+  const res = syncTimetableRows_(cur);
+  if (!res.dropped && !res.remapped) return;
+  writeAll_('Timetable', res.rows);
+}
+
 function saveTimetable_(data) {
   const rows = Array.isArray(data.rows) ? data.rows : [];
-  const days = parseJson_(setting_('Days'), []).length || 5;
-  const periods = num_(setting_('Periods_Per_Day')) || 7;
   const seen = {};
-  const clean = [];
   rows.forEach(r => {
-    const d = Math.floor(num_(r.Day)), p = Math.floor(num_(r.Period));
-    if (d < 0 || d >= days || p < 0 || p >= periods) return;
-    const key = r.Class_ID + '|' + d + '|' + p;
+    const key = clean_(r.Class_ID) + '|' + Math.floor(num_(r.Day)) + '|' + Math.floor(num_(r.Period));
     if (seen[key]) throw new Error('يوجد أكثر من حصة لنفس الفصل في نفس الوقت');
     seen[key] = 1;
-    clean.push({ Class_ID: clean_(r.Class_ID), Day: d, Period: p, Subject_ID: clean_(r.Subject_ID), Teacher_ID: clean_(r.Teacher_ID), Assignment_ID: clean_(r.Assignment_ID), Locked: r.Locked ? 'نعم' : '' });
   });
-  writeAll_('Timetable', clean);
+  const res = syncTimetableRows_(rows);
+  writeAll_('Timetable', res.rows);
   saveSetting_('Timetable_Saved_At', new Date().toISOString());
-  return { success: true, count: clean.length };
+  return { success: true, count: res.rows.length, dropped: res.dropped, remapped: res.remapped, conflicts: ttTeacherConflicts_(res.rows) };
 }
 
 /* ====================== الحضور والغياب ====================== */

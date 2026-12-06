@@ -63,7 +63,7 @@ function del(url) {
 
   const shot = async name => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name + '.png') }); };
   const step = async (name, fn) => { process.stdout.write('• ' + name + ' ... '); await fn(); console.log('ok'); };
-  const app = fn => page.evaluate(fn);
+  const app = (fn, arg) => page.evaluate(fn, arg);
   const tab = async name => { await page.locator('nav button', { hasText: name }).click(); await page.waitForTimeout(150); };
   const idle = () => page.waitForFunction(() => !document.body._x_dataStack[0].loading);
   const sent = () => page.waitForFunction(() => { const a = document.body._x_dataStack[0]; return !a.outbox.length && !a.flushing && !a.syncing; }, null, { timeout: 15000 });
@@ -127,10 +127,14 @@ function del(url) {
 
   await step('تعديل يدوي: تبديل حصتين وتثبيت', async () => {
     const cells = page.locator('button.tt-cell');
-    await cells.nth(0).click();
-    await page.click('button:has-text("تبديل")');
-    await cells.nth(1).click();
+    // التبديل الذي ينشئ تعارضاً للمعلم يُرفض؛ نجرب حتى نجد تبديلاً سليماً
+    for (let j = 1; j < 7 && !(await app(() => document.body._x_dataStack[0].ttDirty)); j++) {
+      await cells.nth(0).click();
+      await page.click('button:has-text("تبديل")');
+      await cells.nth(j).click();
+    }
     assert(await app(() => document.body._x_dataStack[0].ttDirty), 'dirty after swap');
+    assert((await app(() => document.body._x_dataStack[0].ttConflicts)) === 0, 'swap made no conflict');
     await cells.nth(0).click();
     await page.locator('.fixed button', { hasText: 'تثبيت' }).click();
     await app(() => { document.body._x_dataStack[0].cellModal.show = false; });
@@ -138,6 +142,65 @@ function del(url) {
     await idle();
     const n = await app(() => document.body._x_dataStack[0].data.Timetable.filter(r => r.Locked === 'نعم').length);
     assert(n === 1, 'locked saved ' + n);
+  });
+
+  await step('مشاكل الجدول: كشف التعارض والخانات المخالفة ← إصلاح تلقائي ← إكمال الناقص', async () => {
+    const prep = await app(() => {
+      const a = document.body._x_dataStack[0];
+      const tt = a.tt.map(e => Object.assign({}, e));
+      let made = false;   // تبديل مباشر (بدون حماية الواجهة) يصنع تعارضاً لمعلم
+      for (const x of tt) {
+        if (made || x.locked) continue;
+        for (const z of tt) {
+          if (z === x || z.classId !== x.classId || z.locked) continue;
+          if (tt.some(o => o.teacherId === x.teacherId && o.day === z.day && o.period === z.period && o.classId !== x.classId)) {
+            const d = x.day, p = x.period; x.day = z.day; x.period = z.period; z.day = d; z.period = p; made = true; break;
+          }
+        }
+      }
+      const c0 = tt.find(e => !e.locked);
+      tt.push(Object.assign({}, c0, { period: 99 }));                       // خارج الحصص
+      tt.push(Object.assign({}, c0, { assignmentId: 'ASG-GONE' }));           // بند محذوف + مكررة في نفس الخانة
+      tt.splice(tt.findIndex(e => !e.locked && e.classId !== c0.classId), 1);  // حصة ناقصة
+      a.tt = tt; a.ttDirty = true; a.reindexTT();
+      return { made, conf: a.ttConflicts, list: a.ttIssueList.map(x => x.k) };
+    });
+    assert(prep.made && prep.conf >= 4 && ['teacher', 'range', 'orphan', 'class'].every(k => prep.list.includes(k)), JSON.stringify(prep));
+    await page.waitForSelector('[data-tt-issues]', { state: 'visible' });
+    // سبب التعارض يظهر داخل الخانة
+    const red = await app(() => { const a = document.body._x_dataStack[0]; const e = a.tt.find(x => a.cellIssues(x).includes('teacher')); a.ttMode = 'class'; a.ttClass = e.classId; return { d: e.day, p: e.period, c: e.classId }; });
+    await app(r => { document.body._x_dataStack[0].clickCell(r.c, r.d, r.p); }, red);
+    await page.waitForSelector('[data-cell-issue]:has-text("عنده حصة أخرى")', { state: 'visible' });
+    await shot('f02b-tt-conflict');
+    await app(() => { document.body._x_dataStack[0].cellModal.show = false; });
+    await page.click('[data-tt-fix]');
+    const s1 = await app(() => { const a = document.body._x_dataStack[0]; return { conf: a.ttConflicts, miss: a.ttMissingTotal, locked: a.tt.filter(e => e.locked).length }; });
+    assert(s1.conf === 0 && s1.miss >= 2 && s1.locked === 1, JSON.stringify(s1));
+    const keep = await app(() => document.body._x_dataStack[0].tt.map(e => e.classId + '|' + e.day + '|' + e.period + '|' + e.assignmentId));
+    await page.click('[data-tt-fill]');
+    await page.click('button:has-text("ابدأ التوليد")');
+    await page.waitForFunction(() => !!document.body._x_dataStack[0].genModal.result, null, { timeout: 30000 });
+    const s2 = await app(() => { const a = document.body._x_dataStack[0]; return { n: a.tt.length, conf: a.ttConflicts, un: a.genModal.result.unplaced.reduce((s, u) => s + u.count, 0), locked: a.tt.filter(e => e.locked).length, keys: a.tt.map(e => e.classId + '|' + e.day + '|' + e.period + '|' + e.assignmentId) }; });
+    assert(s2.conf === 0 && s2.n + s2.un === 192 && s2.locked === 1, JSON.stringify(Object.assign({}, s2, { keys: 0 })));
+    assert(keep.every(k => s2.keys.includes(k)), 'existing cells kept in place');
+    await page.locator('.fixed:visible button:has(.fa-floppy-disk)').click();
+    await idle();
+    const s3 = await app(() => { const a = document.body._x_dataStack[0]; return { tt: a.data.Timetable.length, dirty: a.ttDirty, locked: a.data.Timetable.filter(r => r.Locked === 'نعم').length }; });
+    assert(s3.tt === s2.n && !s3.dirty && s3.locked === 1, JSON.stringify(s3));
+    // تغيير معلم بند في الخطة ← الجدول المحفوظ يتبعه تلقائياً (لا معلم قديم في الجدول)
+    const ch = await app(async () => {
+      const a = document.body._x_dataStack[0];
+      const asg = a.data.Assignments.find(x => x.Teacher_ID && a.data.Timetable.some(r => r.Assignment_ID === x.ID));
+      const other = a.data.Teachers.find(t => t.ID !== asg.Teacher_ID);
+      await a.run('saveAssignment', Object.assign({}, asg, { Teacher_ID: other.ID }), 'ok');
+      return { id: asg.ID, t: other.ID, orig: asg.Teacher_ID };
+    });
+    await idle();
+    const s4 = await app(c => { const a = document.body._x_dataStack[0]; return { db: a.data.Timetable.filter(r => r.Assignment_ID === c.id).every(r => r.Teacher_ID === c.t), ui: a.tt.filter(e => e.assignmentId === c.id).every(e => e.teacherId === c.t) }; }, ch);
+    assert(s4.db && s4.ui, JSON.stringify(s4));
+    await app(async c => { const a = document.body._x_dataStack[0]; await a.run('saveAssignment', Object.assign({}, a.data.Assignments.find(x => x.ID === c.id), { Teacher_ID: c.orig }), 'ok'); }, ch);
+    await idle();
+    assert(await app(c => document.body._x_dataStack[0].data.Timetable.filter(r => r.Assignment_ID === c.id).every(r => r.Teacher_ID === c.orig), ch), 'reverted');
   });
 
   await step('الرئيسية للمدير: الحصة الحالية في كل الفصول مع السابقة والتالية', async () => {
