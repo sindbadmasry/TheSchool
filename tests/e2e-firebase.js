@@ -951,6 +951,25 @@ function del(url) {
     // إعادة الفتح: التعديلات محفوظة
     await page.click('#tplOpen');
     assert(await D(() => document.body._x_dataStack[0].tpl.groups[0].rows[0].periods) === 10, 'persisted');
+    // تعديل الصفوف: مجموعة جديدة يُنقل إليها الصف الرابع (الصف في مجموعة واحدة فقط)
+    const g4 = await D(() => { const a = document.body._x_dataStack[0]; return a.grades.find(g => a.tplRank(g) === 4); });
+    await page.click('#tplAddGroup');
+    await page.locator('[data-tpl-group="2"] input[type=text]').fill('الرابع منفصل');
+    await page.locator('[data-tpl-group="2"] [data-tpl-grade="' + g4 + '"]').click();
+    const gm = await D(g => { const a = document.body._x_dataStack[0]; return { in2: a.tplInGroup(a.tpl.groups[2], g), in1: a.tplInGroup(a.tpl.groups[1], g), g1: a.tplGroupGrades(a.tpl.groups[0]).length, label: a.tpl.groups[2].label }; }, g4);
+    assert(gm.in2 && !gm.in1 && gm.g1 === 3 && gm.label === 'الرابع منفصل', JSON.stringify(gm));
+    await D(() => { const a = document.body._x_dataStack[0], r = a.tpl.groups[2].rows[0]; a.tplSetSubject(r, a.subjects.find(s => s.Name === 'علوم').ID); a.tplSetPeriods(r, 3); });
+    await shot('f36-plan-grades');
+    await page.click('#tplSave');
+    await idle();
+    await page.click('#tplModal button:has(.fa-xmark)');
+    await page.click('#tplOpen');
+    const gp = await D(g => { const a = document.body._x_dataStack[0], c = a.classes.find(c => c.Grade === g); return { n: a.tpl.groups.length, own: a.tplGroupOf(c) === a.tpl.groups[2], grades: a.tpl.groups[0].grades, rows: a.tpl.groups[2].rows.map(r => r.periods) }; }, g4);
+    assert(gp.n === 3 && gp.own && gp.grades.every(x => typeof x === 'string') && gp.rows.join() === '3', JSON.stringify(gp));
+    // حذف المجموعة يرجع الصف بلا خطة
+    await page.locator('[data-tpl-group="2"] button[title="حذف المجموعة"]').click();
+    await page.click('.fixed:visible button:text-is("تأكيد")');
+    assert(await D(g => document.body._x_dataStack[0].tplFreeGrades.includes(g), g4), 'grade freed');
     await page.click('#tplModal button:has(.fa-xmark)');
   });
 

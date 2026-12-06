@@ -782,8 +782,29 @@ function schoolTools() {
       const r = gradeRank(grade);
       return r >= 1 && r <= 6 ? r : 0;
     },
-    tplGroupOf(c) { const r = this.tplRank(c.Grade); return r ? this.tpl.groups.find(g => g.grades.includes(r)) : null; },
-    get tplClasses() { return this.classes.filter(c => this.tplGroupOf(c)).sort((a, b) => this.tplRank(a.Grade) - this.tplRank(b.Grade) || String(a.Name).localeCompare(String(b.Name), 'ar', { numeric: true })); },
+    /** الصف ينتمي للمجموعة باسمه (من شاشة التعديل) أو برقمه 1-6 (الخطة الأصلية قبل ربطها بصفوف المدرسة) */
+    tplInGroup(g, grade) { const k = nameKey(grade), r = this.tplRank(grade); return g.grades.some(x => typeof x === 'number' ? x === r : nameKey(x) === k); },
+    tplGroupOf(c) { return this.tpl.groups.find(g => this.tplInGroup(g, c.Grade)) || null; },
+    get tplClasses() {
+      const gi = c => this.tpl.groups.indexOf(this.tplGroupOf(c));
+      return this.classes.filter(c => this.tplGroupOf(c)).sort((a, b) => gi(a) - gi(b) || this.grades.indexOf(a.Grade) - this.grades.indexOf(b.Grade) || String(a.Name).localeCompare(String(b.Name), 'ar', { numeric: true }));
+    },
+    /** الصفوف التابعة للمجموعة من صفوف المدرسة */
+    tplGroupGrades(g) { return this.grades.filter(x => this.tplInGroup(g, x)); },
+    /** تفعيل/إلغاء صف في مجموعة (الصف في مجموعة واحدة فقط) */
+    tplToggleGrade(g, grade) {
+      const on = this.tplInGroup(g, grade);
+      this.tpl.groups.forEach(x => { x.grades = this.tplGroupGrades(x).filter(n => n !== grade); });
+      if (!on) g.grades.push(grade);
+      this.tpl.dirty = true;
+    },
+    tplAddGroup() { this.tpl.groups.push({ label: 'مجموعة صفوف ' + (this.tpl.groups.length + 1), grades: [], rows: [{ name: '', periods: 2, subjectId: '' }] }); this.tpl.dirty = true; },
+    tplDelGroup(i) {
+      const g = this.tpl.groups[i];
+      this.confirmAction('حذف «' + (g.label || 'المجموعة') + '» وموادها من الخطة الافتراضية؟', () => { this.tpl.groups.splice(i, 1); this.tpl.dirty = true; });
+    },
+    /** صفوف المدرسة غير الموجودة في أي مجموعة */
+    get tplFreeGrades() { return this.grades.filter(x => !this.tpl.groups.some(g => this.tplInGroup(g, x))); },
     /** مادة المدرسة المطابقة للاسم أو أحد أسمائه البديلة */
     tplMatch(name, alias) {
       const keys = [name].concat(alias || []).map(subjectKey);
@@ -798,7 +819,7 @@ function schoolTools() {
       const fix = r => ({ name: String(r.name || ''), periods: Math.max(1, Math.round(this.num(r.periods)) || 1), subjectId: r.subjectId && this.subjects.some(x => x.ID === r.subjectId) ? r.subjectId : this.tplMatch(r.name, r.a) });
       const base = DEFAULT_PLAN.groups;
       this.tpl.factor = Math.max(1, Math.round(this.num(p.factor)) || 2);
-      this.tpl.groups = p.groups.map((g, i) => ({ label: g.label || (base[i] || {}).label || '', grades: (g.grades || (base[i] || {}).grades || []).map(Number), rows: (g.rows || []).map(fix) }));
+      this.tpl.groups = p.groups.map((g, i) => ({ label: g.label || (base[i] || {}).label || '', grades: (g.grades || (base[i] || {}).grades || []).map(x => typeof x === 'number' || /^\d+$/.test(String(x)) ? Number(x) : String(x)), rows: (g.rows || []).map(fix) }));
       this.tpl.langRow = fix(p.lang || DEFAULT_PLAN.lang);
       this.tpl.dirty = !!fresh;
     },
@@ -818,7 +839,7 @@ function schoolTools() {
     tplReset() { this.confirmAction('استعادة الخطة الافتراضية الأصلية (المواد والأعداد)؟ تعديلاتك غير المحفوظة ستضيع.', () => this.tplLoad(true)); },
     tplPlanJson() {
       const row = r => ({ name: String(r.name).trim(), periods: Math.round(this.num(r.periods)), subjectId: r.subjectId || '' });
-      return JSON.stringify({ factor: this.tpl.factor, groups: this.tpl.groups.map(g => ({ label: g.label, grades: g.grades, rows: g.rows.filter(r => String(r.name).trim()).map(row) })), lang: row(this.tpl.langRow) });
+      return JSON.stringify({ factor: this.tpl.factor, groups: this.tpl.groups.map(g => ({ label: String(g.label || '').trim(), grades: this.tplGroupGrades(g).length ? this.tplGroupGrades(g) : g.grades, rows: g.rows.filter(r => String(r.name).trim()).map(row) })), lang: row(this.tpl.langRow) });
     },
     async tplSave(silent) {
       const bad = this.tpl.groups.some(g => g.rows.some(r => String(r.name).trim() && !(this.num(r.periods) >= 1)));

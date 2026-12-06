@@ -1986,10 +1986,24 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <span class="flex-1">عدد الحصص في الفترة الواحدة</span>
         <input type="number" min="1" max="4" :value="tpl.factor" @input="tpl.factor = Math.max(1, Math.round(num($event.target.value)) || 1); tpl.dirty = true" class="inp inp-sm w-16 text-center" id="tplFactor">
       </div>
-      <p class="text-[10px] font-bold text-slate-400 -mt-1 px-1">اكتب عدد الفترات أو عدد الحصص لأي مادة والآخر يتحسب تلقائياً. اختر «مادة المدرسة» لربط كل سطر باسم المادة المكتوب عندك، أو «مادة جديدة» لإضافتها.</p>
+      <p class="text-[10px] font-bold text-slate-400 -mt-1 px-1">اضغط أسماء الصفوف في رأس كل مجموعة لتحديد صفوفها (الصف في مجموعة واحدة). اكتب عدد الفترات أو عدد الحصص لأي مادة والآخر يتحسب تلقائياً. اختر «مادة المدرسة» لربط كل سطر باسم المادة المكتوب عندك، أو «مادة جديدة» لإضافتها.</p>
       <template x-for="(g, gi) in tpl.groups" :key="gi">
         <div class="rounded-2xl border overflow-hidden">
-          <div class="flex items-center justify-between bg-emerald-700 text-white px-3 py-2 text-xs font-black"><span x-text="g.label"></span><span class="tabular-nums" x-text="tplGroupTotal(g) + ' حصة = ' + (Math.round(tplGroupTotal(g) / tpl.factor * 100) / 100) + ' فترة'"></span></div>
+          <div class="bg-emerald-700 text-white px-3 py-2 space-y-2" :data-tpl-group="gi">
+            <div class="flex items-center gap-2 text-xs font-black">
+              <input type="text" :value="g.label" @input="g.label = $event.target.value; tpl.dirty = true" placeholder="اسم المجموعة" class="flex-1 min-w-0 bg-white/15 rounded-lg px-2 py-1 font-black placeholder:text-emerald-200">
+              <span class="tabular-nums shrink-0" x-text="tplGroupTotal(g) + ' حصة = ' + (Math.round(tplGroupTotal(g) / tpl.factor * 100) / 100) + ' فترة'"></span>
+              <button @click="tplDelGroup(gi)" class="w-7 h-7 shrink-0 rounded-lg bg-white/15" title="حذف المجموعة"><i class="fa-solid fa-trash text-[11px]"></i></button>
+            </div>
+            <div class="flex flex-wrap gap-1">
+              <template x-for="gr in grades" :key="gr">
+                <button @click="tplToggleGrade(g, gr)" class="px-2 py-0.5 rounded-lg text-[11px] font-black border" :data-tpl-grade="gr"
+                  :class="tplInGroup(g, gr) ? 'bg-white text-emerald-800 border-white' : (tplGroupOf({ Grade: gr }) ? 'border-white/20 text-emerald-200/70' : 'border-white/40 text-white')" x-text="gr"></button>
+              </template>
+              <span x-show="!grades.length" class="text-[11px] text-emerald-100" x-text="'الصفوف: ' + g.grades.join('، ')"></span>
+              <span x-show="grades.length && !tplGroupGrades(g).length" class="text-[11px] text-amber-200 font-black">اختر صفوف هذه المجموعة</span>
+            </div>
+          </div>
           <div class="divide-y">
             <template x-for="(r, ri) in g.rows" :key="gi + '-' + ri">
               <div class="p-2 space-y-1.5" :data-tpl-row="r.name">
@@ -2011,6 +2025,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button @click="tplAddRow(g)" class="w-full py-2 text-xs font-black text-emerald-700 bg-emerald-50"><i class="fa-solid fa-plus ml-1"></i>إضافة مادة</button>
         </div>
       </template>
+      <button @click="tplAddGroup()" class="w-full btn bg-white border-2 border-dashed border-emerald-300 text-emerald-700 text-xs" id="tplAddGroup"><i class="fa-solid fa-layer-group ml-1"></i> إضافة مجموعة صفوف</button>
+      <p x-show="tplFreeGrades.length" class="text-[11px] font-bold text-slate-500 px-1" x-text="'صفوف ليست في الخطة: ' + tplFreeGrades.join('، ') + ' — اضغط اسم الصف داخل مجموعة لإضافته، أو أضف مجموعة جديدة.'"></p>
       <div class="rounded-2xl border p-2 space-y-1.5" x-show="tpl.langRow">
         <label class="flex items-center gap-2 text-xs font-black text-sky-800"><input type="checkbox" x-model="tpl.lang" class="w-5 h-5"> مدرسة لغات — مادة إضافية لكل الصفوف</label>
         <template x-if="tpl.langRow">
@@ -2035,7 +2051,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
     <div x-show="tpl.tab === 'apply'" class="space-y-3" id="tplApplyBox">
       <div class="space-y-2">
         <div class="flex items-center gap-2"><p class="font-black text-sm flex-1">الفصول</p><button @click="tplToggleAll(true)" class="chip bg-slate-100 text-slate-600">الكل</button><button @click="tplToggleAll(false)" class="chip bg-slate-100 text-slate-600">لا شيء</button></div>
-        <p x-show="!tplClasses.length" class="text-xs font-bold text-amber-700 bg-amber-50 p-2 rounded-xl">لا توجد فصول ابتدائية (من الأول إلى السادس). أضف الفصول بأسماء الصفوف أولاً.</p>
+        <p x-show="!tplClasses.length" class="text-xs font-bold text-amber-700 bg-amber-50 p-2 rounded-xl">لا توجد فصول في صفوف الخطة. حدد الصفوف من «المواد والحصص» أو أضف الفصول أولاً.</p>
         <div class="flex flex-wrap gap-1"><template x-for="c in tplClasses" :key="c.ID"><button @click="tpl.classes[c.ID] = !tpl.classes[c.ID]" class="chip" :class="tpl.classes[c.ID] ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-500'" x-text="c.Name"></button></template></div>
         <label class="flex items-center gap-2 text-xs font-black text-sky-800"><input type="checkbox" x-model="tpl.lang" class="w-4 h-4"> <span x-text="'مدرسة لغات (+ ' + (tpl.langRow ? tpl.langRow.name + ' ' + tpl.langRow.periods + ' حصة' : '') + ')'"></span></label>
       </div>
