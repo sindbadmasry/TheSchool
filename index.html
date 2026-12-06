@@ -18,6 +18,7 @@
 <script src="firebase-config.js"></script>
 <script src="tools.js"></script>
 <script src="control.js"></script>
+<script src="printxlsx.js"></script>
 <script src="app.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
@@ -271,7 +272,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name + ' (' + classStudents(c.ID).length + ')'"></option></template>
           <option x-show="unassignedCount" value="__none" x-text="'بدون فصل (' + unassignedCount + ')'"></option>
         </select>
-        <button @click="printIdCards(filteredStudents)" class="btn btn-s text-xs px-3" title="طباعة بطاقات الطلاب بالباركود"><i class="fa-solid fa-id-card"></i></button>
+        <button @click="printIdCards(filteredStudents)" class="btn btn-s text-xs px-3" title="طباعة بطاقات الطلاب بالباركود"><i class="fa-solid fa-id-card"></i></button><button @click="toXlsx(() => printIdCards(filteredStudents))" class="btn btn-s text-xs px-3" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printIdCards"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
         <select x-model="stuStatus" class="inp inp-sm w-28">
           <option value="نشط">نشط</option><option value="منقول">منقول</option><option value="متخرج">متخرج</option><option value="">الكل</option>
         </select>
@@ -286,8 +287,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="flex gap-1.5 flex-wrap justify-end">
           <button x-show="isStaff" @click="openXls()" class="chip bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
           <button x-show="isStaff" @click="openImport()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-paste ml-1"></i>لصق أسماء</button>
-          <button @click="printStudentList()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة كشف</button>
-          <button @click="printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID))" class="chip bg-white border text-slate-600" title="كشف بأسماء الطلاب حسب الفصل (الشكل الرسمي)"><i class="fa-solid fa-file-lines ml-1"></i>كشف الفصل</button>
+          <button @click="printStudentList()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة كشف</button><button @click="toXlsx(() => printStudentList())" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printStudentList"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
+          <button @click="printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID))" class="chip bg-white border text-slate-600" title="كشف بأسماء الطلاب حسب الفصل (الشكل الرسمي)"><i class="fa-solid fa-file-lines ml-1"></i>كشف الفصل</button><button @click="toXlsx(() => printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID)))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printRoster"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
         </div>
       </div>
       <div class="space-y-2">
@@ -335,7 +336,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             </div>
             <div class="flex gap-2">
               <button @click="autoSubs(false)" class="flex-1 btn btn-p text-xs"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توزيع تلقائي</button>
-              <button @click="printSubs()" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة</button>
+              <button @click="printSubs()" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة</button><button @click="toXlsx(() => printSubs())" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printSubs"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
             </div>
           </div>
           <p x-show="!subState.items.length" class="text-center text-slate-400 font-bold text-sm py-4">لا توجد حصص احتياط لهذا اليوم</p>
@@ -383,7 +384,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <div class="card p-3 flex items-center gap-2">
               <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="x.s.Name"></p><p class="text-[11px] text-slate-500 font-bold" x-text="className(x.s.Class_ID) + ' — ' + x.w.Date + ' — غياب ' + x.w.Absent_Days"></p></div>
               <span class="chip bg-slate-100 text-slate-600" x-text="['', 'الأول', 'الثاني', 'الأخير'][x.w.Level]"></span>
-              <button @click="printWarnLetters([{ s: x.s, level: +x.w.Level, days: x.w.Absent_Days, date: x.w.Date }])" class="p-2 text-slate-500"><i class="fa-solid fa-print"></i></button>
+              <button @click="printWarnLetters([{ s: x.s, level: +x.w.Level, days: x.w.Absent_Days, date: x.w.Date }])" class="p-2 text-slate-500"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printWarnLetters([{ s: x.s, level: +x.w.Level, days: x.w.Absent_Days, date: x.w.Date }]))" class="p-2 text-slate-500" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printWarnLetters"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
               <a x-show="x.s.Guardian_Phone" :href="warnWa(x)" target="_blank" class="p-2 text-emerald-600"><i class="fa-brands fa-whatsapp"></i></a>
             </div>
           </template>
@@ -424,7 +425,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button @click="markAll('')" class="chip bg-emerald-50 text-emerald-700">الكل حاضر</button>
           <button @click="markAll('غ')" class="chip bg-rose-50 text-rose-700">الكل غائب</button>
           <button x-show="attForm.kind === 'طلاب'" @click="openScan()" class="chip bg-indigo-50 text-indigo-700"><i class="fa-solid fa-qrcode ml-1"></i>مسح البطاقات</button>
-          <button @click="printAttendanceSheet()" class="chip bg-white border text-slate-600 mr-auto"><i class="fa-solid fa-print ml-1"></i>طباعة الكشف</button>
+          <button @click="printAttendanceSheet()" class="chip bg-white border text-slate-600 mr-auto"><i class="fa-solid fa-print ml-1"></i>طباعة الكشف</button><button @click="toXlsx(() => printAttendanceSheet())" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printAttendanceSheet"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
         </div>
 
         <div class="space-y-2">
@@ -463,7 +464,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               <select x-model="rep.classId" class="inp inp-sm"><option value="">كل الفصول</option><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
             </div>
           </div>
-          <button @click="printAttendanceReport()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة التقرير</button>
+          <button @click="printAttendanceReport()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة التقرير</button><button @click="toXlsx(() => printAttendanceReport())" class="w-full btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printAttendanceReport"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
         </div>
 
         <div class="card p-4 overflow-x-auto">
@@ -480,7 +481,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="card p-4">
           <div class="flex justify-between items-center mb-2">
             <p class="font-black text-sm">غياب يوم محدد</p>
-            <button @click="printAttendanceDay()" class="chip bg-slate-100 text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة</button>
+            <button @click="printAttendanceDay()" class="chip bg-slate-100 text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة</button><button @click="toXlsx(() => printAttendanceDay())" class="chip bg-slate-100 text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printAttendanceDay"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           </div>
           <input type="date" x-model="rep.day" class="inp inp-sm mb-2">
           <div class="divide-y">
@@ -537,7 +538,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <div x-show="isStaff" class="flex gap-2">
             <button @click="autoDuty()" class="flex-1 btn btn-p text-xs"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توزيع تلقائي</button>
             <button x-show="duty.dirty" @click="saveDuty()" class="flex-1 btn bg-emerald-600 text-white text-xs"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ</button>
-            <button @click="printDuty()" class="btn btn-s text-xs"><i class="fa-solid fa-print"></i></button>
+            <button @click="printDuty()" class="btn btn-s text-xs"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printDuty())" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printDuty"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
           </div>
           <p x-show="isStaff" class="text-[10px] font-bold text-slate-400">أماكن الإشراف تُعدّل من الإعدادات. التوزيع التلقائي يعطي كل معلم عدداً متقارباً من أيام الإشراف ويفضّل الأقل حصصاً في اليوم.</p>
           <template x-for="(dn, d) in days" :key="dn">
@@ -570,7 +571,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               </template>
             </div>
             <p class="text-[11px] font-bold text-slate-500">النصاب المقرر لكل معلم من نافذة المعلم، أو النصاب الافتراضي من الإعدادات<span x-text="defaultQuota ? ' (' + defaultQuota + ' حصة)' : ''"></span>. الحصص الفعلية من خطة الحصص.</p>
-            <button @click="printQuota()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة بيان النصاب</button>
+            <button @click="printQuota()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة بيان النصاب</button><button @click="toXlsx(() => printQuota())" class="w-full btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printQuota"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           </div>
           <template x-for="r in quotaRows" :key="r.t.ID">
             <div class="card p-3 flex items-center gap-3">
@@ -602,7 +603,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <div class="flex gap-2">
             <select x-show="ttMode === 'class'" x-model="ttClass" class="inp inp-sm flex-1"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
             <select x-show="ttMode === 'teacher'" x-model="ttTeacher" class="inp inp-sm flex-1"><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name + ' (' + teacherWeek(t.ID) + ' حصة)'"></option></template></select>
-            <button @click="printTT()" class="btn btn-s" title="طباعة"><i class="fa-solid fa-print"></i></button>
+            <button @click="printTT()" class="btn btn-s" title="طباعة"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printTT())" class="btn btn-s" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printTT"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
           </div>
           <div class="flex flex-wrap gap-3 text-[11px] font-bold text-slate-500">
             <span x-show="ttConflicts" class="text-rose-600"><i class="fa-solid fa-triangle-exclamation"></i> <span x-text="ttConflicts"></span> تعارض</span>
@@ -665,8 +666,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         </div>
 
         <div class="flex flex-wrap gap-2">
-          <button @click="printTT('allClasses')" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة جداول كل الفصول</button>
-          <button @click="printTT('allTeachers')" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة جداول كل المعلمين</button>
+          <button @click="printTT('allClasses')" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة جداول كل الفصول</button><button @click="toXlsx(() => printTT('allClasses'))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printTT"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
+          <button @click="printTT('allTeachers')" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة جداول كل المعلمين</button><button @click="toXlsx(() => printTT('allTeachers'))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printTT"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
         </div>
         <p x-show="isAdmin" class="text-[11px] text-slate-400 font-bold"><i class="fa-solid fa-circle-info ml-1"></i> اضغط على أي حصة لتغييرها أو تبديلها أو تثبيتها. الحصص المثبتة <i class="fa-solid fa-lock"></i> لا يغيرها التوليد التلقائي.</p>
       </div>
@@ -897,10 +898,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </template>
         </div>
         <div x-show="ctlCommittees.length" class="grid grid-cols-2 gap-2">
-          <button @click="ctlExport('committees', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> كشوف اللجان</button>
-          <button @click="ctlSeatCards()" class="btn btn-s text-xs"><i class="fa-solid fa-id-badge ml-1"></i> ملصقات الجلوس</button>
-          <button @click="ctlExport('seats', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-hashtag ml-1"></i> أرقام الجلوس للفصول</button>
-          <button @click="ctlExport('comSummary', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-door-open ml-1"></i> بيان اللجان</button>
+          <button @click="ctlExport('committees', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> كشوف اللجان</button><button @click="toXlsx(() => ctlExport('committees', 'print'))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlExport"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
+          <button @click="ctlSeatCards()" class="btn btn-s text-xs"><i class="fa-solid fa-id-badge ml-1"></i> ملصقات الجلوس</button><button @click="toXlsx(() => ctlSeatCards())" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlSeatCards"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
+          <button @click="ctlExport('seats', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-hashtag ml-1"></i> أرقام الجلوس للفصول</button><button @click="toXlsx(() => ctlExport('seats', 'print'))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlExport"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
+          <button @click="ctlExport('comSummary', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-door-open ml-1"></i> بيان اللجان</button><button @click="toXlsx(() => ctlExport('comSummary', 'print'))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlExport"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
         </div>
       </div>
 
@@ -1021,7 +1022,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <button @click="ctlExport('top', 'xlsx')" class="btn text-xs bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
             <button @click="ctlExport('top', 'pdf')" class="btn text-xs bg-rose-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'top:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i>PDF</button>
             <button @click="ctlExport('top', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i>طباعة</button>
-            <button @click="ctlCerts('honor')" class="btn bg-amber-500 text-white text-xs"><i class="fa-solid fa-award ml-1"></i>شهادات</button>
+            <button @click="ctlCerts('honor')" class="btn bg-amber-500 text-white text-xs"><i class="fa-solid fa-award ml-1"></i>شهادات</button><button @click="toXlsx(() => ctlCerts('honor'))" class="btn bg-amber-500 text-white text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel"></i> <span>Excel</span></button>
           </div>
         </div>
         <div class="grid grid-cols-3 gap-2 items-end" x-show="ctlTop.length >= 3">
@@ -1055,7 +1056,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <button @click="ctlExport('fail', 'xlsx')" class="btn text-xs bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
             <button @click="ctlExport('fail', 'pdf')" class="btn text-xs bg-rose-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'fail:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i>PDF</button>
             <button @click="ctlExport('fail', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i>طباعة</button>
-            <button @click="ctlCerts('notice')" class="btn bg-rose-600 text-white text-xs" title="إشعار لولي الأمر"><i class="fa-solid fa-envelope ml-1"></i>إشعارات</button>
+            <button @click="ctlCerts('notice')" class="btn bg-rose-600 text-white text-xs" title="إشعار لولي الأمر"><i class="fa-solid fa-envelope ml-1"></i>إشعارات</button><button @click="toXlsx(() => ctlCerts('notice'))" class="btn bg-rose-600 text-white text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel"></i> <span>Excel</span></button>
           </div>
           <button x-show="ctl.session === 'final' && ctlFailStudents" @click="ctlSetSession('second'); ctlGo('seats')" class="w-full btn bg-white border text-xs"><i class="fa-solid fa-rotate ml-1"></i> الانتقال لامتحان الدور الثاني (أرقام جلوس ورصد)</button>
         </div>
@@ -1080,10 +1081,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
           <p class="text-[11px] font-bold text-slate-500" x-text="ctlCertRows.length + ' طالب اكتملت نتيجتهم — ' + ctlCertRows.filter(r => r.status === ctlRes.okLabel).length + ' ' + ctlRes.okLabel"></p>
           <div class="grid grid-cols-2 gap-2">
-            <button @click="ctlCerts('pass')" class="btn btn-p text-xs" id="ctlCertPass"><i class="fa-solid fa-certificate ml-1"></i> <span x-text="ctl.session === 'mid' ? 'بيانات الدرجات' : 'شهادات النجاح'"></span></button>
-            <button @click="ctlCerts('honor')" class="btn bg-amber-500 text-white text-xs"><i class="fa-solid fa-trophy ml-1"></i> شهادات التفوق</button>
-            <button @click="ctlCerts('notice')" class="btn bg-rose-600 text-white text-xs"><i class="fa-solid fa-envelope ml-1"></i> إشعارات الراسبين</button>
-            <button @click="ctlCerts('result')" class="btn btn-s text-xs"><i class="fa-solid fa-layer-group ml-1"></i> الكل حسب النتيجة</button>
+            <button @click="ctlCerts('pass')" class="btn btn-p text-xs" id="ctlCertPass"><i class="fa-solid fa-certificate ml-1"></i> <span x-text="ctl.session === 'mid' ? 'بيانات الدرجات' : 'شهادات النجاح'"></span></button><button @click="toXlsx(() => ctlCerts('pass'))" class="btn btn-p text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
+            <button @click="ctlCerts('honor')" class="btn bg-amber-500 text-white text-xs"><i class="fa-solid fa-trophy ml-1"></i> شهادات التفوق</button><button @click="toXlsx(() => ctlCerts('honor'))" class="btn bg-amber-500 text-white text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel"></i> <span>Excel</span></button>
+            <button @click="ctlCerts('notice')" class="btn bg-rose-600 text-white text-xs"><i class="fa-solid fa-envelope ml-1"></i> إشعارات الراسبين</button><button @click="toXlsx(() => ctlCerts('notice'))" class="btn bg-rose-600 text-white text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel"></i> <span>Excel</span></button>
+            <button @click="ctlCerts('result')" class="btn btn-s text-xs"><i class="fa-solid fa-layer-group ml-1"></i> الكل حسب النتيجة</button><button @click="toXlsx(() => ctlCerts('result'))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           </div>
         </div>
         <div class="card p-3 space-y-2">
@@ -1092,7 +1093,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <template x-for="r in ctlCertRows.filter(r => !ctl.q.trim() || String(r.name).includes(ctl.q.trim()) || String(r.seat) === ctl.q.trim()).slice(0, 60)" :key="r.id">
               <div class="flex items-center gap-2 py-2">
                 <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="r.name"></p><p class="text-[11px] font-bold text-slate-500" x-text="'جلوس ' + (r.seat || '—') + ' — ' + r.className + ' — ' + (r.pct === null ? '' : r.pct + '% ') + r.status"></p></div>
-                <button @click="ctlCerts('result', [r])" class="chip" :class="r.status === ctlRes.okLabel ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'"><i class="fa-solid ml-1" :class="r.status === ctlRes.okLabel ? 'fa-award' : 'fa-envelope'"></i><span x-text="r.status === ctlRes.okLabel || ctl.session === 'mid' ? 'شهادة' : 'إشعار'"></span></button>
+                <button @click="ctlCerts('result', [r])" class="chip" :class="r.status === ctlRes.okLabel ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'"><i class="fa-solid ml-1" :class="r.status === ctlRes.okLabel ? 'fa-award' : 'fa-envelope'"></i><span x-text="r.status === ctlRes.okLabel || ctl.session === 'mid' ? 'شهادة' : 'إشعار'"></span></button><button @click="toXlsx(() => ctlCerts('result', [r]))" class="chip" :class="r.status === ctlRes.okLabel ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
               </div>
             </template>
             <p x-show="!ctlCertRows.length" class="text-xs text-slate-400 font-bold text-center py-3">لا توجد نتائج مكتملة بعد</p>
@@ -1135,7 +1136,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                   <tr class="bg-slate-100"><th class="p-1 text-right">الطالب</th><template x-for="c in (courseworkSheet?.cats || [])" :key="c"><th class="p-1" x-text="c + (gradeWeights && gradeWeights[c] ? ' ' + gradeWeights[c] + '%' : '')"></th></template><th class="p-1">النسبة</th></tr>
                   <template x-for="r in (courseworkSheet?.rows || [])" :key="r.s.ID"><tr class="border-b"><td class="p-1 text-right font-bold" x-text="r.s.Name"></td><template x-for="c in (courseworkSheet?.cats || [])" :key="c"><td class="p-1 tabular-nums" x-text="r.per[c] ? fmt(r.per[c].sc) + '/' + r.per[c].mx : '—'"></td></template><td class="p-1 font-black" x-text="r.pct === null ? '—' : r.pct + '%'"></td></tr></template>
                 </table></div>
-                <button @click="printCoursework()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة كشف أعمال السنة</button>
+                <button @click="printCoursework()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة كشف أعمال السنة</button><button @click="toXlsx(() => printCoursework())" class="w-full btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printCoursework"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
               </div>
             </template>
             <p class="text-[10px] font-bold text-slate-400">اختر "نوع التقييم" عند إنشاء أي امتحان (شهري، أعمال سنة، شفوي، واجبات، مواظبة وسلوك)، وحدد الأوزان من الإعدادات لتُحسب في الشهادات تلقائياً.</p>
@@ -1178,7 +1179,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                   <p class="text-xs font-black text-rose-600 mb-1" x-text="'طلاب يحتاجون متابعة (راسبون في مادة أو أكثر): ' + (analytics?.weak.length || 0)"></p>
                   <div class="flex flex-wrap gap-1"><template x-for="x in (analytics?.weak || []).slice(0, 30)" :key="x.s.ID"><button @click="openProfile(x.s)" class="chip bg-rose-50 text-rose-700" x-text="x.s.Name"></button></template></div>
                 </div>
-                <button @click="printAnalytics()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة التحليل</button>
+                <button @click="printAnalytics()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة التحليل</button><button @click="toXlsx(() => printAnalytics())" class="w-full btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printAnalytics"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
               </div>
             </template>
           </div>
@@ -1216,7 +1217,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             </div>
             <div class="flex gap-2 mt-2 justify-end">
               <button @click="openScores(x)" class="chip bg-indigo-600 text-white"><i class="fa-solid fa-pen-to-square ml-1"></i>رصد الدرجات</button>
-              <button @click="printExam(x)" class="chip bg-slate-100 text-slate-600"><i class="fa-solid fa-print"></i></button>
+              <button @click="printExam(x)" class="chip bg-slate-100 text-slate-600"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printExam(x))" class="chip bg-slate-100 text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printExam"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
               <button @click="openExamModal(x)" class="chip bg-slate-100 text-slate-600"><i class="fa-solid fa-gear"></i></button>
               <button x-show="isAdmin" @click="deleteExam(x)" class="chip bg-rose-50 text-rose-600"><i class="fa-solid fa-trash"></i></button>
             </div>
@@ -1238,8 +1239,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button @click="cardForm.style = 'simple'" :class="cardForm.style === 'simple' && 'on'"><i class="fa-solid fa-file-lines ml-1"></i>بسيطة (توفير حبر)</button>
         </div>
         <div class="flex gap-2">
-          <button @click="printCards(classStudents(cardForm.classId), cardForm.term)" class="flex-1 btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> شهادات الفصل كله</button>
-          <button @click="printClassResults()" class="flex-1 btn btn-s text-xs"><i class="fa-solid fa-list-ol ml-1"></i> نتيجة الفصل مرتبة</button>
+          <button @click="printCards(classStudents(cardForm.classId), cardForm.term)" class="flex-1 btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> شهادات الفصل كله</button><button @click="toXlsx(() => printCards(classStudents(cardForm.classId), cardForm.term))" class="flex-1 btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printCards"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
+          <button @click="printClassResults()" class="flex-1 btn btn-s text-xs"><i class="fa-solid fa-list-ol ml-1"></i> نتيجة الفصل مرتبة</button><button @click="toXlsx(() => printClassResults())" class="flex-1 btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printClassResults"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
         </div>
         <div class="border-t pt-2 space-y-2">
           <p class="text-xs font-black text-slate-500">شهادة طالب واحد</p>
@@ -1249,7 +1250,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <template x-for="s in cardList.slice(0, cardLimit)" :key="s.ID">
               <div class="flex items-center gap-2 py-2">
                 <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="s.Name"></p><p class="text-[11px] text-slate-500 font-bold" x-text="'#' + s.Code + ' — ' + className(s.Class_ID) + (reportCard(s, cardForm.term).max ? ' — ' + reportCard(s, cardForm.term).percent + '%' : ' — لا درجات')"></p></div>
-                <button @click="printCards([s], cardForm.term)" class="chip bg-amber-50 text-amber-700"><i class="fa-solid fa-award ml-1"></i>طباعة الشهادة</button>
+                <button @click="printCards([s], cardForm.term)" class="chip bg-amber-50 text-amber-700"><i class="fa-solid fa-award ml-1"></i>طباعة الشهادة</button><button @click="toXlsx(() => printCards([s], cardForm.term))" class="chip bg-amber-50 text-amber-700" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printCards"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
               </div>
             </template>
             <p x-show="!cardList.length" class="text-xs text-slate-400 font-bold text-center py-3">لا يوجد طالب بهذا الاسم</p>
@@ -1265,7 +1266,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <div class="card p-4 space-y-2">
         <div class="flex items-center justify-between">
           <p class="font-black text-sm">المصروفات الدراسية <span class="text-slate-400 text-xs" x-text="academicYear ? '— ' + academicYear : ''"></span></p>
-          <button @click="printFees()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة كشف</button>
+          <button @click="printFees()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة كشف</button><button @click="toXlsx(() => printFees())" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printFees"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
         </div>
         <div class="grid grid-cols-3 gap-2 text-center">
           <template x-for="st in ['سدد', 'لم يسدد', 'معفي']" :key="st">
@@ -1353,7 +1354,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 <div><p class="font-black" x-text="(studentById(p.Student_ID) || {}).Name || '؟'"></p><p class="text-[10px] text-slate-400 font-bold"><i x-show="p._pending" class="fa-regular fa-clock text-amber-500 ml-1" title="في انتظار الإرسال"></i><span x-text="p.Date + ' — ' + p.User + (p.Notes ? ' — ' + p.Notes : '')"></span></p></div>
                 <div class="flex items-center gap-1">
                   <span class="font-black text-emerald-600 tabular-nums" x-text="fmt(p.Amount)"></span>
-                  <button @click="printReceipt(p)" class="p-2 text-slate-400"><i class="fa-solid fa-print"></i></button>
+                  <button @click="printReceipt(p)" class="p-2 text-slate-400"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printReceipt(p))" class="p-2 text-slate-400" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printReceipt"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
                   <button x-show="isAdmin" @click="deletePayment(p)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
                 </div>
               </div>
@@ -1468,7 +1469,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                     <tr class="text-slate-400"><td>الفصل</td><td>النوع</td><td>العدد</td><td>بنين</td><td>بنات</td><td x-show="dist.done"></td></tr>
                     <template x-for="c in dist.plan.classes" :key="c.name">
                       <tr class="border-t"><td class="py-1.5 font-black" x-text="c.name + (c.created && !dist.done ? ' (جديد)' : '')"></td><td x-text="c.mode"></td><td x-text="c.total"></td><td x-text="c.boys"></td><td x-text="c.girls"></td>
-                        <td x-show="dist.done"><button @click="printRoster([c.id])" class="text-indigo-600" title="كشف الفصل"><i class="fa-solid fa-print"></i></button></td></tr>
+                        <td x-show="dist.done"><button @click="printRoster([c.id])" class="text-indigo-600" title="كشف الفصل"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printRoster([c.id]))" class="text-indigo-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printRoster"><i class="fa-solid fa-file-excel text-emerald-600"></i></button></td></tr>
                     </template>
                   </table>
                   <p x-show="dist.plan.extra && dist.plan.extra.length" class="text-[11px] font-bold text-amber-700" x-text="'فصول زائدة ستبقى فارغة (احذفها إن لم تعد تحتاجها): ' + (dist.plan.extra || []).join('، ')"></p>
@@ -1478,7 +1479,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 <button @click="previewDist()" :disabled="!distTotalClasses" class="flex-1 btn btn-s"><i class="fa-solid fa-eye ml-1"></i> معاينة</button>
                 <button @click="runDist()" :disabled="!dist.plan || dist.done" class="flex-1 btn btn-p disabled:opacity-40"><i class="fa-solid fa-shuffle ml-1"></i> تنفيذ التوزيع</button>
               </div>
-              <button x-show="distStats.classes" @click="printGradeRosters(dist.grade)" class="w-full btn btn-s text-xs"><i class="fa-solid fa-file-lines ml-1"></i> طباعة كشوف كل فصول الصف</button>
+              <button x-show="distStats.classes" @click="printGradeRosters(dist.grade)" class="w-full btn btn-s text-xs"><i class="fa-solid fa-file-lines ml-1"></i> طباعة كشوف كل فصول الصف</button><button x-show="distStats.classes"  class="w-full btn btn-s text-xs" @click="toXlsx(() => printGradeRosters(dist.grade))" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printGradeRosters"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
             </div>
           </template>
         </div>
@@ -1489,7 +1490,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <div class="flex-1"><p class="font-black text-sm" x-text="c.Name"></p><p class="text-[11px] text-slate-500 font-bold" x-text="[c.Grade, c.Room ? 'غرفة ' + c.Room : '', c.Homeroom_Teacher_ID ? 'رائد: ' + teacherName(c.Homeroom_Teacher_ID) : ''].filter(Boolean).join(' — ')"></p></div>
             <span x-show="c.Gender_Mode" class="chip" :class="c.Gender_Mode === 'بنات' ? 'bg-pink-50 text-pink-700' : (c.Gender_Mode === 'بنين' ? 'bg-sky-50 text-sky-700' : 'bg-slate-100 text-slate-600')" x-text="c.Gender_Mode"></span>
             <span class="chip bg-indigo-50 text-indigo-700" x-text="classStudents(c.ID).length + ' طالب'"></span>
-            <button @click="printRoster([c.ID])" class="p-2 text-slate-400" title="كشف الفصل"><i class="fa-solid fa-print"></i></button>
+            <button @click="printRoster([c.ID])" class="p-2 text-slate-400" title="كشف الفصل"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printRoster([c.ID]))" class="p-2 text-slate-400" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printRoster"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
             <button @click="openClassModal(c)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
             <button @click="deleteClass(c)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
           </div>
@@ -1869,7 +1870,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
           <div class="mt-2 divide-y">
             <template x-for="p in studentPayments(profileStudent.ID)" :key="p.ID">
-              <div class="flex justify-between items-center py-1 text-xs font-bold"><span x-text="p.Date"></span><span class="text-emerald-600" x-text="fmt(p.Amount)"></span><button @click="printReceipt(p)" class="text-slate-400"><i class="fa-solid fa-print"></i></button></div>
+              <div class="flex justify-between items-center py-1 text-xs font-bold"><span x-text="p.Date"></span><span class="text-emerald-600" x-text="fmt(p.Amount)"></span><button @click="printReceipt(p)" class="text-slate-400"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printReceipt(p))" class="text-slate-400" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printReceipt"><i class="fa-solid fa-file-excel text-emerald-600"></i></button></div>
             </template>
           </div>
         </div>
@@ -1878,12 +1879,12 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
         <div class="grid grid-cols-2 gap-2">
           <button x-show="isStaff && !isGovFees" @click="openPayModal(profileStudent)" class="btn bg-emerald-600 text-white text-xs"><i class="fa-solid fa-money-bill-wave ml-1"></i> تحصيل</button>
-          <button @click="printIdCards([profileStudent])" class="btn btn-s text-xs"><i class="fa-solid fa-id-card ml-1"></i> بطاقة الطالب</button>
+          <button @click="printIdCards([profileStudent])" class="btn btn-s text-xs"><i class="fa-solid fa-id-card ml-1"></i> بطاقة الطالب</button><button @click="toXlsx(() => printIdCards([profileStudent]))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printIdCards"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           <button x-show="isStaff" @click="openEnroll()" class="btn btn-s text-xs"><i class="fa-solid fa-file-signature ml-1"></i> إفادة قيد</button>
           <button x-show="isStaff && profileStudent.Status !== 'منقول'" @click="openTransfer()" class="btn btn-s text-xs"><i class="fa-solid fa-right-from-bracket ml-1"></i> نقل الطالب</button>
           <button x-show="isStaff && profileStudent.Status === 'منقول'" @click="undoTransfer()" class="btn btn-s text-xs"><i class="fa-solid fa-rotate-left ml-1"></i> إلغاء النقل</button>
-          <button x-show="isStaff" @click="printTransferFile(profileStudent)" class="btn btn-s text-xs"><i class="fa-solid fa-folder-open ml-1"></i> بيان حالة طالب</button>
-          <button @click="printCards([profileStudent], '')" class="btn btn-s text-xs"><i class="fa-solid fa-award ml-1"></i> طباعة الشهادة</button>
+          <button x-show="isStaff" @click="printTransferFile(profileStudent)" class="btn btn-s text-xs"><i class="fa-solid fa-folder-open ml-1"></i> بيان حالة طالب</button><button x-show="isStaff"  class="btn btn-s text-xs" @click="toXlsx(() => printTransferFile(profileStudent))" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printTransferFile"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
+          <button @click="printCards([profileStudent], '')" class="btn btn-s text-xs"><i class="fa-solid fa-award ml-1"></i> طباعة الشهادة</button><button @click="toXlsx(() => printCards([profileStudent], ''))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printCards"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           <button x-show="isStaff" @click="openStudentModal(profileStudent)" class="btn btn-s text-xs"><i class="fa-solid fa-pen ml-1"></i> تعديل</button>
           <button x-show="isAdmin" @click="deleteStudent(profileStudent)" class="btn bg-rose-50 text-rose-600 text-xs"><i class="fa-solid fa-trash ml-1"></i> حذف</button>
         </div>
@@ -2396,7 +2397,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   <div class="bg-white w-full max-w-sm rounded-[2rem] p-6 space-y-3">
     <h3 class="font-black text-lg">إفادة قيد</h3>
     <input type="text" x-model="enroll.to" placeholder="تُقدَّم إلى (اختياري) مثال: التأمينات / النادي" class="inp" @keydown.enter="printEnroll()">
-    <div class="flex gap-2"><button @click="enroll.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button><button @click="printEnroll()" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm">طباعة</button></div>
+    <div class="flex gap-2"><button @click="enroll.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button><button @click="printEnroll()" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm">طباعة</button><button @click="toXlsx(() => printEnroll())" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printEnroll"><i class="fa-solid fa-file-excel"></i> <span>Excel</span></button></div>
   </div>
 </div>
 

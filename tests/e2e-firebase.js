@@ -288,7 +288,7 @@ function del(url) {
     await page.fill('input[placeholder^="ابحث باسم الطالب"]', st.name);
     const rows = page.locator('div.py-2:has(button:has-text("طباعة الشهادة"))');
     assert(await rows.count() >= 1, 'search result');
-    const [pop] = await Promise.all([page.waitForEvent('popup'), rows.first().locator('button').click()]);
+    const [pop] = await Promise.all([page.waitForEvent('popup'), rows.first().locator("button:has-text(\"طباعة الشهادة\")").click()]);
     await pop.waitForLoadState();
     const html = await pop.content();
     assert(html.includes(st.name) && html.includes('شهادة نتيجة الطالب') && html.includes('الترتيب'), 'certificate content');
@@ -1063,13 +1063,13 @@ function del(url) {
     const res = await app(() => { const a = document.body._x_dataStack[0]; const c = a.classes.filter(x => x.Grade === 'الصف الأول'); return { un: a.unassignedCount, cls: c.map(x => [x.Name, x.Gender_Mode, a.classStudents(x.ID).length]) }; });
     assert(res.un === 0 && JSON.stringify(res.cls.slice(0, 2)) === JSON.stringify([['1/1', 'بنين', 24], ['1/2', 'بنات', 19]]), JSON.stringify(res));
     // الكشف الرسمي: رأس الكشف وبيانات المدرسة والعدد، والترتيب أبجدي
-    const html = await printed(() => page.click('#distPlan button >> nth=0'), 'f26-roster');
+    const html = await printed(() => page.click('#distPlan button:not([data-xlsx]) >> nth=0'), 'f26-roster');
     assert(html.includes('كشف بأسماء الطلاب حسب الفصل') && html.includes('1 / 1') && html.includes('عدد الطلبة (24) طالب') && html.includes('الصف الأول'), 'roster header');
     assert(html.includes('شئون الطلبة') && html.includes('مسئول المعلومات') && html.includes('صفحة: 1 من 1'), 'roster footer');
     const names = [...html.matchAll(/<td class="nm">([^<]+)<\/td>/g)].map(m => m[1]);
     assert(names.length === 24 && names[0] === 'احمد سعيد' && names[1] === 'ادم سعيد', names.slice(0, 3).join());
     // فصل البنات: البنات فقط، والجدول الثاني يبدأ بعد 30
-    const girlsHtml = await printed(() => page.click('#distPlan button >> nth=1'));
+    const girlsHtml = await printed(() => page.click('#distPlan button:not([data-xlsx]) >> nth=1'));
     assert(girlsHtml.includes('عدد الطلبة (19) طالب') && !girlsHtml.includes('احمد سعيد'), 'girls roster');
   });
 
@@ -1144,6 +1144,42 @@ function del(url) {
     assert(/لا يوجد طلاب مسجلون/.test(await D(() => document.body._x_dataStack[0].toast.message)) && await D(() => window.__prints) === 2, 'empty class warning');
     page.off('popup', onPop);
     await D(() => { window.SCHOOL_PRINT_MODE = ''; });
+  });
+
+  await step('تصدير Excel من كل طباعة: نفس الشكل والبيانات (الكشف الرسمي، الجدول، كشف الطلاب)', async () => {
+    const ExcelJS = require(path.join(LIBS || '', 'node_modules/exceljs'));
+    let popups = 0; const onPop = () => popups++; page.on('popup', onPop);
+    const n = await page.locator('[data-xlsx]').count();
+    const cls = await D(() => { const a = document.body._x_dataStack[0]; const c = a.classes.find(c => a.classStudents(c.ID).length >= 5); return { id: c.ID, name: c.Name, names: a.rosterList(c.ID).map(s => s.Name), n: a.classStudents(c.ID).length }; });
+    const grab = async (fn, arg) => {
+      const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), D(fn, arg)]);
+      if (SHOTS) await dl.saveAs(path.join(SHOTS, 'f38-' + (++grab.k) + '.xlsx'));
+      const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(await dl.path());
+      const ws = wb.worksheets[0]; const cells = [];
+      ws.eachRow(r => r.eachCell(c => { if (c.value != null && c.value !== '') cells.push({ v: String(c.value && c.value.richText ? c.value.richText.map(t => t.text).join('') : c.value), b: c.border && Object.keys(c.border).length > 0, f: c.fill && c.fill.fgColor }); }));
+      return { name: await D(() => document.body._x_dataStack[0].toast.message), ws, cells, text: cells.map(c => c.v).join('|') };
+    };
+    grab.k = 0;
+    // الكشف الرسمي لفصل
+    const r = await grab(id => document.body._x_dataStack[0].toXlsx(() => document.body._x_dataStack[0].printRoster([id])), cls.id);
+    assert(/كشف بأسماء الطلاب حسب الفصل\.xlsx/.test(r.name), r.name);
+    assert(r.ws.views[0] && r.ws.views[0].rightToLeft, 'rtl');
+    assert(r.text.includes('كشف بأسماء الطلاب') && cls.names.every(x => r.text.includes(x)) && r.text.includes('عدد الطلبة (' + cls.n + ')'), 'roster data');
+    const nameCell = r.cells.find(c => c.v === cls.names[0]);
+    assert(nameCell && nameCell.b, 'bordered table cell');
+    // لا بيانات زائدة: أسماء طلاب فصول أخرى غير موجودة
+    const other = await D(id => { const a = document.body._x_dataStack[0]; const c = a.classes.find(c => c.ID !== id && a.classStudents(c.ID).length); return c ? a.classStudents(c.ID).map(s => s.Name).filter(nm => !a.classStudents(id).some(s => s.Name === nm)) : []; }, cls.id);
+    assert(other.every(x => !r.text.includes(x)), 'only requested data');
+    // جدول حصص الفصل
+    const tt = await grab(() => { const a = document.body._x_dataStack[0]; return a.toXlsx(() => a.printTT('allClasses')); });
+    assert(tt.cells.length > 10 && tt.cells.some(c => c.f) && tt.cells.some(c => c.v.includes('\n')), 'timetable sheet ' + tt.cells.length);
+    // الزر في الواجهة نفسه (قائمة الطلاب) وبدون فتح نافذة طباعة
+    await D(() => { document.body._x_dataStack[0].currentTab = 'students'; });
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.locator('[data-xlsx="printStudentList"]:visible').first().click()]);
+    assert(!!(await dl.path()) && popups === 0, 'ui button ' + popups);
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'f38-xlsx-buttons.png') });
+    page.off('popup', onPop);
+    console.log('   أزرار Excel: ' + n + ' — خلايا الكشف: ' + r.cells.length + ' — الجدول: ' + tt.cells.length);
   });
 
   if (errors.length) { console.log('JS errors:\n' + errors.join('\n')); process.exitCode = 1; }

@@ -138,6 +138,8 @@ const printMode = () => window.SCHOOL_PRINT_MODE || (/Android|iPhone|iPad|iPod|M
 const fontsReady = () => (document.fonts && document.fonts.ready ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]) : Promise.resolve());
 function openPrint(title, head, body) {
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // زر Excel: نفس ورقة الطباعة تتحول لشيت بنفس التصميم بدل الطباعة
+  if (window.__printTarget === 'xlsx') { window.__printTarget = ''; window.__xlsxJob = printToXlsx(title, head, body); return true; }
   if (printMode() === 'popup') {
     const w = window.open('', '_blank');
     if (w) {
@@ -1694,6 +1696,22 @@ function schoolApp() {
     },
 
     /* ================= الطباعة ================= */
+    /** تصدير أي ورقة طباعة إلى Excel بنفس تصميمها وبياناتها: fn هي دالة الطباعة نفسها */
+    async toXlsx(fn) {
+      if (this.xlsxBusy) return;
+      this.xlsxBusy = true;
+      window.__printTarget = 'xlsx'; window.__xlsxJob = null;
+      try {
+        await fn();
+        const job = window.__xlsxJob;
+        if (!job) return;   // لم تُنشأ ورقة (مثلاً لا توجد بيانات — الرسالة ظهرت من دالة الطباعة)
+        const out = await job;
+        this.saveBlob(out.blob, out.name);
+        this.notify('تم تنزيل ' + out.name);
+      } catch (e) {
+        this.notify((e && e.message) || 'تعذر التصدير إلى Excel', 'error');
+      } finally { window.__printTarget = ''; window.__xlsxJob = null; this.xlsxBusy = false; }
+    },
     printHtml(title, body, landscape) {
       openPrint(title, `<style>@page{size:${landscape ? 'A4 landscape' : 'A4'};margin:12mm}body{font-family:Tahoma,Arial,sans-serif;color:#111;margin:0}h2,h3{margin:4px 0;text-align:center}
         table{width:100%;border-collapse:collapse;margin-top:10px;font-size:12px}td,th{border:1px solid #888;padding:5px;text-align:center}th{background:#eef2ff}
