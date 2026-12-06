@@ -1182,6 +1182,35 @@ function del(url) {
     console.log('   أزرار Excel: ' + n + ' — خلايا الكشف: ' + r.cells.length + ' — الجدول: ' + tt.cells.length);
   });
 
+  await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    const states = [['home'], ['students'], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }],
+      ['finance', { finView: 'collect' }], ['finance', { finView: 'plans' }], ['finance', { finView: 'expenses' }], ['grades'], ['admin']];
+    const ctlViews = ['dash', 'exams', 'seats', 'entry', 'result', 'fail', 'certs', 'reports', 'analysis', 'cards'];
+    const bad = [];
+    const check = async label => {
+      await page.waitForTimeout(250);
+      const r = await D(() => {
+        const W = document.documentElement.clientWidth, sw = document.documentElement.scrollWidth;
+        if (sw <= W + 1) return null;
+        const off = [...document.querySelectorAll('body *')].filter(e => { if (!e.offsetParent && getComputedStyle(e).position !== 'fixed') return false; const b = e.getBoundingClientRect(); return b.width && (b.left < -1 || b.right > W + 1) && !e.closest('[style*="-30000px"],.overflow-x-auto,.overflow-auto,#printHost'); })
+          .filter((e, i, a) => !a.some(p => p !== e && p.contains(e))).slice(0, 3).map(e => e.tagName + '.' + String(e.className).slice(0, 50) + ' «' + (e.textContent || '').trim().slice(0, 30) + '»');
+        return { sw, W, off };
+      });
+      if (r) bad.push(label + ' ' + JSON.stringify(r));
+    };
+    for (const [tab, extra] of states) {
+      await D(([t, x]) => { const a = document.body._x_dataStack[0]; a.currentTab = t; Object.assign(a, x || {}); window.scrollTo(0, 0); }, [tab, extra]);
+      await check(tab + (extra ? ':' + Object.values(extra)[0] : ''));
+    }
+    for (const v of ctlViews) {
+      const ok = await D(v => { const a = document.body._x_dataStack[0]; if (!a.ctl) return false; a.currentTab = 'grades'; a.ctl.view = v; return true; }, v);
+      if (ok) await check('ctl:' + v);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert(!bad.length, bad.join('\n'));
+  });
+
   if (errors.length) { console.log('JS errors:\n' + errors.join('\n')); process.exitCode = 1; }
   else console.log('no JS errors');
   await browser.close();

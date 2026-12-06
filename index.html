@@ -421,7 +421,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <div class="card p-2"><p class="text-[10px] font-black text-slate-400">خروج بإذن</p><p class="font-black text-teal-600" x-text="attCounts.permitted"></p></div>
         </div>
 
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2">
           <button @click="markAll('')" class="chip bg-emerald-50 text-emerald-700">الكل حاضر</button>
           <button @click="markAll('غ')" class="chip bg-rose-50 text-rose-700">الكل غائب</button>
           <button x-show="attForm.kind === 'طلاب'" @click="openScan()" class="chip bg-indigo-50 text-indigo-700"><i class="fa-solid fa-qrcode ml-1"></i>مسح البطاقات</button>
@@ -1485,9 +1485,9 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         </div>
         <button @click="openClassModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> فصل جديد</button>
         <template x-for="c in classes" :key="c.ID">
-          <div class="card p-3 flex items-center gap-3">
+          <div class="card p-3 flex flex-wrap items-center gap-x-2 gap-y-1">
             <div class="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center"><i class="fa-solid fa-door-open"></i></div>
-            <div class="flex-1"><p class="font-black text-sm" x-text="c.Name"></p><p class="text-[11px] text-slate-500 font-bold" x-text="[c.Grade, c.Room ? 'غرفة ' + c.Room : '', c.Homeroom_Teacher_ID ? 'رائد: ' + teacherName(c.Homeroom_Teacher_ID) : ''].filter(Boolean).join(' — ')"></p></div>
+            <div class="flex-1 min-w-[9rem]"><p class="font-black text-sm" x-text="c.Name"></p><p class="text-[11px] text-slate-500 font-bold" x-text="[c.Grade, c.Room ? 'غرفة ' + c.Room : '', c.Homeroom_Teacher_ID ? 'رائد: ' + teacherName(c.Homeroom_Teacher_ID) : ''].filter(Boolean).join(' — ')"></p></div>
             <span x-show="c.Gender_Mode" class="chip" :class="c.Gender_Mode === 'بنات' ? 'bg-pink-50 text-pink-700' : (c.Gender_Mode === 'بنين' ? 'bg-sky-50 text-sky-700' : 'bg-slate-100 text-slate-600')" x-text="c.Gender_Mode"></span>
             <span class="chip bg-indigo-50 text-indigo-700" x-text="classStudents(c.ID).length + ' طالب'"></span>
             <button @click="printRoster([c.ID])" class="p-2 text-slate-400" title="كشف الفصل"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printRoster([c.ID]))" class="p-2 text-slate-400" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printRoster"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
