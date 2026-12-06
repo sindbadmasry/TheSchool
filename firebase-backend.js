@@ -204,6 +204,21 @@
       return plan;
     }
 
+    /**
+     * دمج ثلاثي للصف: الجهاز يرسل الصف كاملاً من نسخته المحلية، وقد تكون قديمة (جهاز آخر عدّل بعدها).
+     * نأخذ صف الخادم الحالي ونطبق عليه فقط الحقول التي غيّرها هذا الجهاز فعلاً (مقارنة بما كان عنده قبل العملية)،
+     * فلا تمسح نسخة قديمة تعديلات جهاز آخر (مثل نصاب معلم عدّله المدير من جهاز آخر).
+     */
+    function mergeRow(server, base, mine) {
+      if (!server || !base) return mine;
+      const out = Object.assign({}, server);
+      const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+      new Set(Object.keys(mine).concat(Object.keys(base))).forEach(k => {
+        if (!same(mine[k], base[k])) { if (mine[k] === undefined) delete out[k]; else out[k] = mine[k]; }
+      });
+      return out;
+    }
+
     async function commit(plan, ctx) {
       const names = Object.keys(plan);
       const reqRef = ctx.requestId ? db.collection('requests').doc(auth.currentUser.uid + '_' + ctx.requestId) : null;
@@ -225,6 +240,7 @@
         const before = fullVersions(meta.versions);
         const versions = Object.assign({}, meta.versions || {});
         let dupRow = false;
+        const merged = {};
         refs.forEach((x, i) => {
           const p = plan[x.n];
           if (p.list) { tx.set(x.ref, { v: counter, m: '9999', list: p.list }); return; }
@@ -234,14 +250,15 @@
           Object.keys(b.set).forEach(id => {
             // الإيصالات والمصروفات برقم من الجهاز: لو موجودة لا نكررها
             if ((x.n === 'FeePayments' || x.n === 'Expenses') && rows[id] && !ctx.base[x.n][id]) { dupRow = true; return; }
-            rows[id] = b.set[id];
+            const v = mergeRow(rows[id], ctx.base[x.n] && ctx.base[x.n][id], b.set[id]);
+            rows[id] = v; merged[x.n + '\u0000' + id] = v;
           });
           tx.set(x.ref, { v: counter, m: bucketMonth(x.n, x.bid), rows });
         });
         names.forEach(n => { versions[n] = counter; });
         tx.update(metaRef, { counter, versions });
         if (reqRef) tx.set(reqRef, { at: new Date().toISOString(), action: ctx.action, result: ctx.small || {} });
-        return { counter, before, dupRow };
+        return { counter, before, dupRow, merged };
       });
     }
 
@@ -262,7 +279,8 @@
       if (c.duplicate) return Object.assign({ success: true, duplicate: true, changes: {} }, c.result);
       const changes = {}, versions = {};
       Object.keys(plan).forEach(n => {
-        changes[n] = plan[n].list ? { full: plan[n].list } : { rows: plan[n].rows, deleted: plan[n].deleted };
+        const key = core.KEY_COLS[n] || 'ID';
+        changes[n] = plan[n].list ? { full: plan[n].list } : { rows: plan[n].rows.map(r => c.merged[n + '\u0000' + String(r[key])] || r), deleted: plan[n].deleted };
         // نعتمد الإصدار الجديد فقط لو كانت نسخة الجهاز محدثة؛ وإلا تجلب المزامنة القادمة ما فاته
         if (ctx.versions && String(ctx.versions[n]) === String(c.before[n])) versions[n] = c.counter;
       });

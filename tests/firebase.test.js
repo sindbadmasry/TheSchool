@@ -111,6 +111,30 @@ async function main() {
     assert(/^0/.test(st.Guardian_Phone));
   });
 
+  await step('جهاز بنسخة قديمة لا يمسح تعديلات جهاز آخر (دمج الحقول المعدلة فقط)', async () => {
+    const B = client();
+    ok(await B.call('login', { username: 'admin', password: 'secret1' }));
+    await B.sync();
+    const t = A.data.Teachers[0], s0 = A.data.Students[0];
+    // A يعدّل نصاب المعلم وهاتف ولي الأمر
+    ok(await A.run('saveTeacher', Object.assign({}, t, { Quota: 20 })));
+    ok(await A.run('saveStudent', Object.assign({}, s0, { Guardian_Phone: '01111111111' })));
+    // B (لم يتزامن) يعدّل حقولاً أخرى في نفس الصفوف من نسخته القديمة
+    const tb = B.data.Teachers.find(x => x.ID === t.ID), sb = B.data.Students.find(x => x.ID === s0.ID);
+    assert.strictEqual(tb.Quota, '', 'B is stale');
+    const wb = ok(await B.run('saveTeacher', Object.assign({}, tb, { Phone: '01299999999' })));
+    assert.strictEqual(wb.changes.Teachers.rows[0].Quota, 20, 'B gets the merged row back');
+    ok(await B.run('saveStudent', Object.assign({}, sb, { Notes: 'ملاحظة' })));
+    await A.sync();
+    const ta = A.data.Teachers.find(x => x.ID === t.ID), sa = A.data.Students.find(x => x.ID === s0.ID);
+    assert.strictEqual(ta.Quota, 20); assert.strictEqual(ta.Phone, '01299999999');
+    assert.strictEqual(sa.Guardian_Phone, '01111111111'); assert.strictEqual(sa.Notes, 'ملاحظة');
+    // وتعديل نفس الحقل: آخر حفظ هو المعتمد
+    ok(await B.run('saveTeacher', Object.assign({}, B.data.Teachers.find(x => x.ID === t.ID), { Quota: 18 })));
+    await A.sync();
+    assert.strictEqual(A.data.Teachers.find(x => x.ID === t.ID).Quota, 18);
+  });
+
   await step('الحفظ يرجع ما تغيّر فقط + المزامنة التفاضلية', async () => {
     const before = await A.sync();
     assert.strictEqual(Object.keys(before.data).length, 0, 'nothing changed');
