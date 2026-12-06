@@ -178,6 +178,24 @@ function openPrint(title, head, body) {
 const EMPTY_DATA = () => ({ Classes: [], Subjects: [], Teachers: [], Students: [], Assignments: [], Timetable: [], Attendance: [], Exams: [], FeePlans: [], FeePayments: [], Expenses: [], Users: [], Settings: [], Substitutes: [], Warnings: [], Duties: [], Control: [] });
 /** حالات الطالب غير النشط */
 const INACTIVE = { 'منقول': 1, 'متخرج': 1 };
+/**
+ * ذاكرة نتائج مرتبطة بنسخة الجدول: جداول البيانات تُستبدل كاملة عند أي تعديل (لا تُعدَّل في مكانها)،
+ * فالفهرس/الترتيب يُحسب مرة لكل نسخة بدل كل استدعاء. deps = جداول إضافية يعتمد عليها الناتج.
+ */
+const MEMO_ = new WeakMap();
+const rawOf_ = a => (window.Alpine && Alpine.raw ? Alpine.raw(a) : a);
+function memo_(arr, key, fn, deps) {
+  const raw = rawOf_(arr);
+  if (!raw || typeof raw !== 'object') return fn();
+  let m = MEMO_.get(raw);
+  if (!m) MEMO_.set(raw, m = new Map());
+  const d = deps ? deps.map(rawOf_) : null, hit = m.get(key);
+  if (hit && (!d || (hit.d.length === d.length && hit.d.every((x, i) => x === d[i])))) return hit.v;
+  const v = fn();
+  m.set(key, { v, d: d || [] });
+  return v;
+}
+const AR_COLLATOR_ = new Intl.Collator('ar');
 
 /* ---- ذاكرة محلية على الجهاز (IndexedDB): التطبيق يفتح فوراً بآخر بيانات ثم يحدّث في الخلفية ---- */
 const idb = {
@@ -343,7 +361,7 @@ function schoolApp() {
     confirmAction(message, fn) { this.confirmBox = { show: true, message, fn }; },
     runConfirm() { const fn = this.confirmBox.fn; this.confirmBox.show = false; if (fn) fn(); },
     escape(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); },
-    byName(a, b) { return String(a.Name).localeCompare(String(b.Name), 'ar'); },
+    byName(a, b) { return AR_COLLATOR_.compare(String(a.Name), String(b.Name)); },
     waLink(phone, text) {
       let p = String(phone || '').replace(/[^\d+]/g, '');
       if (!p) return '';
@@ -741,18 +759,23 @@ function schoolApp() {
     get terms() { return String(this.setting('Terms', 'الترم الأول,الترم الثاني')).split(/[,،]/).map(s => s.trim()).filter(Boolean); },
     get todayDayIndex() { return this.days.indexOf(JS_DAY_NAMES[new Date().getDay()]); },
 
-    get classes() { return this.data.Classes.slice().sort((a, b) => String(a.Grade + a.Name).localeCompare(String(b.Grade + b.Name), 'ar')); },
-    get subjects() { return this.data.Subjects.slice().sort(this.byName); },
-    get teachers() { return this.data.Teachers.slice().sort(this.byName); },
+    get classes() { const C = this.data.Classes; return memo_(C, 'sorted', () => C.slice().sort((a, b) => AR_COLLATOR_.compare(String(a.Grade + a.Name), String(b.Grade + b.Name)))); },
+    get subjects() { const S = this.data.Subjects; return memo_(S, 'sorted', () => S.slice().sort(this.byName)); },
+    get teachers() { const T = this.data.Teachers; return memo_(T, 'sorted', () => T.slice().sort(this.byName)); },
     get grades() {
-      const all = this.data.Classes.map(c => c.Grade).concat(this.data.Students.filter(s => !s.Class_ID).map(s => s.Grade));
-      return [...new Set(all.filter(Boolean))].sort((a, b) => (gradeRank(a) || 99) - (gradeRank(b) || 99) || String(a).localeCompare(String(b), 'ar'));
+      const C = this.data.Classes, S = this.data.Students;
+      return memo_(C, 'grades', () => {
+        const all = C.map(c => c.Grade).concat(S.filter(s => !s.Class_ID).map(s => s.Grade));
+        return [...new Set(all.filter(Boolean))].sort((a, b) => (gradeRank(a) || 99) - (gradeRank(b) || 99) || AR_COLLATOR_.compare(String(a), String(b)));
+      }, [S]);
     },
+    /** فهرس ID ← صف لجدول (يُبنى مرة لكل نسخة من الجدول) */
+    byId_(arr, id) { return memo_(arr, 'byId', () => { const m = new Map(); arr.forEach(r => { const k = String(r.ID); if (!m.has(k)) m.set(k, r); }); return m; }).get(String(id)); },
     /** صف الطالب: صف فصله، وإلا الصف المسجل له (طالب لم يوزع على فصل بعد) */
     studentGrade(s) { const c = s && s.Class_ID ? this.classById(s.Class_ID) : null; return (c && c.Grade) || (s && s.Grade) || ''; },
-    classById(id) { return this.data.Classes.find(c => String(c.ID) === String(id)); },
+    classById(id) { return this.byId_(this.data.Classes, id); },
     className(id) { const c = this.classById(id); return c ? c.Name : (id ? '؟' : '-'); },
-    subjectById(id) { return this.data.Subjects.find(s => String(s.ID) === String(id)); },
+    subjectById(id) { return this.byId_(this.data.Subjects, id); },
     subjectName(id) { const s = this.subjectById(id); return s ? s.Name : '؟'; },
     subjectColor(id) { const s = this.subjectById(id); if (s && s.Color) return s.Color; const i = this.data.Subjects.indexOf(s); return SUBJECT_COLORS[(i < 0 ? 0 : i) % SUBJECT_COLORS.length]; },
     /** التخصصات مفصولة بفاصلة: المعلم قد يدرّس أكثر من مادة */
@@ -772,15 +795,31 @@ function schoolApp() {
       const rest = this.teachers.filter(t => !this.hasSpec(t, sub.Name));
       return spec.length ? [{ label: 'متخصصون في ' + sub.Name, list: spec }, { label: 'معلمون آخرون', list: rest }] : [{ label: '', list: this.teachers }];
     },
-    teacherById(id) { return this.data.Teachers.find(t => String(t.ID) === String(id)); },
+    teacherById(id) { return this.byId_(this.data.Teachers, id); },
     teacherName(id) { const t = this.teacherById(id); return t ? t.Name : (id ? '؟' : '-'); },
-    studentById(id) { return this.data.Students.find(s => String(s.ID) === String(id)); },
+    studentById(id) { return this.byId_(this.data.Students, id); },
+    /** طلاب الفصل مرتبين بالاسم (نسخة جديدة في كل استدعاء حتى لا يغيّر أحد الترتيب المحفوظ) */
     classStudents(classId, all) {
-      return this.data.Students.filter(s => String(s.Class_ID) === String(classId) && (all || !INACTIVE[s.Status])).sort(this.byName);
+      const S = this.data.Students;
+      const g = memo_(S, all ? 'byClassAll' : 'byClass', () => {
+        const m = new Map();
+        S.forEach(s => { if (!all && INACTIVE[s.Status]) return; const k = String(s.Class_ID); if (!m.has(k)) m.set(k, []); m.get(k).push(s); });
+        m.forEach(l => l.sort(this.byName));
+        return m;
+      });
+      return (g.get(String(classId)) || []).slice();
     },
-    get activeStudents() { return this.data.Students.filter(s => !INACTIVE[s.Status]); },
-    teacherLoad(id) { return this.data.Assignments.filter(a => String(a.Teacher_ID) === String(id)).reduce((s, a) => s + this.num(a.Periods), 0); },
-    classLoad(id) { return this.data.Assignments.filter(a => String(a.Class_ID) === String(id)).reduce((s, a) => s + this.num(a.Periods), 0); },
+    get activeStudents() { const S = this.data.Students; return memo_(S, 'active', () => S.filter(s => !INACTIVE[s.Status])).slice(); },
+    loads_() {
+      const A = this.data.Assignments;
+      return memo_(A, 'loads', () => {
+        const t = {}, c = {};
+        A.forEach(a => { const n = this.num(a.Periods); t[a.Teacher_ID] = (t[a.Teacher_ID] || 0) + n; c[a.Class_ID] = (c[a.Class_ID] || 0) + n; });
+        return { t, c };
+      });
+    },
+    teacherLoad(id) { return this.loads_().t[String(id)] || 0; },
+    classLoad(id) { return this.loads_().c[String(id)] || 0; },
     get totalSlots() { return this.days.length * this.periodsPerDay; },
 
     /* ================= الرئيسية ================= */

@@ -50,7 +50,8 @@ const r1 = v => Math.round(v * 10) / 10;
 function controlTools() {
   return {
     ctl: { view: 'dash', session: 'mid', grade: '', q: '', sort: 'seat', cls: '', subject: '', busy: '', limit: 120, topN: 10, failSub: '', certStyle: 'gold', upload: null },
-    ctlSetup: null,
+    // فارغ بدل null: عناصر القسم قد تُقيَّم لحظة إغلاقه
+    ctlSetup: { empty: true, grade: '', session: '', list: [], combine: false },
     seatF: { start: '', size: 20, committeeStart: '', gender: 'mixed', order: 'name' },
     entry: { key: '', map: {}, base: {} },
     rooms: {},
@@ -71,7 +72,7 @@ function controlTools() {
     get cg() { return this.grades.includes(this.ctl.grade) ? this.ctl.grade : (this.grades[0] || ''); },
     ctlSetGrade(g) { this.ctl.grade = g; this.ctlReset(); },
     ctlSetSession(s) { this.ctl.session = s; this.ctlReset(); },
-    ctlReset() { this.ctlSetup = null; this.entry = { key: '', map: {}, base: {} }; this.ctl.upload = null; this.ctl.limit = 120; this.ctl.subject = ''; this.ctlSeatDefaults(); if (this.ctl.view === 'entry') this.ctlEntryOpen(); if (this.ctl.view === 'setup') this.ctlSetupOpen(); },
+    ctlReset() { this.ctlSetup = { empty: true, grade: '', session: '', list: [], combine: false }; this.entry = { key: '', map: {}, base: {} }; this.ctl.upload = null; this.ctl.limit = 120; this.ctl.subject = ''; this.ctlSeatDefaults(); if (this.ctl.view === 'entry') this.ctlEntryOpen(); if (this.ctl.view === 'setup') this.ctlSetupOpen(); },
     openCtl(view) {
       if (this.currentTab !== 'grades') this.goTab('grades');
       this.ctlGo(view || (this.isStaff ? 'dash' : 'exams'));
