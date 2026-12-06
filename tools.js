@@ -693,7 +693,7 @@ function schoolTools() {
         }
       });
       const css = `<style>@page{size:A4;margin:8mm 9mm}
-        .rp{height:279mm;display:flex;flex-direction:column;page-break-after:always;font-family:Arial,Tahoma,sans-serif;color:#000;box-sizing:border-box}.rp:last-child{page-break-after:auto}
+        .rp{height:261mm;display:flex;break-inside:avoid;flex-direction:column;page-break-after:always;font-family:Arial,Tahoma,sans-serif;color:#000;box-sizing:border-box}.rp:last-child{page-break-after:auto}
         .rh{display:flex;justify-content:space-between;align-items:center;gap:6mm}
         .org{display:flex;flex-direction:column;font-size:12px;line-height:1.5;text-align:right}.org b{font-size:13px}
         .ttl{background:#d9d9d9;border-radius:10px;padding:3mm 6mm;font-size:19px;font-weight:900;white-space:nowrap}
@@ -701,10 +701,10 @@ function schoolTools() {
         .info{border:3px double #000;padding:1mm 2mm;margin:0 18mm 3mm}.info table{width:100%;border-collapse:collapse;margin:0;font-size:14px}
         .info td{border:0;border-bottom:1px solid #000;padding:1.4mm 2mm;text-align:right}.info tr:last-child td{border-bottom:0}.info td.k{font-weight:900;width:16%;font-size:15px}.info td.g{text-align:center;font-weight:bold}
         .cols{display:flex;gap:5mm;align-items:flex-start}.cols>*{flex:1}
-        .rt{border-collapse:collapse;margin:0;font-size:12.5px;width:100%}.rt th,.rt td{border:1px solid #000;padding:0 1.5mm;height:5.9mm;text-align:center}
+        .rt{border-collapse:collapse;margin:0;font-size:12.5px;width:100%}.rt th,.rt td{border:1px solid #000;padding:0 1.5mm;height:5.45mm;text-align:center}
         .rt th{background:#fff;font-weight:900}.rt .n{width:8mm}.rt .c{width:24mm;font-weight:bold;letter-spacing:.3px}.rt td.nm{text-align:right;font-weight:bold;white-space:nowrap;overflow:hidden}
         .rf{margin-top:auto;font-size:12px;font-weight:bold}.rf .l1{display:flex;justify-content:space-between;gap:4mm;align-items:baseline}.rf .l1 span:first-child{font-size:13px}
-        .sg{display:flex;justify-content:space-between;margin-top:2mm;padding:0 4mm}.sg div{display:flex;flex-direction:column;align-items:center;gap:7mm;width:30%}.sg i{display:block;width:100%;border-bottom:1.5px dotted #000}.sg .pr{margin-top:6mm}</style>`;
+        .sg{display:flex;justify-content:space-between;margin-top:2mm;padding:0 4mm}.sg div{display:flex;flex-direction:column;align-items:center;gap:6mm;width:30%}.sg i{display:block;width:100%;border-bottom:1.5px dotted #000}.sg .pr{margin-top:4mm}</style>`;
       this.printHtml('كشف بأسماء الطلاب حسب الفصل', css + pages.join(''));
     },
     printGradeRosters(grade) { this.printRoster(this.classes.filter(c => c.Grade === grade).map(c => c.ID)); },
