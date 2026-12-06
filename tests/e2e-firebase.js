@@ -1182,6 +1182,44 @@ function del(url) {
     console.log('   أزرار Excel: ' + n + ' — خلايا الكشف: ' + r.cells.length + ' — الجدول: ' + tt.cells.length);
   });
 
+  await step('أولوية الخطة / أولوية النصاب: الاختيار، المنع أو التنبيه، واختيار المعلمين في الخطة الافتراضية', async () => {
+    const A_ = () => document.body._x_dataStack[0];
+    await D(() => { const a = document.body._x_dataStack[0]; a.currentTab = 'timetable'; a.ttView = 'quota'; });
+    await page.waitForSelector('[data-quota-priority]:visible');
+    assert(await D(() => !document.body._x_dataStack[0].quotaFirst), 'default plan-first');
+    // معلم نصابه = حصصه الحالية
+    const t = await D(() => { const a = document.body._x_dataStack[0]; const t = a.teachers.find(x => a.teacherLoad(x.ID) >= 4); return { id: t.ID, name: t.Name, load: a.teacherLoad(t.ID) }; });
+    await D(async t => { const a = document.body._x_dataStack[0]; await a.run('saveTeacher', Object.assign({}, a.teacherById(t.id), { Unavailable: a.teacherById(t.id)._unav, Quota: t.load })); }, t);
+    await idle();
+    const cls = await D(() => { const a = document.body._x_dataStack[0]; return a.classes[0].ID; });
+    const sub = await D(c => { const a = document.body._x_dataStack[0]; const s = a.subjects.find(s => !a.classAssignments(c).some(x => x.Subject_ID === s.ID)); return s ? s.ID : null; }, cls);
+    let subId = sub;
+    if (!subId) { await D(() => document.body._x_dataStack[0].run('saveSubject', { Name: 'مادة اختبار النصاب' })); await idle(); subId = await D(() => document.body._x_dataStack[0].subjects.find(s => s.Name === 'مادة اختبار النصاب').ID); }
+    const n0 = await D(() => document.body._x_dataStack[0].data.Assignments.length);
+    // أولوية النصاب: الحفظ ممنوع برسالة
+    await page.locator('[data-quota-priority]:visible button', { hasText: 'النصاب' }).click();
+    await page.waitForFunction(() => document.body._x_dataStack[0].quotaFirst, null, { timeout: 10000 }); await idle();
+    await D(([c, s, t]) => { const a = document.body._x_dataStack[0]; a.asgForm = { Class_ID: c, Subject_ID: s, Teacher_ID: t, Periods: 2, Max_Per_Day: 0, Notes: '' }; return a.saveAsg(); }, [cls, subId, t.id]);
+    assert(/لا يكفي/.test(await D(() => document.body._x_dataStack[0].toast.message)), 'blocked msg');
+    assert(await D(() => document.body._x_dataStack[0].data.Assignments.length) === n0, 'not saved');
+    // الخطة الافتراضية: لا معلم يتجاوز نصابه في المعاينة
+    const pv = await D(() => { const a = document.body._x_dataStack[0]; a.openTpl(); a.tplToggleAll(true); const p = a.tplPreview; const add = {}; p.rows.filter(r => r.teacher).forEach(r => { add[r.teacher] = (add[r.teacher] || 0) + r.periods - r.old; }); const bad = a.teachers.filter(x => a.teacherQuota(x) && add[x.ID] > 0 && a.teacherLoad(x.ID) + add[x.ID] > a.teacherQuota(x)).map(x => x.Name); a.tpl.show = false; return { bad, over: p.over.length, miss: p.quotaMiss.length, rows: p.rows.length }; });
+    assert(pv.rows > 0 && !pv.bad.length, JSON.stringify(pv));
+    // أولوية الخطة: تنبيه وتأكيد ثم يُحفظ
+    await page.locator('[data-quota-priority]:visible button', { hasText: 'الخطة' }).click();
+    await page.waitForFunction(() => !document.body._x_dataStack[0].quotaFirst, null, { timeout: 10000 }); await idle();
+    await D(([c, s, t]) => { const a = document.body._x_dataStack[0]; a.asgForm = { Class_ID: c, Subject_ID: s, Teacher_ID: t, Periods: 2, Max_Per_Day: 0, Notes: '' }; a.saveAsg(); }, [cls, subId, t.id]);
+    await page.waitForSelector('.fixed:visible:has-text("حفظ على أي حال")');
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'f39-quota-confirm.png') });
+    await page.click('.fixed:visible button:text-is("تأكيد")');
+    await idle();
+    assert(await D(() => document.body._x_dataStack[0].data.Assignments.length) === n0 + 1, 'saved over quota after confirm');
+    const st = await D(id => document.body._x_dataStack[0].quotaRows.find(r => r.t.ID === id).state, t.id);
+    assert(st === 'زيادة', st);
+    await D(() => { const a = document.body._x_dataStack[0]; a.ttView = 'quota'; });
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'f40-quota-priority.png') });
+  });
+
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
     await page.setViewportSize({ width: 360, height: 780 });
     const states = [['home'], ['students'], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }],

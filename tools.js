@@ -854,8 +854,9 @@ function schoolTools() {
     },
     /** المعاينة: لكل فصل مختار بنود الخطة، والمعلم المقترح، والفرق مع خطته الحالية */
     get tplPreview() {
-      const load = {}, out = { rows: [], classes: [], subjects: [], missingTeacher: {}, others: [], totals: { add: 0, update: 0, same: 0, skip: 0, newSubs: 0 } };
-      this.teachers.forEach(t => { load[t.ID] = this.teacherLoad(t.ID); });
+      const load = {}, quota = {}, qFirst = this.quotaFirst;
+      const out = { rows: [], classes: [], subjects: [], missingTeacher: {}, others: [], quotaMiss: [], over: [], totals: { add: 0, update: 0, same: 0, skip: 0, newSubs: 0 } };
+      this.teachers.forEach(t => { load[t.ID] = this.teacherLoad(t.ID); quota[t.ID] = this.teacherQuota(t); });
       const subs = {};
       this.tplClasses.filter(c => this.tpl.classes[c.ID]).forEach(c => {
         const g = this.tplGroupOf(c), cur = this.classAssignments(c.ID);
@@ -870,15 +871,25 @@ function schoolTools() {
           if (!subs[key]) subs[key] = { key, name, exists: !!sub, color: TPL_COLORS[Object.keys(subs).length % TPL_COLORS.length] };
           const ex = sub ? cur.find(a => String(a.Subject_ID) === String(sub.ID)) : null;
           if (ex) used.add(ex.ID);
+          // الحصص الإضافية على المعلم: كل حصص المادة لو جديدة، أو الفرق لو تعديل
+          const extra = periods - (ex ? this.num(ex.Periods) : 0);
+          const fits = id => { const q = quota[id]; return !q || (load[id] || 0) + extra <= q; };
           let teacher = ex ? ex.Teacher_ID : (this.tpl.teachers[key] || '');
+          let quotaMiss = false;
+          if (!ex && teacher && qFirst && !fits(teacher)) teacher = '';
           if (!teacher) {
-            const cand = this.teachers.filter(t => this.hasSpec(t, name) || this.hasSpec(t, row.name));
-            cand.sort((a, b) => load[a.ID] - load[b.ID]);
-            if (cand[0]) teacher = cand[0].ID;
+            // المتخصصون: من عنده مكان في نصابه أولاً (الأكثر متبقياً)، ثم الأقل حصصاً
+            const room = id => (quota[id] ? quota[id] - (load[id] || 0) : 1e6);
+            const cand = this.teachers.filter(t => this.hasSpec(t, name) || this.hasSpec(t, row.name))
+              .sort((a, b) => (fits(b.ID) - fits(a.ID)) || (room(b.ID) - room(a.ID)) || ((load[a.ID] || 0) - (load[b.ID] || 0)));
+            const pick = qFirst ? cand.find(t => fits(t.ID)) : cand[0];
+            if (pick) teacher = pick.ID; else if (cand.length) quotaMiss = true;
           }
-          if (!ex && teacher) load[teacher] = (load[teacher] || 0) + periods;
+          if (ex && teacher && qFirst && extra > 0 && !fits(teacher)) { teacher = ''; quotaMiss = true; }
+          if (teacher && extra) load[teacher] = (load[teacher] || 0) + extra;
           const status = !teacher ? 'skip' : !ex ? 'add' : this.num(ex.Periods) === periods ? 'same' : 'update';
           if (!teacher) out.missingTeacher[key] = name;
+          if (quotaMiss) out.quotaMiss.push(c.Name + ' — ' + name + ' (' + periods + ')');
           out.totals[status]++;
           out.rows.push({ classId: c.ID, className: c.Name, key, subjectId: sub ? sub.ID : '', name, periods, old: ex ? this.num(ex.Periods) : 0, teacher, status, color: subs[key].color });
         });
@@ -886,6 +897,9 @@ function schoolTools() {
         others.forEach(a => out.others.push({ id: a.ID, className: c.Name, name: this.subjectName(a.Subject_ID), periods: this.num(a.Periods) }));
         out.classes.push({ id: c.ID, name: c.Name, grade: c.Grade, total, others: others.reduce((t, a) => t + this.num(a.Periods), 0) });
       });
+      // حذف المواد غير الموجودة في الخطة يخفف الحمل قبل الحكم على النصاب
+      if (this.tpl.remove) out.others.forEach(o => { const a = this.data.Assignments.find(x => x.ID === o.id); if (a) load[a.Teacher_ID] = (load[a.Teacher_ID] || 0) - this.num(a.Periods); });
+      out.over = this.teachers.filter(t => quota[t.ID] && load[t.ID] > quota[t.ID]).map(t => ({ id: t.ID, name: t.Name, load: load[t.ID], q: quota[t.ID] }));
       out.subjects = Object.values(subs);
       out.totals.newSubs = out.subjects.filter(x => !x.exists).length;
       return out;
@@ -909,12 +923,22 @@ function schoolTools() {
         this.notify('تم تطبيق الخطة الافتراضية: ' + (r.added || 0) + ' مادة جديدة، ' + (r.updated || 0) + ' تعديل' + (r.subjects ? '، ' + r.subjects + ' مادة أُنشئت' : '') + (r.removed ? '، حُذف ' + r.removed : ''));
       };
       const over = pv.classes.filter(c => c.total + (this.tpl.remove ? 0 : c.others) > this.totalSlots);
-      const msg = 'تطبيق الخطة الافتراضية على ' + pv.classes.length + ' فصل؟' + (over.length ? ' — ⚠️ الحصص أكثر من خانات الجدول (' + this.totalSlots + ') في: ' + over.map(c => c.name).join('، ') : '') + (remove.length ? ' — سيُحذف ' + remove.length + ' بند ليس في الخطة.' : '');
+      const msg = 'تطبيق الخطة الافتراضية على ' + pv.classes.length + ' فصل؟' +
+        (pv.over.length ? ' — ⚠️ فوق النصاب: ' + pv.over.map(t => t.name + ' ' + t.load + '/' + t.q).join('، ') : '') +
+        (pv.quotaMiss.length ? ' — ' + pv.quotaMiss.length + ' مادة بدون معلم لعدم كفاية النصاب' : '') + (over.length ? ' — ⚠️ الحصص أكثر من خانات الجدول (' + this.totalSlots + ') في: ' + over.map(c => c.name).join('، ') : '') + (remove.length ? ' — سيُحذف ' + remove.length + ' بند ليس في الخطة.' : '');
       this.confirmAction(msg, go);
     },
 
     /* ================= 11) النصاب ================= */
     get defaultQuota() { return Math.floor(this.num(this.setting('Default_Quota', ''))) || 0; },
+    /** أولوية النصاب: لا يُسند لمعلم أكثر من نصابه؛ وإلا (الافتراضي) الخطة أولاً مع تنبيه */
+    get quotaFirst() { return this.setting('Quota_Priority', '') === 'quota'; },
+    async setQuotaPriority(v) {
+      if ((v === 'quota') === this.quotaFirst) return;
+      await this.run('saveSettings', { values: { Quota_Priority: v } }, v === 'quota' ? 'أولوية النصاب: لن يُسند لمعلم أكثر من نصابه' : 'أولوية الخطة: تكتمل الخطة مع تنبيه عند تجاوز النصاب');
+    },
+    /** نص الحمل للمعلم في القوائم: 18/24 */
+    loadText(t) { const q = this.teacherQuota(t), l = this.teacherLoad(t.ID); return q ? l + '/' + q : String(l); },
     teacherQuota(t) { return t && t.Quota !== '' && t.Quota !== undefined && t.Quota !== null ? this.num(t.Quota) : this.defaultQuota; },
     get quotaRows() {
       return this.teachers.map(t => {

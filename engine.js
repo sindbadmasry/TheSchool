@@ -53,7 +53,7 @@ const PERMS = {
 /** حالات الحضور (الحاضر بدون رمز): هروب = خرج دون إذن أثناء اليوم، إ = خروج بإذن */
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
 const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name',
-  'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section', 'Default_Plan'];
+  'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section', 'Default_Plan', 'Quota_Priority'];
 /** أنواع التقييم (لكشف أعمال السنة بالأوزان) */
 const EXAM_CATEGORIES = ['امتحان', 'شهري', 'أعمال سنة', 'شفوي', 'واجبات', 'مواظبة وسلوك'];
 /** حالات الطالب غير النشط */
@@ -540,6 +540,28 @@ function deleteStudent_(data) {
 
 /* ====================== خطة الحصص والجدول ====================== */
 
+/* ---- النصاب: أولوية الخطة (الافتراضي) أو أولوية النصاب ---- */
+/** أولوية النصاب مفعلة: لا يُسند لمعلم أكثر من نصابه الأسبوعي */
+function quotaFirst_() { return setting_('Quota_Priority') === 'quota'; }
+/** نصاب المعلم: المسجل له، وإلا النصاب الافتراضي من الإعدادات (0 = غير محدد) */
+function teacherQuota_(t) {
+  const q = t ? clean_(t.Quota) : '';
+  return q !== '' ? Math.max(0, Math.floor(num_(q))) : Math.max(0, Math.floor(num_(setting_('Default_Quota'))));
+}
+/** حصص المعلم في خطط الفصول (بدون بند معين عند تعديله) */
+function teacherLoad_(teacherId, exceptId) {
+  return readSheet_('Assignments').filter(a => String(a.Teacher_ID) === String(teacherId) && String(a.ID) !== String(exceptId || ''))
+    .reduce((n, a) => n + num_(a.Periods), 0);
+}
+/** لو أولوية النصاب مفعلة وسيتجاوز المعلم نصابه: نص السبب، وإلا '' */
+function quotaBlock_(teacherId, periods, exceptId) {
+  if (!quotaFirst_()) return '';
+  const t = findById_('Teachers', teacherId), q = teacherQuota_(t);
+  if (!q) return '';
+  const load = teacherLoad_(teacherId, exceptId);
+  return load + periods > q ? 'نصاب ' + t.Name + ' ' + q + ' حصة ومعه ' + load + '، ولا يكفي لـ ' + periods + ' حصة (أولوية النصاب مفعلة)' : '';
+}
+
 function saveAssignment_(data) {
   const classId = requireField_(data.Class_ID, 'اختر الفصل');
   const subjectId = requireField_(data.Subject_ID, 'اختر المادة');
@@ -552,6 +574,8 @@ function saveAssignment_(data) {
   const all = readSheet_('Assignments');
   const dup = all.find(a => String(a.Class_ID) === classId && String(a.Subject_ID) === subjectId && String(a.ID) !== String(data.ID || ''));
   if (dup) throw new Error('هذه المادة مضافة بالفعل لهذا الفصل');
+  const block = quotaBlock_(teacherId, periods, data.ID);
+  if (block) throw new Error(block);
   const obj = { Class_ID: classId, Subject_ID: subjectId, Teacher_ID: teacherId, Periods: periods, Max_Per_Day: Math.max(0, Math.floor(num_(data.Max_Per_Day))), Notes: clean_(data.Notes) };
   if (data.ID) {
     const row = all.find(a => String(a.ID) === String(data.ID));
@@ -597,6 +621,7 @@ function applyPlanTemplate_(data) {
     const teacherId = clean_(r.Teacher_ID) || (ex ? clean_(ex.Teacher_ID) : '');
     if (!teacherId) { out.skipped.push(cls.Name + ' — ' + sub.Name); return; }
     if (!findById_('Teachers', teacherId)) throw new Error('المعلم غير موجود');
+    if (quotaBlock_(teacherId, periods, ex ? ex.ID : '')) { out.skipped.push(cls.Name + ' — ' + sub.Name + ' (النصاب)'); return; }
     const maxDay = Math.max(0, Math.floor(num_(r.Max_Per_Day)));
     if (ex) {
       updateRow_('Assignments', ex._row, { Periods: periods, Teacher_ID: teacherId, Max_Per_Day: num_(ex.Max_Per_Day) ? ex.Max_Per_Day : maxDay });
@@ -1284,6 +1309,7 @@ function saveSettings_(data) {
       Object.keys(w).forEach(c => { const n = num_(w[c]); if (EXAM_CATEGORIES.indexOf(c) < 0 || n < 0 || n > 100) throw new Error('أوزان التقييم غير صحيحة'); if (n) out[c] = n; });
       v = Object.keys(out).length ? JSON.stringify(out) : '';
     }
+    if (k === 'Quota_Priority') v = v === 'quota' ? 'quota' : 'plan';
     if (k === 'Default_Quota') { const n = Math.floor(num_(v)); if (n < 0 || n > 60) throw new Error('النصاب يجب أن يكون من 0 إلى 60'); v = n ? String(n) : ''; }
     if (k === 'Periods_Per_Day') {
       const n = Math.floor(num_(v));

@@ -570,6 +570,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 <div class="rounded-xl p-2" :class="quotaChip(st)"><p class="text-[10px] font-black" x-text="st"></p><p class="font-black text-lg" x-text="quotaSummary[st]"></p></div>
               </template>
             </div>
+<div class="rounded-2xl bg-indigo-50 p-2 space-y-1" data-quota-priority>
+              <div class="flex items-center gap-2"><p class="text-xs font-black text-indigo-900 flex-1">الأولوية عند توزيع الحصص</p>
+                <div class="seg text-xs"><button :class="!quotaFirst && 'on'" :disabled="!isAdmin" @click="setQuotaPriority('plan')">الخطة</button><button :class="quotaFirst && 'on'" :disabled="!isAdmin" @click="setQuotaPriority('quota')">النصاب</button></div></div>
+              <p class="text-[10px] font-bold text-indigo-700" x-text="quotaFirst ? 'النصاب أولاً: لا يُسند لمعلم أكثر من نصابه، والحصص الزائدة تبقى «بدون معلم» حتى تحددها.' : 'الخطة أولاً: تكتمل حصص كل فصل، مع اختيار من عنده مكان في نصابه أولاً وتنبيه عند التجاوز.'"></p>
+            </div>
             <p class="text-[11px] font-bold text-slate-500">النصاب المقرر لكل معلم من نافذة المعلم، أو النصاب الافتراضي من الإعدادات<span x-text="defaultQuota ? ' (' + defaultQuota + ' حصة)' : ''"></span>. الحصص الفعلية من خطة الحصص.</p>
             <button @click="printQuota()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة بيان النصاب</button><button @click="toXlsx(() => printQuota())" class="w-full btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printQuota"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           </div>
@@ -1533,7 +1538,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <input type="text" x-model="userForm.username" placeholder="اسم المستخدم" class="inp inp-sm">
             <input type="text" x-model="userForm.password" placeholder="كلمة المرور (6 أحرف على الأقل)" class="inp inp-sm">
             <select x-model="userForm.role" class="inp inp-sm"><option value="staff">موظف (شؤون طلاب)</option><option value="teacher">معلم</option><option value="admin">مدير</option></select>
-            <select x-show="userForm.role === 'teacher'" x-model="userForm.teacherId" class="inp inp-sm"><option value="">-- المعلم --</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name"></option></template></select>
+            <select x-show="userForm.role === 'teacher'" x-model="userForm.teacherId" class="inp inp-sm"><option value="">-- المعلم --</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name + ' (' + loadText(t) + ')'"></option></template></select>
           </div>
           <button @click="addUser()" class="w-full btn btn-p">إضافة</button>
         </div>
@@ -1616,6 +1621,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               </template>
             </div>
             <p class="text-[10px] font-bold text-slate-400 mt-1" x-text="'المجموع: ' + EXAM_CATEGORIES.reduce((n, c) => n + (Number(settingsForm.weights[c]) || 0), 0) + '% (يُعاد توزيعه تلقائياً على الأنواع الموجودة فعلاً لكل مادة)'"></p>
+          </div>
+          <div class="rounded-2xl bg-indigo-50 p-2 space-y-1" data-quota-priority>
+            <div class="flex items-center gap-2"><p class="text-xs font-black text-indigo-900 flex-1">الأولوية عند توزيع الحصص</p>
+              <div class="seg text-xs"><button :class="!quotaFirst && 'on'" :disabled="!isAdmin" @click="setQuotaPriority('plan')">الخطة</button><button :class="quotaFirst && 'on'" :disabled="!isAdmin" @click="setQuotaPriority('quota')">النصاب</button></div></div>
+            <p class="text-[10px] font-bold text-indigo-700" x-text="quotaFirst ? 'النصاب أولاً: لا يُسند لمعلم أكثر من نصابه، والحصص الزائدة تبقى «بدون معلم» حتى تحددها.' : 'الخطة أولاً: تكتمل حصص كل فصل، مع اختيار من عنده مكان في نصابه أولاً وتنبيه عند التجاوز.'"></p>
           </div>
           <div class="grid grid-cols-2 gap-2">
             <div><label class="lbl">النصاب الافتراضي (حصة/أسبوع)</label><input type="number" min="0" x-model="settingsForm.Default_Quota" placeholder="مثال: 24" class="inp"></div>
@@ -2058,6 +2068,13 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
       <template x-if="tplPreview.classes.length">
         <div class="space-y-3">
+          <div class="rounded-2xl bg-indigo-50 p-2 space-y-1" data-quota-priority>
+            <div class="flex items-center gap-2"><p class="text-xs font-black text-indigo-900 flex-1">الأولوية عند توزيع الحصص</p>
+              <div class="seg text-xs"><button :class="!quotaFirst && 'on'" :disabled="!isAdmin" @click="setQuotaPriority('plan')">الخطة</button><button :class="quotaFirst && 'on'" :disabled="!isAdmin" @click="setQuotaPriority('quota')">النصاب</button></div></div>
+            <p class="text-[10px] font-bold text-indigo-700" x-text="quotaFirst ? 'النصاب أولاً: لا يُسند لمعلم أكثر من نصابه، والحصص الزائدة تبقى «بدون معلم» حتى تحددها.' : 'الخطة أولاً: تكتمل حصص كل فصل، مع اختيار من عنده مكان في نصابه أولاً وتنبيه عند التجاوز.'"></p>
+          </div>
+          <div x-show="tplPreview.over.length" class="rounded-2xl bg-rose-50 p-2 text-xs font-black text-rose-800" data-tpl-over x-text="'⚠️ فوق النصاب بعد التطبيق: ' + tplPreview.over.map(t => t.name + ' ' + t.load + '/' + t.q).join('، ')"></div>
+          <div x-show="tplPreview.quotaMiss.length" class="rounded-2xl bg-amber-50 p-2 text-xs font-black text-amber-800" data-tpl-quotamiss x-text="'بدون معلم لعدم كفاية النصاب (' + tplPreview.quotaMiss.length + '): ' + tplPreview.quotaMiss.join('، ')"></div>
           <div class="rounded-2xl bg-slate-50 p-3 space-y-2">
             <p class="font-black text-sm">المواد والمعلمون</p>
             <template x-for="x in tplPreview.subjects" :key="x.key">
@@ -2068,7 +2085,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 <select x-show="tplPreview.missingTeacher[x.key] || tpl.teachers[x.key]" x-model="tpl.teachers[x.key]" class="inp inp-sm w-32 shrink-0" :class="!tpl.teachers[x.key] ? 'border-amber-400' : ''"><option value="">اختر المعلم</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name"></option></template></select>
               </div>
             </template>
-            <p class="text-[10px] font-bold text-slate-400">المعلم: من خطة الفصل الحالية، وإلا معلم بنفس التخصص الأقل نصاباً، وإلا تختاره هنا لكل الفصول.</p>
+            <p class="text-[10px] font-bold text-slate-400">المعلم: من خطة الفصل الحالية، وإلا معلم بنفس التخصص عنده مكان في نصابه (الأكثر متبقياً)، وإلا تختاره هنا لكل الفصول.</p>
           </div>
           <div class="grid grid-cols-4 gap-2 text-center text-[11px] font-black">
             <div class="rounded-xl bg-emerald-50 text-emerald-700 py-1.5"><p class="text-base tabular-nums" x-text="tplPreview.totals.add"></p>جديد</div>
@@ -2114,7 +2131,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <div><label class="lbl">الفصل</label><select x-model="asgForm.Class_ID" class="inp"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select></div>
       <div><label class="lbl">المادة</label><select x-model="asgForm.Subject_ID" class="inp"><option value="">-- اختر --</option><template x-for="s in subjects" :key="s.ID"><option :value="s.ID" x-text="s.Name"></option></template></select></div>
       <div><label class="lbl">المعلم <span x-show="asgTeacherGroups.length > 1" class="text-[10px] text-slate-400">(المتخصصون في المادة أولاً)</span></label><select x-model="asgForm.Teacher_ID" class="inp"><option value="">-- اختر --</option>
-        <template x-for="g in asgTeacherGroups" :key="g.label"><optgroup :label="g.label || 'المعلمون'"><template x-for="t in g.list" :key="t.ID"><option :value="t.ID" :selected="t.ID === asgForm.Teacher_ID" x-text="t.Name + (t.Specialty ? ' — ' + t.Specialty : '') + ' (' + teacherLoad(t.ID) + ' حصة)'"></option></template></optgroup></template></select></div>
+        <template x-for="g in asgTeacherGroups" :key="g.label"><optgroup :label="g.label || 'المعلمون'"><template x-for="t in g.list" :key="t.ID"><option :value="t.ID" :selected="t.ID === asgForm.Teacher_ID" x-text="t.Name + (t.Specialty ? ' — ' + t.Specialty : '') + ' (' + loadText(t) + ' حصة)'"></option></template></optgroup></template></select></div>
       <div class="grid grid-cols-2 gap-2">
         <div><label class="lbl">حصص في الأسبوع</label><input type="number" min="1" max="30" x-model="asgForm.Periods" class="inp"></div>
         <div><label class="lbl">أقصى حصص في اليوم (0 = تلقائي)</label><input type="number" min="0" x-model="asgForm.Max_Per_Day" class="inp"></div>

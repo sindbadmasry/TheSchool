@@ -1188,7 +1188,16 @@ function schoolApp() {
     },
     async saveAsg() {
       if (!this.asgForm.Class_ID || !this.asgForm.Subject_ID || !this.asgForm.Teacher_ID) return this.notify('اختر الفصل والمادة والمعلم', 'error');
-      if (await this.run('saveAssignment', this.asgForm, 'تم الحفظ')) this.asgModal.show = false;
+      const save = async () => { if (await this.run('saveAssignment', this.asgForm, 'تم الحفظ')) this.asgModal.show = false; };
+      // النصاب: أولوية النصاب = منع، أولوية الخطة = تنبيه وتأكيد
+      const t = this.teacherById(this.asgForm.Teacher_ID), q = this.teacherQuota(t);
+      const load = this.data.Assignments.filter(a => String(a.Teacher_ID) === String(this.asgForm.Teacher_ID) && String(a.ID) !== String(this.asgForm.ID || '')).reduce((n, a) => n + this.num(a.Periods), 0);
+      const after = load + Math.floor(this.num(this.asgForm.Periods));
+      if (q && after > q) {
+        if (this.quotaFirst) return this.notify('نصاب ' + t.Name + ' ' + q + ' حصة ومعه ' + load + ' — لا يكفي لـ ' + this.asgForm.Periods + ' حصة. اختر معلماً آخر أو غيّر الأولوية من «الجدول ← النصاب».', 'error');
+        return this.confirmAction(t.Name + ' سيصبح ' + after + ' حصة ونصابه ' + q + ' (زيادة ' + (after - q) + '). حفظ على أي حال؟', save);
+      }
+      await save();
     },
     deleteAsg(a) { this.confirmAction('حذف ' + this.subjectName(a.Subject_ID) + ' من خطة ' + this.className(a.Class_ID) + '؟', () => this.run('deleteAssignment', { id: a.ID }, 'تم الحذف')); },
     async copyPlan(fromClassId) {

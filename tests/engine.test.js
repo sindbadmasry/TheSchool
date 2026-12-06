@@ -549,4 +549,38 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   fail(A('saveSettings', { values: { Default_Plan: JSON.stringify(plan) } }), /عدد الحصص/);
   fail(A('saveSettings', { values: { Default_Plan: 'xx' } }), /غير صحيحة/);
 }
+// ===== أولوية الخطة / أولوية النصاب =====
+{
+  ok(A('saveClass', { Name: 'نصاب 1', Grade: 'الصف الثاني' })); ok(A('saveClass', { Name: 'نصاب 2', Grade: 'الصف الثاني' }));
+  ok(A('saveTeacher', { Name: 'معلم نصاب', Quota: 10 }));
+  ok(A('saveSubject', { Name: 'مادة نصاب أ' })); ok(A('saveSubject', { Name: 'مادة نصاب ب' }));
+  const c1 = db.Classes.find(k => k.Name === 'نصاب 1').ID, c2 = db.Classes.find(k => k.Name === 'نصاب 2').ID;
+  const t = db.Teachers.find(x => x.Name === 'معلم نصاب').ID;
+  const sa = db.Subjects.find(x => x.Name === 'مادة نصاب أ').ID, sb = db.Subjects.find(x => x.Name === 'مادة نصاب ب').ID;
+  // الافتراضي: أولوية الخطة ← يُسمح بالتجاوز
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Quota_Priority'), undefined);
+  ok(A('saveAssignment', { Class_ID: c1, Subject_ID: sa, Teacher_ID: t, Periods: 8 }));
+  ok(A('saveAssignment', { Class_ID: c1, Subject_ID: sb, Teacher_ID: t, Periods: 4 }));   // 12 > 10
+  const asgB = db.Assignments.find(a => a.Class_ID === c1 && a.Subject_ID === sb);
+  ok(A('deleteAssignment', { id: asgB.ID }));
+  // أولوية النصاب
+  ok(A('saveSettings', { values: { Quota_Priority: 'quota' } }));
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Quota_Priority').Value, 'quota');
+  fail(A('saveAssignment', { Class_ID: c1, Subject_ID: sb, Teacher_ID: t, Periods: 3 }), /نصاب معلم نصاب 10 حصة ومعه 8/);
+  ok(A('saveAssignment', { Class_ID: c1, Subject_ID: sb, Teacher_ID: t, Periods: 2 }));   // 10 = النصاب
+  // تعديل بند قائم لا يحسب نفسه مرتين
+  const asgA = db.Assignments.find(a => a.Class_ID === c1 && a.Subject_ID === sa);
+  ok(A('saveAssignment', Object.assign({}, asgA, { Periods: 8 })));
+  fail(A('saveAssignment', Object.assign({}, asgA, { Periods: 9 })), /النصاب/);
+  // الخطة الجاهزة تتخطى ما يتجاوز النصاب
+  const r = ok(A('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c2, Subject_ID: sa, Teacher_ID: t, Periods: 2 }]) }));
+  assert.deepStrictEqual(r.result ? r.result.skipped : r.skipped, ['نصاب 2 — مادة نصاب أ (النصاب)']);
+  assert(!db.Assignments.find(a => a.Class_ID === c2));
+  // القيمة غير المعروفة = أولوية الخطة
+  ok(A('saveSettings', { values: { Quota_Priority: 'xx' } }));
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Quota_Priority').Value, 'plan');
+  ok(A('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c2, Subject_ID: sa, Teacher_ID: t, Periods: 2 }]) }));
+  assert(db.Assignments.find(a => a.Class_ID === c2));
+  fail(S('saveSettings', { values: { Quota_Priority: 'quota' } }), /صلاحية/);
+}
 console.log('all engine tests passed');
