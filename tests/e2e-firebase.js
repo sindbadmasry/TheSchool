@@ -1114,6 +1114,38 @@ function del(url) {
     assert(JSON.stringify(ed) === JSON.stringify(['', 'تم التعديل']), JSON.stringify(ed));
   });
 
+  await step('الطباعة على الموبايل: داخل نفس الصفحة (الكشف الرسمي والشهادات بالبيانات) وتنبيه الفصل الفارغ', async () => {
+    // أندرويد/التطبيق المثبت يكتشف تلقائياً؛ هنا نفرض الوضع ونعدّ استدعاءات الطباعة
+    await D(() => { window.SCHOOL_PRINT_MODE = 'page'; window.__prints = 0; window.print = () => { window.__prints++; }; });
+    let popups = 0; const onPop = () => popups++; page.on('popup', onPop);
+    const cls = await D(() => { const a = document.body._x_dataStack[0]; const c = a.classes.find(c => a.classStudents(c.ID).length >= 5); return { id: c.ID, names: a.rosterList(c.ID).map(s => s.Name), n: a.classStudents(c.ID).length }; });
+    await D(id => document.body._x_dataStack[0].printRoster([id]), cls.id);
+    await page.waitForFunction(() => window.__prints === 1);
+    const pr = await D(() => { const h = document.getElementById('printHost'); const r = h && h.shadowRoot; return r ? { text: r.textContent, pages: r.querySelectorAll('.rp').length, rows: r.querySelectorAll('.rt td.nm').length } : null; });
+    assert(pr && pr.pages === 1 && pr.rows === cls.n && cls.names.every(n => pr.text.includes(n)) && pr.text.includes('عدد الطلبة (' + cls.n + ')'), JSON.stringify(pr && { pages: pr.pages, rows: pr.rows, n: cls.n }));
+    // في وضع الطباعة: يظهر الكشف فقط، وعلى الشاشة يبقى مخفياً
+    assert(await D(() => getComputedStyle(document.getElementById('printHost')).display) === 'none', 'hidden on screen');
+    await page.emulateMedia({ media: 'print' });
+    const vis = await D(() => ({ host: getComputedStyle(document.getElementById('printHost')).display, app: [...document.body.children].filter(e => e.id !== 'printHost' && getComputedStyle(e).display !== 'none').length }));
+    assert(vis.host === 'block' && vis.app === 0, JSON.stringify(vis));
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'f37-mobile-print-roster.png'), fullPage: true });
+    await page.emulateMedia({ media: 'screen' });
+    // أنماط الكشف لا تؤثر على التطبيق (Shadow DOM)
+    assert(await D(() => getComputedStyle(document.body).fontFamily.indexOf('Tahoma') !== 0), 'styles isolated');
+    // الشهادات (خطوط وألوان) بنفس الطريقة
+    await D(() => { const a = document.body._x_dataStack[0]; a.ctlPrintDoc('شهادات', a.ctlCertCss() + '<div class="cp"><div class="in"><h1>شهادة نجاح</h1></div></div>'); });
+    await page.waitForFunction(() => window.__prints === 2, null, { timeout: 5000 });
+    const cp = await D(() => document.getElementById('printHost').shadowRoot.querySelectorAll('.cp').length);
+    assert(cp >= 1 && popups === 0, 'certs in page ' + cp + ' popups ' + popups);
+    // فصل بدون طلاب: تنبيه بدل كشف فارغ
+    await D(async () => { const a = document.body._x_dataStack[0]; await a.run('saveClass', { Name: 'فصل فارغ', Grade: 'الصف الأول' }); });
+    await idle();
+    await D(() => { const a = document.body._x_dataStack[0]; a.printRoster([a.classes.find(c => c.Name === 'فصل فارغ').ID]); });
+    assert(/لا يوجد طلاب مسجلون/.test(await D(() => document.body._x_dataStack[0].toast.message)) && await D(() => window.__prints) === 2, 'empty class warning');
+    page.off('popup', onPop);
+    await D(() => { window.SCHOOL_PRINT_MODE = ''; });
+  });
+
   if (errors.length) { console.log('JS errors:\n' + errors.join('\n')); process.exitCode = 1; }
   else console.log('no JS errors');
   await browser.close();

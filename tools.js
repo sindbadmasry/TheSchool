@@ -657,6 +657,10 @@ function schoolTools() {
     printRoster(classIds) {
       const ids = (classIds || []).filter(id => this.classById(id));
       if (!ids.length) return this.notify('اختر فصلاً', 'error');
+      if (!ids.some(id => this.classStudents(id).length)) {
+        const free = this.activeStudents.filter(s => !this.classById(s.Class_ID)).length;
+        return this.notify('لا يوجد طلاب مسجلون في ' + (ids.length === 1 ? 'هذا الفصل' : 'هذه الفصول') + (free ? ' — يوجد ' + free + ' طالب بدون فصل: وزّعهم من «توزيع الطلاب على الفصول» أو عدّل فصل كل طالب' : ''), 'error');
+      }
       const e = x => this.escape(x == null ? '' : x);
       const gov = this.setting('Governorate', ''), edu = this.setting('Edu_Admin', ''), aff = this.setting('Affiliation', '') || 'رسمى', stage = this.setting('Stage', '');
       const now = new Date(), date = (now.getMonth() + 1) + '/' + now.getDate() + '/' + now.getFullYear();

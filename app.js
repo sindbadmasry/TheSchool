@@ -129,6 +129,50 @@ function loadXlsx() {
   }
   return xlsxPromise;
 }
+/**
+ * الطباعة: على الكمبيوتر نافذة جديدة، وعلى الموبايل/التطبيق المثبت داخل نفس الصفحة
+ * (نافذة about:blank المكتوبة بـ document.write تُطبع فارغة على أندرويد).
+ * head: وسوم <style>/<link>، body: المحتوى. المحتوى في Shadow DOM حتى لا تؤثر أنماطه على التطبيق.
+ */
+const printMode = () => window.SCHOOL_PRINT_MODE || (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (window.matchMedia && matchMedia('(display-mode: standalone)').matches) ? 'page' : 'popup');
+const fontsReady = () => (document.fonts && document.fonts.ready ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]) : Promise.resolve());
+function openPrint(title, head, body) {
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  if (printMode() === 'popup') {
+    const w = window.open('', '_blank');
+    if (w) {
+      w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>${head}</head>
+        <body>${body}<script>window.onload=function(){(document.fonts&&document.fonts.ready?Promise.race([document.fonts.ready,new Promise(function(r){setTimeout(r,1500)})]):Promise.resolve()).then(function(){window.print()})}<\/script></body></html>`);
+      w.document.close();
+      return true;
+    }
+    // النوافذ المنبثقة ممنوعة: نطبع داخل الصفحة
+  }
+  const old = document.getElementById('printHost'); if (old) old.remove();
+  const oldCss = document.getElementById('printHostCss'); if (oldCss) oldCss.remove();
+  (head.match(/<link[^>]*rel="stylesheet"[^>]*>/g) || []).forEach(l => {
+    const href = (/href="([^"]+)"/.exec(l) || [])[1];
+    if (href && !document.querySelector('link[href="' + href + '"]')) { const el = document.createElement('link'); el.rel = 'stylesheet'; el.href = href; document.head.appendChild(el); }
+  });
+  const pageCss = (head.match(/@page\s*\{[^}]*\}/g) || []).join('');
+  const css = head.replace(/<link[^>]*>/g, '').replace(/@page\s*\{[^}]*\}/g, '').replace(/(^|[{};,\s>])(?:html\s*,\s*)?body(?=\s*[{,])/g, '$1.pr-body');
+  const host = document.createElement('div');
+  host.id = 'printHost';
+  const sh = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
+  sh.innerHTML = css + '<div class="pr-body" dir="rtl" lang="ar">' + body + '</div>';
+  document.body.appendChild(host);
+  const st = document.createElement('style');
+  st.id = 'printHostCss';
+  st.textContent = '#printHost{display:none}@media print{' + pageCss + 'body>*:not(#printHost){display:none!important}#printHost{display:block!important}html,body{background:#fff!important;margin:0!important;padding:0!important;height:auto!important;min-height:0!important;overflow:visible!important}}';
+  document.head.appendChild(st);
+  const oldTitle = document.title;
+  document.title = title;
+  const back = () => { document.title = oldTitle; window.removeEventListener('afterprint', back); };
+  window.addEventListener('afterprint', back);
+  // المحتوى يبقى مخفياً على الشاشة حتى الطباعة التالية (أندرويد يلتقط الصفحة بعد استدعاء print)
+  fontsReady().then(() => setTimeout(() => window.print(), 80));
+  return true;
+}
 const EMPTY_DATA = () => ({ Classes: [], Subjects: [], Teachers: [], Students: [], Assignments: [], Timetable: [], Attendance: [], Exams: [], FeePlans: [], FeePayments: [], Expenses: [], Users: [], Settings: [], Substitutes: [], Warnings: [], Duties: [], Control: [] });
 /** حالات الطالب غير النشط */
 const INACTIVE = { 'منقول': 1, 'متخرج': 1 };
@@ -1651,15 +1695,10 @@ function schoolApp() {
 
     /* ================= الطباعة ================= */
     printHtml(title, body, landscape) {
-      const w = window.open('', '_blank');
-      if (!w) return this.notify('اسمح بالنوافذ المنبثقة للطباعة', 'error');
-      w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>${this.escape(title)}</title>
-        <style>@page{size:${landscape ? 'A4 landscape' : 'A4'};margin:12mm}body{font-family:Tahoma,Arial,sans-serif;color:#111;margin:0}h2,h3{margin:4px 0;text-align:center}
+      openPrint(title, `<style>@page{size:${landscape ? 'A4 landscape' : 'A4'};margin:12mm}body{font-family:Tahoma,Arial,sans-serif;color:#111;margin:0}h2,h3{margin:4px 0;text-align:center}
         table{width:100%;border-collapse:collapse;margin-top:10px;font-size:12px}td,th{border:1px solid #888;padding:5px;text-align:center}th{background:#eef2ff}
         .muted{color:#555;font-size:12px;text-align:center}.total{font-size:16px;font-weight:bold}.sign{display:flex;justify-content:space-between;margin-top:36px}
-        .page{page-break-after:always}.page:last-child{page-break-after:auto}.cell b{display:block}.cell small{color:#555}.left{text-align:right}</style></head>
-        <body>${body}<script>window.onload=function(){window.print()}<\/script></body></html>`);
-      w.document.close();
+        .page{page-break-after:always}.page:last-child{page-break-after:auto}.cell b{display:block}.cell small{color:#555}.left{text-align:right}</style>`, body);
     },
     printHeader(sub) {
       const phone = this.setting('School_Phone', ''), year = this.setting('Academic_Year', '');

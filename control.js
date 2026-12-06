@@ -591,12 +591,7 @@ function controlTools() {
     /* ================= 6) الشهادات وبطاقات الجلوس ================= */
     /** طباعة بخطوط عربية جميلة (تنتظر تحميل الخطوط) */
     ctlPrintDoc(title, body, landscape) {
-      const w = window.open('', '_blank');
-      if (!w) return this.notify('اسمح بالنوافذ المنبثقة للطباعة', 'error');
-      w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>${this.escape(title)}</title>${CTL_FONTS}
-        <style>@page{size:${landscape ? 'A4 landscape' : 'A4'};margin:0}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font-family:Cairo,Tahoma,Arial,sans-serif;color:#1e1b4b}</style></head>
-        <body>${body}<script>window.onload=function(){var go=function(){window.print()};(document.fonts&&document.fonts.ready?Promise.race([document.fonts.ready,new Promise(function(r){setTimeout(r,1500)})]):Promise.resolve()).then(go)}<\/script></body></html>`);
-      w.document.close();
+      openPrint(title, `${CTL_FONTS}<style>@page{size:${landscape ? 'A4 landscape' : 'A4'};margin:0}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font-family:Cairo,Tahoma,Arial,sans-serif;color:#1e1b4b}</style>`, body);
     },
     /** الطلاب المختارون للشهادات: كل الصف أو فصل */
     get ctlCertRows() { return this.ctlRes.rows.filter(r => r.complete && (!this.ctl.cls || r.classId === this.ctl.cls)).sort((a, b) => String(a.className).localeCompare(String(b.className), 'ar', { numeric: true }) || String(a.name).localeCompare(String(b.name), 'ar')); },
