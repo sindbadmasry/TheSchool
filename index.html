@@ -326,6 +326,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               <span class="chip bg-slate-100 text-slate-600" x-text="dayName(subState.date)"></span>
             </div>
             <p x-show="subDayIndex < 0" class="text-xs font-bold text-amber-700">هذا اليوم ليس من أيام الدراسة.</p>
+            <p x-show="ttDirty" class="text-xs font-bold text-amber-700"><i class="fa-solid fa-circle-exclamation ml-1"></i>في الجدول تعديلات غير محفوظة؛ الاحتياط يُحسب من الجدول المحفوظ.</p>
+            <p x-show="subDayIndex >= 0 && !data.Timetable.length" class="text-xs font-bold text-amber-700">لا يوجد جدول حصص محفوظ بعد.</p>
             <div>
               <p class="text-xs font-black text-slate-500 mb-1">المعلمون الغائبون <span class="font-bold text-slate-400">(يُحددون تلقائياً من حضور المعلمين، ويمكنك الإضافة)</span></p>
               <div class="flex flex-wrap gap-1">
@@ -340,13 +342,13 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             </div>
           </div>
           <p x-show="!subState.items.length" class="text-center text-slate-400 font-bold text-sm py-4">لا توجد حصص احتياط لهذا اليوم</p>
-          <template x-for="(it, i) in subState.items" :key="it.Class_ID + '|' + it.Period">
+          <template x-for="(it, i) in subState.items" :key="it.Class_ID + '|' + it.Period + '|' + it.Absent_Teacher_ID">
             <div class="card p-3 space-y-2">
               <div class="flex items-center gap-2">
                 <span class="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-black text-sm" x-text="it.Period + 1"></span>
                 <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="className(it.Class_ID) + ' — ' + subjectName(it.Subject_ID)"></p><p class="text-[11px] text-rose-600 font-bold" x-text="'بدلاً من: ' + teacherName(it.Absent_Teacher_ID)"></p></div>
               </div>
-              <select class="inp inp-sm" :value="it.Sub_Teacher_ID" @change="it.Sub_Teacher_ID = $event.target.value; subState.items = subState.items.slice()">
+              <select class="inp inp-sm" :value="it.Sub_Teacher_ID" @change="setSub(it, $event.target.value)">
                 <option value="">— بدون —</option>
                 <template x-for="c in subCandidates(it)" :key="c.t.ID"><option :value="c.t.ID" :selected="c.t.ID === it.Sub_Teacher_ID" x-text="c.t.Name + ' (احتياط الشهر: ' + c.n + ' — حصصه اليوم: ' + c.load + ')' + (c.spec ? ' ★' : '')"></option></template>
               </select>

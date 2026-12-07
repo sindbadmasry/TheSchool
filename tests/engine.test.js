@@ -279,6 +279,24 @@ assert.deepStrictEqual([stR.Fee_Status, stR.Fee_Note], ['سدد', '']);
   assert.strictEqual(db.Substitutes.length, 1); assert.strictEqual(db.Substitutes[0].Sub_Teacher_ID, TD);
   ok(S('saveSubstitutes', { Date: sun, items: [] }));
   assert.strictEqual(db.Substitutes.length, 0);
+  // البديل الغائب (من حضور المعلمين أو غائب آخر في نفس اليوم) / غير المتاح / الجدول تغيّر → رفض
+  const sub = x => Object.assign({}, item, { Sub_Teacher_ID: x });
+  ok(A('saveAttendance', { Date: sun, Kind: 'معلمين', Records: JSON.stringify({ [TC]: 'غ' }) }));
+  fail(S('saveSubstitutes', { Date: sun, items: [sub(TC)] }), /غائب/);
+  fail(S('saveSubstitutes', { Date: sun, items: [sub(TD), { Period: 0, Class_ID: a1.Class_ID, Subject_ID: a1.Subject_ID, Absent_Teacher_ID: TB, Sub_Teacher_ID: TA }] }), /غائب/);
+  const tdRow = db.Teachers.find(t => t.ID === TD);
+  ok(A('saveTeacher', Object.assign({}, tdRow, { Unavailable: ['0-0'] })));
+  fail(S('saveSubstitutes', { Date: sun, items: [sub(TD)] }), /غير متاح/);
+  ok(A('saveTeacher', Object.assign({}, db.Teachers.find(t => t.ID === TD), { Unavailable: [] })));
+  fail(S('saveSubstitutes', { Date: sun, items: [Object.assign(sub(TD), { Period: 3 })] }), /الجدول تغيّر/);
+  fail(S('saveSubstitutes', { Date: sun, items: [Object.assign(sub(TD), { Absent_Teacher_ID: TB })] }), /المعلم البديل هو نفسه|الجدول تغيّر/);
+  const okSub = ok(S('saveSubstitutes', { Date: sun, items: [Object.assign(sub(TD), { Subject_ID: 'WRONG' })] }));
+  assert.strictEqual(okSub.count, 1); assert.strictEqual(db.Substitutes[0].Subject_ID, a0.Subject_ID, 'subject from timetable');
+  ok(S('saveSubstitutes', { Date: sun, items: [] }));
+  // بدون إعداد الأيام: نفس الأيام الافتراضية في الواجهة (الأحد..الخميس)
+  const daysRow = db.Settings.find(r => r.Key === 'Days'); const keepDays = daysRow.Value; daysRow.Value = '';
+  ok(S('saveSubstitutes', { Date: sun, items: [] }));
+  daysRow.Value = keepDays;
 
   // ===== الإنذارات =====
   const sid = db.Students[1].ID;

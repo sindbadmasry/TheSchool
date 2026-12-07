@@ -677,6 +677,8 @@ function schoolApp() {
         // تغيّر الخطة/المعلمين/الأيام يغيّر صحة الخانات: نعيد الفحص (ونعيد التحميل لو لا توجد تعديلات معلّقة)
         if (!this.ttDirty) this.loadTT(); else this.reindexTT();
       }
+      // الاحتياط المفتوح يُحدَّث لو تغيّر الجدول/الغياب/الاحتياط من جهاز آخر (ما لم توجد اختيارات غير محفوظة)
+      if (!initial && this.subState && this.subState.loaded && !this.subState.dirty && ['Timetable', 'Substitutes', 'Attendance', 'Teachers', 'Settings'].some(n => ch.has(n))) this.loadSubs();
       this.fillDefaults(initial || ch.has('Settings'));
       if (initial || ch.has('Attendance')) this.loadAttForm();
     },

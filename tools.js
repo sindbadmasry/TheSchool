@@ -88,7 +88,7 @@ const subjectKey = n => nameKey(n).split(' ').map(w => w.replace(/^ال(?=..)/, 
 function schoolTools() {
   return {
     /* ================= الحالة ================= */
-    subState: { date: '', absent: [], items: [], loaded: '' },
+    subState: { date: '', absent: [], items: [], loaded: '', dirty: false },
     msg: { show: false, audience: 'absent', classId: '', examId: '', text: '', sent: {} },
     warnClass: '',
     anaTerm: '', cwForm: { classId: '', subjectId: '', term: '' },
@@ -134,8 +134,18 @@ function schoolTools() {
       const rec = r ? (r._rec || parseJson(r.Records, {})) : {};
       return Object.keys(rec).filter(id => rec[id] === 'غ' || rec[id] === 'ع');
     },
+    /** الجدول المحفوظ (وليس تعديلات الجدول غير المحفوظة) — نفس ما يتحقق منه الخادم */
+    savedCells(tid, d, p) {
+      const m = memo_(this.data.Timetable, 'byTDP', () => {
+        const o = {};
+        this.data.Timetable.forEach(r => { const k = r.Teacher_ID + '|' + this.num(r.Day) + '|' + this.num(r.Period); (o[k] = o[k] || []).push(r); });
+        return o;
+      });
+      return m[tid + '|' + d + '|' + p] || [];
+    },
     loadSubs() {
       const date = this.subState.date || this.today();
+      this.subState.date = date; this.subState.dirty = false;
       const saved = this.data.Substitutes.filter(r => r.Date === date);
       const absent = new Set(this.teacherAbsentOn(date).concat(saved.map(r => String(r.Absent_Teacher_ID))));
       this.subState.absent = Array.from(absent).filter(id => this.teacherById(id));
@@ -146,12 +156,20 @@ function schoolTools() {
       const date = this.subState.date, d = this.dateDayIndex(date);
       const old = {};
       (saved || this.subState.items).forEach(r => { old[r.Class_ID + '|' + r.Period] = r.Sub_Teacher_ID; });
-      const items = [];
+      const items = [], seen = {};
+      const absent = new Set(this.subState.absent);
       if (d >= 0) {
         this.subState.absent.forEach(tid => {
           this.periodList.forEach(p => {
-            (this.ttIndex.t[tid + '|' + d + '|' + p] || []).forEach(e => {
-              items.push({ Period: p, Class_ID: e.classId, Subject_ID: e.subjectId, Absent_Teacher_ID: tid, Sub_Teacher_ID: old[e.classId + '|' + p] || '' });
+            this.savedCells(tid, d, p).forEach(r => {
+              const k = r.Class_ID + '|' + p;
+              if (seen[k]) return;
+              seen[k] = 1;
+              // البديل المحفوظ لا يبقى لو صار غائباً أو مشغولاً الآن
+              let sub = old[k] || '';
+              const st = sub && this.teacherById(sub);
+              if (sub && (!st || absent.has(sub) || this.savedCells(sub, d, p).length || this.isUnavailable(st, d, p))) sub = '';
+              items.push({ Period: p, Class_ID: String(r.Class_ID), Subject_ID: String(r.Subject_ID), Absent_Teacher_ID: tid, Sub_Teacher_ID: sub });
             });
           });
         });
@@ -161,7 +179,7 @@ function schoolTools() {
     toggleSubAbsent(tid) {
       const a = this.subState.absent.slice(), i = a.indexOf(tid);
       if (i >= 0) a.splice(i, 1); else a.push(tid);
-      this.subState.absent = a;
+      this.subState.absent = a; this.subState.dirty = true;
       this.buildSubItems();
     },
     get subDayIndex() { return this.dateDayIndex(this.subState.date || this.today()); },
@@ -172,14 +190,16 @@ function schoolTools() {
       this.subState.items.forEach(r => { if (r.Sub_Teacher_ID) c[r.Sub_Teacher_ID] = (c[r.Sub_Teacher_ID] || 0) + 1; });
       return c;
     },
-    dayLoad(tid, d) { return this.periodList.filter(p => (this.ttIndex.t[tid + '|' + d + '|' + p] || []).length).length; },
+    dayLoad(tid, d) { return this.periodList.filter(p => this.savedCells(tid, d, p).length).length; },
+    setSub(it, v) { it.Sub_Teacher_ID = v; this.subState.items = this.subState.items.slice(); this.subState.dirty = true; },
     /** المعلمون المتاحون لحصة: ليس غائباً، ولا يدرّس، ولا غير متاح، ولا محجوز احتياطاً في نفس الحصة — الأقل احتياطاً أولاً */
     subCandidates(it) {
       const d = this.subDayIndex, absent = new Set(this.subState.absent);
       const taken = new Set(this.subState.items.filter(x => x !== it && x.Period === it.Period && x.Sub_Teacher_ID).map(x => x.Sub_Teacher_ID));
       const counts = this.subMonthCounts, subj = this.subjectName(it.Subject_ID);
-      return this.teachers.filter(t => !absent.has(t.ID) && !taken.has(t.ID) && !(this.ttIndex.t[t.ID + '|' + d + '|' + it.Period] || []).length && !this.isUnavailable(t, d, it.Period))
-        .map(t => ({ t, n: (counts[t.ID] || 0) - (it.Sub_Teacher_ID === t.ID ? 1 : 0), load: this.dayLoad(t.ID, d), spec: this.hasSpec(t, subj) }))
+      const today = {}; this.subState.items.forEach(x => { if (x !== it && x.Sub_Teacher_ID) today[x.Sub_Teacher_ID] = (today[x.Sub_Teacher_ID] || 0) + 1; });
+      return this.teachers.filter(t => !absent.has(t.ID) && !taken.has(t.ID) && !this.savedCells(t.ID, d, it.Period).length && !this.isUnavailable(t, d, it.Period))
+        .map(t => ({ t, n: (counts[t.ID] || 0) - (it.Sub_Teacher_ID === t.ID ? 1 : 0), load: this.dayLoad(t.ID, d) + (today[t.ID] || 0), spec: this.hasSpec(t, subj) }))
         .sort((a, b) => a.n - b.n || (b.spec - a.spec) || a.load - b.load || this.byName(a.t, b.t));
     },
     autoSubs(all) {
@@ -189,13 +209,16 @@ function schoolTools() {
         const c = this.subCandidates(it)[0];
         if (c) it.Sub_Teacher_ID = c.t.ID;
       });
-      this.subState.items = this.subState.items.slice();
+      this.subState.items = this.subState.items.slice(); this.subState.dirty = true;
       const miss = this.subState.items.filter(x => !x.Sub_Teacher_ID).length;
       this.notify(miss ? 'تم التوزيع، وبقيت ' + miss + ' حصة بدون معلم متاح' : 'تم توزيع الاحتياط');
     },
     async saveSubs() {
       const items = this.subState.items.filter(x => x.Sub_Teacher_ID);
-      return this.run('saveSubstitutes', { Date: this.subState.date, items }, 'تم حفظ الاحتياط (' + items.length + ' حصة)');
+      const missing = this.subState.items.length - items.length;
+      const ok = await this.run('saveSubstitutes', { Date: this.subState.date, items }, 'تم حفظ الاحتياط (' + items.length + ' حصة)' + (missing ? ' — ' + missing + ' حصة بدون بديل' : ''));
+      if (ok) this.subState.dirty = false;
+      return ok;
     },
     printSubs() {
       const e = x => this.escape(x), date = this.subState.date;

@@ -744,8 +744,7 @@ function applyPlanTemplate_(data) {
 
 /** حدود الجدول الحالية من الإعدادات (نفس منطق الواجهة) */
 function ttLimits_() {
-  const d = parseJson_(setting_('Days'), []);
-  return { days: Array.isArray(d) && d.length ? d.length : 5, periods: Math.max(1, Math.min(12, Math.floor(num_(setting_('Periods_Per_Day'))) || 7)) };
+  return { days: schoolDays_().length, periods: Math.max(1, Math.min(12, Math.floor(num_(setting_('Periods_Per_Day'))) || 7)) };
 }
 /**
  * مطابقة خانات الجدول مع خطة الحصص الحالية (مصدر الحقيقة = الخطة):
@@ -1487,8 +1486,11 @@ function saveSettings_(data) {
 
 /* ====================== الاحتياط ====================== */
 const WEEK_DAYS_ = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+/** أيام الدراسة من الإعدادات (نفس الافتراضي في الواجهة لو لم تُحفظ بعد) */
+const DEFAULT_DAYS_ = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'];
+function schoolDays_() { const d = parseJson_(setting_('Days'), []); return Array.isArray(d) && d.length ? d : DEFAULT_DAYS_; }
 function dayIndexOf_(date) {
-  const days = parseJson_(setting_('Days'), []);
+  const days = schoolDays_();
   return days.indexOf(WEEK_DAYS_[new Date(date + 'T12:00:00').getDay()]);
 }
 /** حفظ احتياط يوم كامل (يستبدل احتياط هذا اليوم) */
@@ -1500,18 +1502,35 @@ function saveSubstitutes_(data, user) {
   if (items.length > 300) throw new Error('عدد الحصص كبير جداً');
   const teachers = {}; readSheet_('Teachers').forEach(t => { teachers[String(t.ID)] = t; });
   const classes = {}; readSheet_('Classes').forEach(c => { classes[String(c.ID)] = c; });
-  const busy = {}; readSheet_('Timetable').forEach(t => { if (+t.Day === d) busy[t.Teacher_ID + '|' + t.Period] = 1; });
+  const busy = {}, cell = {};
+  readSheet_('Timetable').forEach(t => {
+    if (+t.Day !== d) return;
+    busy[t.Teacher_ID + '|' + t.Period] = 1;
+    cell[t.Class_ID + '|' + t.Period] = t;
+  });
+  // الغائبون: من حضور المعلمين لهذا اليوم + المعلمين الغائبين في هذا الاحتياط
+  const absent = {};
+  const att = readSheet_('Attendance').find(r => r.Kind === 'معلمين' && String(r.Date).slice(0, 10) === date);
+  const rec = att ? parseJson_(att.Records, {}) : {};
+  Object.keys(rec).forEach(id => { if (rec[id] === 'غ' || rec[id] === 'ع') absent[id] = 1; });
+  items.forEach(it => { if (clean_(it.Absent_Teacher_ID)) absent[clean_(it.Absent_Teacher_ID)] = 1; });
   const seen = {}, now = new Date();
+  const periods = ttLimits_().periods;
   const rows = items.filter(it => clean_(it.Sub_Teacher_ID)).map(it => {
     const p = Math.floor(num_(it.Period)), cls = clean_(it.Class_ID), sub = clean_(it.Sub_Teacher_ID), abs = clean_(it.Absent_Teacher_ID);
     if (!classes[cls]) throw new Error('الفصل غير موجود');
+    if (p < 0 || p >= periods) throw new Error('رقم الحصة غير صحيح');
     if (!teachers[sub]) throw new Error('المعلم البديل غير موجود');
     if (sub === abs) throw new Error('المعلم البديل هو نفسه الغائب');
+    const c = cell[cls + '|' + p];
+    if (!c || clean_(c.Teacher_ID) !== abs) throw new Error('الجدول تغيّر: ' + classes[cls].Name + ' الحصة ' + (p + 1) + ' لم تعد مع المعلم الغائب. أعد فتح الاحتياط.');
+    if (absent[sub]) throw new Error(teachers[sub].Name + ' غائب في هذا اليوم');
     if (busy[sub + '|' + p]) throw new Error(teachers[sub].Name + ' لديه حصة في الحصة ' + (p + 1));
+    if (parseJson_(teachers[sub].Unavailable, []).indexOf(d + '-' + p) >= 0) throw new Error(teachers[sub].Name + ' غير متاح في الحصة ' + (p + 1));
     if (seen[sub + '|' + p]) throw new Error(teachers[sub].Name + ' مكرر في الحصة ' + (p + 1));
     if (seen[cls + '#' + p]) throw new Error('فصل مكرر في نفس الحصة');
     seen[sub + '|' + p] = seen[cls + '#' + p] = 1;
-    return { ID: 'SBS-' + date + '-' + cls + '-' + p, Date: date, Day: d, Period: p, Class_ID: cls, Subject_ID: clean_(it.Subject_ID), Absent_Teacher_ID: abs, Sub_Teacher_ID: sub, User: user.username, Created_At: now };
+    return { ID: 'SBS-' + date + '-' + cls + '-' + p, Date: date, Day: d, Period: p, Class_ID: cls, Subject_ID: clean_(c.Subject_ID), Absent_Teacher_ID: abs, Sub_Teacher_ID: sub, User: user.username, Created_At: now };
   });
   readSheet_('Substitutes').filter(r => r.Date === date).forEach(r => deleteRow_('Substitutes', r));
   appendRows_('Substitutes', rows);
@@ -1545,7 +1564,7 @@ function issueWarnings_(data, user) {
 /* ====================== الإشراف اليومي ====================== */
 function saveDuties_(data) {
   const items = Array.isArray(data.items) ? data.items : [];
-  const days = parseJson_(setting_('Days'), []).length || 5;
+  const days = schoolDays_().length;
   const teachers = {}; readSheet_('Teachers').forEach(t => { teachers[String(t.ID)] = 1; });
   const seen = {};
   const rows = items.filter(it => clean_(it.Teacher_ID) && clean_(it.Place)).map((it, i) => {

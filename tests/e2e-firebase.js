@@ -127,12 +127,17 @@ function del(url) {
 
   await step('تعديل يدوي: تبديل حصتين وتثبيت', async () => {
     const cells = page.locator('button.tt-cell');
-    // التبديل الذي ينشئ تعارضاً للمعلم يُرفض؛ نجرب حتى نجد تبديلاً سليماً
-    for (let j = 1; j < 7 && !(await app(() => document.body._x_dataStack[0].ttDirty)); j++) {
-      await cells.nth(0).click();
-      await page.click('button:has-text("تبديل")');
-      await cells.nth(j).click();
-    }
+    // التبديل الذي ينشئ تعارضاً للمعلم يُرفض: نختار خانة في نفس اليوم لا تنشئ تعارضاً
+    const j = await app(() => {
+      const a = document.body._x_dataStack[0], c = a.ttClass, x = a.cellAt(c, 0, 0);
+      const free = (e, d, p) => !e || (!a.teacherCells(e.teacherId, d, p).some(o => o.classId !== c) && !a.isUnavailable(a.teacherById(e.teacherId), d, p));
+      for (let p = 1; p < a.periodsPerDay; p++) { const y = a.cellAt(c, 0, p); if (y && free(x, 0, p) && free(y, 0, 0)) return p; }
+      return -1;
+    });
+    assert(j > 0, 'no valid swap target');
+    await cells.nth(0).click();
+    await page.click('button:has-text("تبديل")');
+    await cells.nth(j).click();
     assert(await app(() => document.body._x_dataStack[0].ttDirty), 'dirty after swap');
     assert((await app(() => document.body._x_dataStack[0].ttConflicts)) === 0, 'swap made no conflict');
     await cells.nth(0).click();
@@ -540,6 +545,20 @@ function del(url) {
     await idle();
     const saved = await D(() => document.body._x_dataStack[0].data.Substitutes.length);
     assert(saved === info.load, 'saved ' + saved);
+    assert(!(await D(() => document.body._x_dataStack[0].subState.dirty)), 'not dirty after save');
+    // غياب البديل يُسجَّل لاحقاً (جهاز آخر/الحضور) → الاحتياط يتحدث: يصبح غائباً ويُلغى كبديل وتظهر حصصه
+    const subT = await app(async () => {
+      const a = document.body._x_dataStack[0], t = a.subState.items[0].Sub_Teacher_ID;
+      await a.run('saveAttendance', { Date: a.subState.date, Kind: 'معلمين', Records: { [t]: 'غ' } }, 'ok');
+      return t;
+    });
+    await sent();
+    const r2 = await app(t => { const a = document.body._x_dataStack[0]; return { absent: a.subState.absent.includes(t), still: a.subState.items.some(x => x.Sub_Teacher_ID === t), own: a.subState.items.filter(x => x.Absent_Teacher_ID === t).length, load: a.dayLoad(t, a.subDayIndex) }; }, subT);
+    assert(r2.absent && !r2.still && r2.own === r2.load, JSON.stringify(r2));
+    const del = await app(async () => { const a = document.body._x_dataStack[0]; return !!(await a.run('deleteAttendance', { id: 'ATT-' + a.subState.date + '-TEACHERS' }, 'ok')); });
+    await idle();
+    assert(del, 'teacher attendance removed');
+    await D(() => document.body._x_dataStack[0].loadSubs());
     const html = await printed(() => page.locator('button:has-text("طباعة"):visible').first().click(), 'f13-substitutes');
     assert(html.includes('جدول الاحتياط') && html.includes('المعلم البديل'), 'subs print');
     await shot('f14-subs-screen');
