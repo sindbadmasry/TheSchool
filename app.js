@@ -282,7 +282,7 @@ function schoolApp() {
     ttView: 'grid', ttMode: 'class', ttClass: '', ttTeacher: '',
     tt: [], ttIndex: { c: {}, t: {}, iss: new WeakMap(), v: 0 }, ttDirty: false, swapFrom: null,
     cellModal: { show: false, classId: '', day: 0, period: 0 },
-    genModal: { show: false, mode: 'full', keepLocked: true, thorough: false, result: null },
+    genModal: { show: false, mode: 'full', keepLocked: true, thorough: false, pairs: false, result: null },
     asgClass: '', asgModal: { show: false }, asgForm: {},
 
     // الدرجات
@@ -1260,14 +1260,42 @@ function schoolApp() {
       const left = this.ttConflicts;
       this.notify('تم تفريغ ' + drop.size + ' خانة مخالفة' + (this.ttMissingTotal ? ' — استخدم «إكمال الناقص» لتوزيع ' + this.ttMissingTotal + ' حصة' : '') + (left ? ' — بقي ' + left + ' تعارض في حصص مثبتة' : ''), left ? 'error' : 'ok');
     },
-    openGenerate(mode) { this.genModal = { show: true, mode: mode || 'full', keepLocked: true, thorough: false, result: null }; },
+    /** وضع «الفترة» افتراضياً لو الخطة فيها مواد حدها اليومي حصتان أو أكثر (الخطة الافتراضية) */
+    get ttPairsDefault() {
+      return this.data.Assignments.some(a => !this.isVacant(a) && this.num(a.Max_Per_Day) >= 2);
+    },
+    /** فحص مسبق قبل التوليد: فصول حصصها أكبر من خانات الأسبوع */
+    get ttOverloaded() {
+      const slots = this.totalSlots, load = {};
+      this.data.Assignments.forEach(a => { if (!this.isVacant(a)) load[a.Class_ID] = (load[a.Class_ID] || 0) + this.num(a.Periods); });
+      const list = this.classes.filter(c => (load[c.ID] || 0) > slots).map(c => ({ c, load: load[c.ID] }));
+      const max = list.reduce((m, x) => Math.max(m, x.load), 0);
+      return { list, need: max ? Math.ceil(max / Math.max(1, this.days.length)) : 0 };
+    },
+    openGenerate(mode) { this.genModal = { show: true, mode: mode || 'full', keepLocked: true, thorough: false, pairs: this.ttPairsDefault, result: null }; },
+    /** تشغيل المولّد في الخلفية (Web Worker) حتى لا تتجمد الشاشة؛ وإن تعذر يعمل مباشرة */
+    runScheduler_(input) {
+      const direct = () => window.SchoolScheduler.generate(input);
+      return new Promise((resolve, reject) => {
+        let w, url;
+        try {
+          const src = new URL('scheduler.js', location.href).href;
+          url = URL.createObjectURL(new Blob(['importScripts(' + JSON.stringify(src) + ');onmessage=function(e){try{postMessage({ok:self.SchoolScheduler.generate(e.data)})}catch(x){postMessage({err:String(x&&x.message||x)})}}'], { type: 'text/javascript' }));
+          w = new Worker(url);
+        } catch (e) { try { return resolve(direct()); } catch (x) { return reject(x); } }
+        const done = () => { try { w.terminate(); URL.revokeObjectURL(url); } catch (e) { /* */ } };
+        w.onmessage = e => { done(); if (e.data && e.data.err) reject(new Error(e.data.err)); else resolve(e.data.ok); };
+        w.onerror = ev => { if (ev && ev.preventDefault) ev.preventDefault(); done(); try { resolve(direct()); } catch (x) { reject(x); } };
+        w.postMessage(input);
+      });
+    },
     runGenerate() {
       if (!window.SchoolScheduler) return this.notify('تعذر تحميل محرك الجدول', 'error');
       if (!this.ttRequired) return this.notify('أضف خطة الحصص أولاً (المواد والمعلمين وعدد الحصص لكل فصل)', 'error');
       const fill = this.genModal.mode === 'fill';
       if (fill && this.ttConflicts) return this.notify('أصلح التعارضات أولاً (زر «إصلاح») ثم أكمل الناقص', 'error');
       this.loading = true;
-      setTimeout(() => {
+      setTimeout(async () => {
         try {
           const D = this.days.length, P = this.periodsPerDay;
           // «إكمال الناقص»: كل الخانات الحالية تبقى مكانها ويُوزَّع الناقص فقط في الخانات الفارغة
@@ -1280,10 +1308,11 @@ function schoolApp() {
             // حصص «يحتاج مدرس» لا تدخل التوزيع: تبقى خاناتها فارغة
             assignments: this.data.Assignments.filter(a => !this.isVacant(a)).map(a => ({ id: String(a.ID), classId: String(a.Class_ID), teacherId: String(a.Teacher_ID), subjectId: String(a.Subject_ID), periods: this.num(a.Periods), maxPerDay: this.num(a.Max_Per_Day), label: this.subjectName(a.Subject_ID) })),
             locked: keep.filter(e => !this.cellIssues(e).some(k => TT_FIX_[k])).map(e => ({ classId: e.classId, day: e.day, period: e.period, assignmentId: e.assignmentId })),
+            pairs: !!this.genModal.pairs,
             seed: Math.floor(Math.random() * 1e9),
             timeLimitMs: this.genModal.thorough ? 15000 : 4000
           };
-          const res = window.SchoolScheduler.generate(input);
+          const res = await this.runScheduler_(JSON.parse(JSON.stringify(input)));
           this.tt = res.placements.map(p => ({ classId: p.classId, day: p.day, period: p.period, subjectId: p.subjectId, teacherId: p.teacherId, assignmentId: p.assignmentId, locked: p.locked && wasLocked.has(p.classId + '|' + p.day + '|' + p.period) }));
           this.ttDirty = true; this.swapFrom = null; this.reindexTT();
           res.lockedDropped = (res.warnings || []).filter(w => w.type === 'lockedDropped').length;
@@ -1297,10 +1326,10 @@ function schoolApp() {
     },
     genErrorText(e) {
       const m = {
-        classOverload: 'الفصل ' + e.name + ': ' + e.load + ' حصة أسبوعياً أكبر من عدد الخانات (' + e.slots + ')',
-        teacherOverload: 'المعلم ' + e.name + ': ' + e.load + ' حصة أكبر من الخانات المتاحة له (' + e.slots + ')',
-        teacherDayLimit: 'المعلم ' + e.name + ': ' + e.load + ' حصة أكبر من حده اليومي × عدد الأيام (' + e.slots + ')',
-        assignmentDayLimit: e.name + ': ' + e.load + ' حصة لا تكفيها الأيام مع الحد اليومي (' + e.slots + ')'
+        classOverload: 'الفصل ' + e.name + ': ' + e.load + ' حصة أسبوعياً أكبر من خانات الأسبوع (' + e.slots + ' = ' + this.days.length + ' أيام × ' + this.periodsPerDay + ' حصص). زِد «عدد الحصص اليومية» في الإعدادات إلى ' + Math.ceil(e.load / Math.max(1, this.days.length)) + ' أو قلّل حصص الفصل في الخطة.',
+        teacherOverload: 'المعلم ' + e.name + ': ' + e.load + ' حصة أكبر من الخانات المتاحة له (' + e.slots + '). قلّل أوقات عدم تواجده أو انقل بعض حصصه لمعلم آخر.',
+        teacherDayLimit: 'المعلم ' + e.name + ': ' + e.load + ' حصة أكبر من حده اليومي × عدد الأيام (' + e.slots + '). زِد حده اليومي من نافذة المعلم.',
+        assignmentDayLimit: e.name + ': ' + e.load + ' حصة لا تكفيها الأيام مع الحد اليومي للمادة (' + e.slots + '). زِد «أقصى حصص في اليوم» للمادة في الخطة.'
       };
       return m[e.type] || e.type;
     },

@@ -88,5 +88,32 @@ assert(S.generate(bad).errors.some(e => e.type === 'classOverload'));
   assert.strictEqual(r4.unplaced.length, 0, 'fill placed all');
   keep.forEach(p => assert(r4.placements.find(q => q.classId === p.classId && q.day === p.day && q.period === p.period && q.assignmentId === p.assignmentId), 'kept'));
 }
+// مدرسة ابتدائي بالخطة الافتراضية (الفترة = حصتان، حد المادة 2 في اليوم): لا مادة متفرقة في اليوم أبداً، ووضع الفترة يعطي حصصاً متتالية
+{
+  const G13 = [['ar', 9], ['en', 5], ['ma', 7], ['re', 5], ['pe', 2], ['to', 1]];
+  const G46 = [['ar', 9], ['en', 4], ['ma', 6], ['sc', 3], ['so', 3], ['re', 4], ['art', 2], ['ict', 1], ['maj', 1], ['mu', 1], ['pe', 2]];
+  const classes = [], teachers = [], assignments = [], plan = [];
+  for (let g = 1; g <= 6; g++) for (let k = 0; k < 3; k++) { const id = 'C' + g + k; classes.push({ id, name: id }); (g <= 3 ? G13 : G46).forEach(([sb, n]) => plan.push({ c: id, sb, n })); }
+  const bySub = {}; plan.forEach(r => (bySub[r.sb] = bySub[r.sb] || []).push(r));
+  Object.keys(bySub).forEach(sb => { let t = null, load = 0, i = 0;
+    bySub[sb].forEach(r => { if (!t || load + r.n > 24) { t = sb + '-T' + (i++); teachers.push({ id: t, name: t, unavailable: [] }); load = 0; } load += r.n; assignments.push({ id: r.c + r.sb, classId: r.c, subjectId: r.sb, teacherId: t, periods: r.n, maxPerDay: 2 }); }); });
+  const base = { days: 5, periods: 8, classes, teachers, assignments, seed: 5, timeLimitMs: 3000 };
+  const splitDays = res => { const g = {}; res.placements.forEach(p => { const k = p.classId + p.subjectId + '|' + p.day; (g[k] = g[k] || []).push(p.period); });
+    let split = 0, dbl = 0; Object.values(g).forEach(l => { if (l.length > 1) { l.sort((a, b) => a - b); dbl++; if (l[l.length - 1] - l[0] !== l.length - 1) split++; } }); return { split, dbl }; };
+  for (const pairs of [false, true]) {
+    const inp = Object.assign({}, base, { pairs });
+    const res = S.generate(inp);
+    check(inp, res);
+    const x = splitDays(res);
+    assert.strictEqual(res.unplaced.length, 0, 'primary placed all');
+    assert.strictEqual(x.split, 0, 'no split subject in a day (pairs=' + pairs + ')');
+    assert.strictEqual(res.stats.splits, 0);
+    console.log(`OK  primary plan pairs=${pairs}: placed ${res.stats.placed}/${res.stats.total}, doubles=${x.dbl}, singles=${res.stats.singles}, classGaps=${res.stats.classGaps}, teacherGaps=${res.stats.teacherGaps}, ${res.stats.ms}ms`);
+    if (pairs) assert(res.stats.singles <= 63 + 15, 'pairs mostly doubles: singles=' + res.stats.singles);
+  }
+  // 36 حصة على 7 حصص يومياً: خطأ واضح بالفصل والعدد
+  const ov = S.generate(Object.assign({}, base, { periods: 7, timeLimitMs: 800 }));
+  assert(ov.errors.some(e => e.type === 'classOverload' && e.load === 36 && e.slots === 35));
+}
 console.log(failed ? `${failed} failed` : 'all scheduler tests passed');
 process.exit(failed ? 1 : 0);

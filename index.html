@@ -2003,11 +2003,17 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <button :class="genModal.mode === 'fill' ? 'on' : ''" @click="genModal.mode = 'fill'; genModal.result = null" data-gen-fill>إكمال الناقص فقط</button>
       </div>
       <p x-show="genModal.mode === 'fill'" class="text-[11px] font-bold text-amber-700 bg-amber-50 rounded-xl p-2">كل الحصص الموجودة تبقى في مكانها، ويوزَّع الناقص (<span x-text="ttMissingTotal"></span> حصة) في الخانات الفارغة فقط.</p>
+      <div x-show="ttOverloaded.list.length" class="text-xs font-bold text-rose-700 bg-rose-50 p-3 rounded-2xl space-y-1" data-tt-overload>
+        <p class="font-black"><i class="fa-solid fa-triangle-exclamation ml-1"></i><span x-text="ttOverloaded.list.length + ' فصل حصصه أكثر من خانات الأسبوع (' + totalSlots + ')، فلن تتوزع كل حصصه'"></span></p>
+        <p x-text="ttOverloaded.list.slice(0, 6).map(x => x.c.Name + ': ' + x.load).join('، ') + (ttOverloaded.list.length > 6 ? '…' : '')"></p>
+        <p>الحل: زِد «عدد الحصص اليومية» في الإعدادات إلى <b x-text="ttOverloaded.need"></b> (الحالي <span x-text="periodsPerDay"></span>) أو قلّل حصص هذه الفصول.</p>
+      </div>
+      <label class="flex items-start gap-2 text-sm font-black" data-gen-pairs><input type="checkbox" x-model="genModal.pairs" class="w-4 h-4 mt-1 accent-indigo-600"><span>الفترة = حصتان متتاليتان<span class="block text-[10px] font-bold text-slate-400">المادة تأتي حصتين متتاليتين في اليوم (حسب حدها اليومي) بدل حصة واحدة كل يوم. بدونها تتوزع المادة على أكثر أيام ممكنة. وفي الحالتين لا تأتي المادة مرتين متفرقتين في نفس اليوم.</span></span></label>
       <label x-show="genModal.mode !== 'fill'" class="flex items-center gap-2 text-sm font-black"><input type="checkbox" x-model="genModal.keepLocked" class="w-4 h-4 accent-indigo-600"> الإبقاء على الحصص المثبتة (<span x-text="tt.filter(e => e.locked).length"></span>)</label>
       <label class="flex items-center gap-2 text-sm font-black"><input type="checkbox" x-model="genModal.thorough" class="w-4 h-4 accent-indigo-600"> بحث أعمق (أبطأ لكن نتيجة أفضل)</label>
       <div class="text-[11px] font-bold text-slate-500 bg-slate-50 rounded-2xl p-3 space-y-1">
         <p>✓ لا يدرّس المعلم فصلين في نفس الوقت، ويحترم أوقات عدم تواجده وحده اليومي.</p>
-        <p>✓ توزيع المادة على أيام الأسبوع وعدم تكرارها في نفس اليوم قدر الإمكان.</p>
+        <p>✓ توزيع المادة على أيام الأسبوع، وحصص المادة في نفس اليوم متتالية دائماً (فترة) وليست متفرقة.</p>
         <p>✓ عدم ترك حصص فراغ في منتصف يوم الطالب، وتقليل فراغات المعلمين.</p>
       </div>
       <button @click="runGenerate()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black"><i class="fa-solid fa-play ml-1"></i> <span x-text="genModal.result ? 'توليد مرة أخرى' : 'ابدأ التوليد'"></span></button>
@@ -2016,7 +2022,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="space-y-2">
           <div class="p-3 rounded-2xl text-sm font-black" :class="genModal.result.unplaced.length ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'">
             <p x-text="'تم توزيع ' + genModal.result.stats.placed + ' من ' + genModal.result.stats.total + ' حصة'"></p>
-            <p class="text-[11px] font-bold" x-text="'فراغات الطلاب: ' + genModal.result.stats.classGaps + ' — تكرار مادة في يوم: ' + genModal.result.stats.repeats + ' — فراغات المعلمين: ' + genModal.result.stats.teacherGaps + ' — ' + (genModal.result.stats.ms / 1000).toFixed(1) + ' ث'"></p>
+            <p class="text-[11px] font-bold" x-text="'فراغات الطلاب: ' + genModal.result.stats.classGaps + ' — مادة متفرقة في يوم: ' + genModal.result.stats.splits + ' — ' + (genModal.result.stats.pairs ? 'حصص منفردة: ' + genModal.result.stats.singles : 'تكرار مادة في يوم: ' + genModal.result.stats.repeats) + ' — فراغات المعلمين: ' + genModal.result.stats.teacherGaps + ' — ' + (genModal.result.stats.ms / 1000).toFixed(1) + ' ث'"></p>
           </div>
           <p x-show="genModal.result.lockedDropped" class="text-xs font-bold text-amber-800 bg-amber-50 p-2 rounded-xl" x-text="genModal.result.lockedDropped + ' حصة مثبتة لم تعد صالحة (بندها حُذف أو قلّت حصصه أو خارج الأيام/الحصص) فلم تُحفظ'"></p>
           <template x-for="(e, i) in genModal.result.errors" :key="i"><p class="text-xs font-bold text-rose-700 bg-rose-50 p-2 rounded-xl" x-text="genErrorText(e)"></p></template>

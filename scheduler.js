@@ -19,7 +19,9 @@
 
   const W_CLASS_GAP = 10;   // خانة فارغة في يوم الفصل قبل آخر حصة
   const W_SPREAD = 4;       // كل حصة إضافية لنفس المادة في نفس اليوم
-  const W_TEACHER_GAP = 1;  // فراغ في يوم المعلم بين أول وآخر حصة
+  const W_TEACHER_GAP = 2;  // فراغ في يوم المعلم بين أول وآخر حصة
+  const W_SPLIT = 12;       // نفس المادة مرتين في اليوم لكن غير متتاليتين (مثلاً الحصة 1 والحصة 5)
+  const W_SINGLE = 3;       // وضع «الفترة»: حصة منفردة لمادة يمكن جعلها فترة (حصتان متتاليتان)
 
   function rng(seed) {
     let a = (seed >>> 0) || 1;
@@ -50,7 +52,7 @@
       return { id: t.id, name: t.name || t.id, maxPerDay: Math.max(0, t.maxPerDay | 0), avail, availCount, load: 0 };
     });
 
-    const assignments = [], groupIdx = {};
+    const assignments = [], groupIdx = {}, groupTotal = [], groupClass = [];
     let G = 0;
     (input.assignments || []).forEach(a => {
       const c = classIdx[a.classId], t = teacherIdx[a.teacherId];
@@ -60,6 +62,7 @@
       // المجموعة = الفصل + المادة (لو المادة مقسومة على أكثر من معلم يبقى التوزيع على الأيام للمادة كلها)
       const gk = c + '|' + a.subjectId;
       const g = groupIdx[gk] === undefined ? (groupIdx[gk] = G++) : groupIdx[gk];
+      groupTotal[g] = (groupTotal[g] || 0) + n; groupClass[g] = c;
       assignments.push({ id: a.id, c, t, g, subjectId: a.subjectId, n, maxPerDay, label: a.label || a.subjectId });
       classes[c].load += n; teachers[t].load += n;
     });
@@ -72,14 +75,16 @@
     assignments.forEach(a => {
       if (a.n > a.maxPerDay * D) errors.push({ type: 'assignmentDayLimit', name: classes[a.c].name + ' / ' + a.label, load: a.n, slots: a.maxPerDay * D });
     });
-    return { D, P, S, G, classes, teachers, assignments, errors, warnings, classIdx };
+    return { D, P, S, G, groupTotal, groupClass, classes, teachers, assignments, errors, warnings, classIdx };
   }
 
   function generate(input) {
     const started = now();
     const timeLimit = input.timeLimitMs || 5000;
     const prep = prepare(input);
-    const { D, P, S, G, classes, teachers, assignments } = prep;
+    const { D, P, S, G, groupTotal, groupClass, classes, teachers, assignments } = prep;
+    // «الفترة»: المادة تأتي حصتين متتاليتين في اليوم بدل حصة واحدة كل يوم
+    const pairs = !!input.pairs;
     const C = classes.length, T = teachers.length, A = assignments.length;
 
     // الحصص (وحدات)
@@ -109,7 +114,8 @@
       const r = construct(baseSeed + attempt * 7919);
       if (!best || r.unplaced.length < best.unplaced.length) best = r;
       attempt++;
-    } while (best.unplaced.length && attempt < 30 && now() - started < timeLimit * 0.6);
+      // لو الفحص المسبق أثبت استحالة توزيع الكل (فصل/معلم أكبر من الخانات) لا فائدة من محاولات كثيرة
+    } while (best.unplaced.length && attempt < (prep.errors.length ? 3 : 30) && now() - started < timeLimit * 0.6);
 
     const st = best.state;
     const rand = rng(baseSeed ^ 0x9e3779b9);
@@ -242,7 +248,7 @@
             }
             let cost = 0;
             for (let k = 0; k < conf.length; k++) cost += 10 + ejected[conf[k]] * 2;
-            cost += st.dayG[unitG[u] * D + d] * 2 + (s % P) * 0.15 + rand() * 0.5;
+            cost += sameDayCost(st, u, s, conf) + (s % P) * 0.15 + rand() * 0.5;
             if (cost < bestCost) { bestCost = cost; bestS = s; bestConf = conf.slice(); }
           }
         }
@@ -262,6 +268,19 @@
     }
 
     /* ---------------- التكلفة ---------------- */
+    /** تكلفة وضع الوحدة u في الخانة s بالنسبة لحصص نفس المادة في نفس اليوم (للإنشاء) */
+    function sameDayCost(st, u, s, conf) {
+      const g = unitG[u], c = unitC[u], d = (s / P) | 0, p0 = s % P;
+      let n = 0, adj = false;
+      for (let p = 0; p < P; p++) {
+        const x = st.classOcc[c * S + d * P + p];
+        if (x < 0 || unitG[x] !== g || conf.indexOf(x) >= 0) continue;
+        n++; if (p === p0 - 1 || p === p0 + 1) adj = true;
+      }
+      if (!n) return 0;
+      if (!adj) return W_SPLIT + n * 3;
+      return pairs ? (n === 1 ? -4 : (n - 1) * W_SPREAD) : n * W_SPREAD / 2;
+    }
     function classDayCost(st, c, d) {
       let last = -1;
       for (let p = P - 1; p >= 0; p--) if (st.classOcc[c * S + d * P + p] >= 0) { last = p; break; }
@@ -274,16 +293,31 @@
       for (let p = 0; p < P; p++) if (st.teachOcc[t * S + d * P + p] >= 0) { if (first < 0) first = p; last = p; n++; }
       return first < 0 ? 0 : (last - first + 1 - n) * W_TEACHER_GAP;
     }
-    function assignDayCost(st, g, d) {
+    /** حصص المادة في يوم: تكرار زائد + تفريق (غير متتالية) + (وضع الفترة) حصة منفردة */
+    function dayParts(st, g, d) {
       const n = st.dayG[g * D + d];
-      return n > 1 ? (n - 1) * W_SPREAD : 0;
+      if (!n) return { rep: 0, split: 0, single: 0 };
+      let first = -1, last = -1;
+      if (n > 1) {
+        const c = groupClass[g];
+        for (let p = 0; p < P; p++) { const x = st.classOcc[c * S + d * P + p]; if (x >= 0 && unitG[x] === g) { if (first < 0) first = p; last = p; } }
+      }
+      const split = n > 1 ? last - first + 1 - n : 0;
+      if (pairs) return { rep: Math.max(0, n - 2), split, single: n === 1 && groupTotal[g] >= 2 ? 1 : 0 };
+      return { rep: n - 1, split, single: 0 };
+    }
+    function assignDayCost(st, g, d) {
+      const x = dayParts(st, g, d);
+      return x.rep * W_SPREAD + x.split * W_SPLIT + x.single * W_SINGLE;
     }
     function fullScore(st) {
-      let classGaps = 0, teacherGaps = 0, repeats = 0;
+      let classGaps = 0, teacherGaps = 0, repeats = 0, splits = 0, singles = 0;
       for (let c = 0; c < C; c++) for (let d = 0; d < D; d++) classGaps += classDayCost(st, c, d) / W_CLASS_GAP;
       for (let t = 0; t < T; t++) for (let d = 0; d < D; d++) teacherGaps += teacherDayCost(st, t, d) / W_TEACHER_GAP;
-      for (let g = 0; g < G; g++) for (let d = 0; d < D; d++) repeats += assignDayCost(st, g, d) / W_SPREAD;
-      return { classGaps, teacherGaps, repeats, score: classGaps * W_CLASS_GAP + teacherGaps * W_TEACHER_GAP + repeats * W_SPREAD };
+      for (let g = 0; g < G; g++) for (let d = 0; d < D; d++) { const x = dayParts(st, g, d); repeats += x.rep; splits += x.split ? 1 : 0; singles += x.single; }
+      let score = classGaps * W_CLASS_GAP + teacherGaps * W_TEACHER_GAP;
+      for (let g = 0; g < G; g++) for (let d = 0; d < D; d++) score += assignDayCost(st, g, d);
+      return { classGaps, teacherGaps, repeats, splits, singles, pairs, score };
     }
 
     /* ---------------- المرحلة 2: التحسين ---------------- */
@@ -291,7 +325,7 @@
       const movable = [];
       for (let u = 0; u < U; u++) if (!unitLocked[u] && st.unitSlot[u] >= 0) movable.push(u);
       if (!movable.length) return;
-      const iters = Math.min(400000, 400 * movable.length);
+      const iters = Math.min(4000000, 4000 * movable.length);
       const T0 = 3, T1 = 0.05;
       const keysC = [], keysT = [], keysA = [];
       const addKey = (arr, k) => { if (arr.indexOf(k) < 0) arr.push(k); };
@@ -302,9 +336,12 @@
         for (let i = 0; i < keysA.length; i++) sum += assignDayCost(st, (keysA[i] / D) | 0, keysA[i] % D);
         return sum;
       };
+      // الحرارة تنخفض حسب التقدم في عدد المحاولات أو الوقت (أيهما أسبق) حتى لو انتهى الوقت مبكراً
+      const t0 = now(), span = Math.max(1, deadline - t0);
+      let prog = 0;
       for (let it = 0; it < iters; it++) {
-        if ((it & 1023) === 0 && now() > deadline) break;
-        const temp = T0 * Math.pow(T1 / T0, it / iters);
+        if ((it & 1023) === 0) { const tn = now(); if (tn > deadline) break; prog = Math.max(it / iters, (tn - t0) / span); }
+        const temp = T0 * Math.pow(T1 / T0, Math.max(prog, it / iters));
         const u = movable[(rand() * movable.length) | 0];
         const s1 = st.unitSlot[u];
         const c = unitC[u];
