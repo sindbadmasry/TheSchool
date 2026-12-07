@@ -100,6 +100,7 @@ function schoolTools() {
     backupAt: 0,
     dist: { grade: '', boys: 0, girls: 0, mixed: 2, plan: null, error: '', done: false },
     quotaEdit: { id: '', v: '' },
+    planFix: { show: false, target: 0, res: null, busy: false },
     tpl: { show: false, tab: 'plan', classes: {}, lang: false, teachers: {}, remove: false, done: null, factor: 2, groups: [], langRow: null, dirty: false },
     wipe: { show: false, groups: {}, backupDone: false, backupBusy: false, code: '', input: '', busy: false, done: '' },
 
@@ -956,6 +957,131 @@ function schoolTools() {
         (pv.over.length ? ' — ⚠️ فوق النصاب: ' + pv.over.map(t => t.name + ' ' + t.load + '/' + t.q).join('، ') : '') +
         (pv.totals.vacant ? ' — ' + pv.totals.vacant + ' حصة ستبقى «يحتاج مدرس» لإكمال النصاب' : '') + (over.length ? ' — ⚠️ الحصص أكثر من خانات الجدول (' + this.totalSlots + ') في: ' + over.map(c => c.name).join('، ') : '') + (remove.length ? ' — سيُحذف ' + remove.length + ' بند ليس في الخطة.' : '');
       this.confirmAction(msg, go);
+    },
+
+
+    /* ================= اقتراح تحسين الخطة ================= */
+    openPlanFix() {
+      if (this.ttDirty) return this.notify('احفظ تعديلات الجدول أو تراجع عنها أولاً', 'error');
+      this.planFix = { show: true, target: this.totalSlots, res: null, busy: false };
+      this.buildPlanFix();
+    },
+    /**
+     * أقرب تعديل للخطة يجعل: حصص كل فصل ≤ الهدف (خانات الأسبوع)، وحصص كل معلم ≤ نصابه وخاناته المتاحة وحده اليومي.
+     * 1) الفصل الزائد: تقليل حصة واحدة في كل خطوة من أكبر مادة (من «يحتاج مدرس» أولاً، ثم من معلم فوق نصابه).
+     * 2) «يحتاج مدرس»: تعيين معلم متخصص (أو يدرّس المادة) عنده مكان في نصابه.
+     * 3) المعلم فوق نصابه: نقل بنود كاملة لمعلم مؤهل عنده مكان؛ وإلا (أولوية النصاب) الزيادة إلى «يحتاج مدرس».
+     * 4) حدود يومية تمنع التوزيع: رفع الحد اليومي للمادة/المعلم للحد الأدنى الممكن.
+     */
+    buildPlanFix() {
+      const D = this.days.length, P = this.periodsPerDay, slots = D * P;
+      const target = Math.max(1, Math.min(slots, Math.floor(this.num(this.planFix.target)) || slots));
+      this.planFix.target = target;
+      const A = this.data.Assignments.map(a => ({ id: String(a.ID), c: String(a.Class_ID), s: String(a.Subject_ID), t: String(a.Teacher_ID == null ? '' : a.Teacher_ID).trim(), p: this.num(a.Periods), md: this.num(a.Max_Per_Day) }))
+        .map(a => Object.assign(a, { p0: a.p, t0: a.t, md0: a.md, vac: 0, sp: [] }));
+      const T = {};
+      this.teachers.forEach(t => {
+        const unav = (t._unav || []).filter(k => { const m = /^(\d+)-(\d+)$/.exec(k); return m && +m[1] < D && +m[2] < P; }).length;
+        const q = this.teacherQuota(t), md = this.num(t.Max_Per_Day);
+        T[t.ID] = { t, q, avail: slots - unav, md, cap: Math.min(q || Infinity, slots - unav) };
+      });
+      const load = id => A.reduce((n, a) => n + (a.t === id ? a.p : 0) + a.sp.reduce((m, x) => m + (x.t === id ? x.k : 0), 0), 0);
+      const out_ = a => a.vac + a.sp.reduce((m, x) => m + x.k, 0);
+      const room = id => T[id] ? T[id].cap - load(id) : -Infinity;
+      const over = id => T[id] ? load(id) - T[id].cap : 0;
+      const qualified = (tid, sid) => { const t = T[tid] && T[tid].t; return !!t && (this.hasSpec(t, this.subjectName(sid)) || A.some(a => a.t === tid && a.s === sid && a.p > 0)); };
+      const notes = [];
+      const before = this.planFixStats_(A, T, target);
+
+      // 1) الفصول الزائدة عن الهدف
+      this.classes.forEach(c => {
+        const mine = A.filter(a => a.c === c.ID && a.p > 0);
+        let excess = mine.reduce((n, a) => n + a.p, 0) - target;
+        while (excess > 0) {
+          const bySub = {};
+          mine.forEach(a => { if (a.p > 0) bySub[a.s] = (bySub[a.s] || 0) + a.p; });
+          const subs = Object.keys(bySub).filter(k => bySub[k] > 1).sort((x, y) => bySub[y] - bySub[x] ||
+            Math.max(...mine.filter(a => a.s === y).map(a => over(a.t))) - Math.max(...mine.filter(a => a.s === x).map(a => over(a.t))));
+          if (!subs.length) { notes.push('فصل ' + c.Name + ': لا يمكن تقليله أكثر (كل مادة حصة واحدة)'); break; }
+          const parts = mine.filter(a => a.s === subs[0] && a.p > 0).sort((x, y) => (x.t ? 1 : 0) - (y.t ? 1 : 0) || over(y.t) - over(x.t) || y.p - x.p);
+          parts[0].p--; excess--;
+        }
+      });
+      // 2) «يحتاج مدرس» ← معلم مؤهل عنده مكان
+      A.filter(a => !a.t && a.p > 0).forEach(a => {
+        const cand = Object.keys(T).filter(id => qualified(id, a.s) && room(id) >= a.p)
+          .sort((x, y) => (this.hasSpec(T[y].t, this.subjectName(a.s)) ? 1 : 0) - (this.hasSpec(T[x].t, this.subjectName(a.s)) ? 1 : 0) || room(y) - room(x));
+        if (cand.length) a.t = cand[0];
+      });
+      // 3) المعلمون فوق نصابهم/خاناتهم
+      Object.keys(T).forEach(id => {
+        const tried = new Set();
+        for (let guard = 0; over(id) > 0 && guard < 60; guard++) {
+          const ex = over(id);
+          const mine = A.filter(a => a.t === id && a.p > 0 && !tried.has(a));
+          if (!mine.length) break;
+          mine.sort((x, y) => x.p - y.p);
+          const a = mine.find(x => x.p >= ex) || mine[mine.length - 1];
+          tried.add(a);
+          const cand = Object.keys(T).filter(r => r !== id && qualified(r, a.s) && room(r) >= a.p)
+            .sort((x, y) => (this.hasSpec(T[y].t, this.subjectName(a.s)) ? 1 : 0) - (this.hasSpec(T[x].t, this.subjectName(a.s)) ? 1 : 0) || room(y) - room(x));
+          if (cand.length) { a.t = cand[0]; continue; }
+          // لا يوجد من يأخذ البند كاملاً: نقسمه مع معلم مؤهل عنده مكان (لنفس الفصل والمادة)
+          const part = Object.keys(T).filter(r => r !== id && qualified(r, a.s) && room(r) >= 1)
+            .sort((x, y) => (this.hasSpec(T[y].t, this.subjectName(a.s)) ? 1 : 0) - (this.hasSpec(T[x].t, this.subjectName(a.s)) ? 1 : 0) || room(y) - room(x));
+          if (part.length && a.p > 1) {
+            const k = Math.min(ex, a.p - 1, room(part[0]));
+            a.p -= k; const sp = a.sp.find(x => x.t === part[0]); if (sp) sp.k += k; else a.sp.push({ t: part[0], k });
+            tried.delete(a); continue;
+          }
+          // فوق خاناته المتاحة (مستحيل التوزيع): أي معلم عنده مكان ولو غير متخصص
+          if (load(id) > T[id].avail) {
+            const any = Object.keys(T).filter(r => r !== id && room(r) >= 1 && !(T[r].t._unav || []).length).sort((x, y) => room(y) - room(x));
+            if (any.length && a.p > 1) {
+              const k = Math.min(load(id) - T[id].avail, a.p - 1, room(any[0]));
+              a.p -= k; const sp = a.sp.find(x => x.t === any[0]); if (sp) sp.k += k; else a.sp.push({ t: any[0], k, other: true });
+              tried.delete(a); continue;
+            }
+          }
+          if (this.quotaFirst) { const k = Math.min(ex, a.p); a.p -= k; a.vac += k; continue; }
+        }
+        if (over(id) > 0) notes.push(T[id].t.Name + ': زيادة ' + over(id) + ' حصة عن ' + (T[id].q && T[id].q <= T[id].avail ? 'نصابه (' + T[id].q + ')' : 'خاناته المتاحة (' + T[id].avail + ')') + ' ولا يوجد معلم مؤهل عنده مكان — أضف معلماً للمادة أو زِد النصاب' + (this.quotaFirst ? '' : '، أو فعّل أولوية النصاب لتصبح الزيادة «يحتاج مدرس»'));
+      });
+      // 4) الحدود اليومية
+      A.forEach(a => { if (a.t && a.p > 0 && a.md && a.p > a.md * D) a.md = Math.ceil(a.p / D); });
+      const tMax = [];
+      Object.keys(T).forEach(id => { const x = T[id], l = load(id); if (x.md && l > x.md * D) tMax.push({ id, from: x.md, to: Math.ceil(l / D) }); });
+
+      // العمليات بالترتيب الآمن + نصوص للعرض
+      const ops = [], items = [];
+      const cn = a => this.className(a.c) + ' — ' + this.subjectName(a.s);
+      const tn = id => id ? this.teacherName(id) : 'يحتاج مدرس';
+      A.forEach(a => { if (a.p + out_(a) !== a.p0) { ops.push({ op: 'periods', ID: a.id, Periods: a.p + out_(a) }); items.push({ k: 'reduce', text: cn(a) + ' (' + tn(a.t0) + '): ' + a.p0 + ' ← ' + (a.p + out_(a)) + ' حصة' }); } });
+      A.forEach(a => { if (a.p + out_(a) > 0 && a.md !== a.md0) { ops.push({ op: 'maxDay', ID: a.id, Max_Per_Day: a.md }); items.push({ k: 'maxDay', text: cn(a) + ': الحد اليومي ' + a.md0 + ' ← ' + a.md }); } });
+      A.forEach(a => { if (a.vac > 0) { ops.push({ op: 'vacant', ID: a.id, n: a.vac }); items.push({ k: 'vacant', text: cn(a) + ': ' + a.vac + ' حصة من ' + tn(a.t0) + ' ← «يحتاج مدرس»' }); } });
+      A.forEach(a => a.sp.forEach(x => { ops.push({ op: 'split', ID: a.id, Teacher_ID: x.t, n: x.k }); items.push({ k: 'split', text: cn(a) + ': ' + x.k + ' حصة من ' + tn(a.t0) + ' ← ' + tn(x.t) + (x.other ? ' (غير متخصص، لأن ' + tn(a.t0) + ' حصصه أكثر من خانات الأسبوع)' : '') + ' (يبقى ' + a.p + ')' }); }));
+      A.forEach(a => { if (a.p + out_(a) > 0 && a.t !== a.t0) { ops.push({ op: 'teacher', ID: a.id, Teacher_ID: a.t }); items.push({ k: a.t0 ? 'move' : 'assign', text: cn(a) + ' (' + a.p + ' حصة): ' + tn(a.t0) + ' ← ' + tn(a.t) }); } });
+      tMax.forEach(x => { ops.push({ op: 'teacherMax', ID: x.id, Max_Per_Day: x.to }); items.push({ k: 'tmax', text: this.teacherName(x.id) + ': حده اليومي ' + x.from + ' ← ' + x.to + ' (حصصه ' + load(x.id) + ')' }); });
+      const free = Object.keys(T).filter(id => T[id].q && load(id) < T[id].q).map(id => this.teacherName(id) + ' (' + (T[id].q - load(id)) + ')');
+      this.planFix.res = { ops, items, notes, free, before, after: this.planFixStats_(A, T, target), target };
+    },
+    planFixStats_(A, T, target) {
+      const cl = {}, tl = {};
+      A.forEach(a => { cl[a.c] = (cl[a.c] || 0) + a.p + (a.vac || 0) + (a.sp || []).reduce((m, x) => m + x.k, 0); if (a.t) tl[a.t] = (tl[a.t] || 0) + a.p; (a.sp || []).forEach(x => { tl[x.t] = (tl[x.t] || 0) + x.k; }); });
+      return {
+        classes: this.classes.filter(c => (cl[c.ID] || 0) > target).length,
+        teachers: Object.keys(T).filter(id => (tl[id] || 0) > T[id].cap).length,
+        vacant: A.reduce((n, a) => n + (a.t ? 0 : a.p) + (a.vac || 0), 0)
+      };
+    },
+    planFixLabel(k) { return { reduce: 'تقليل حصص', maxDay: 'حد يومي للمادة', vacant: 'إلى «يحتاج مدرس»', move: 'نقل لمعلم آخر', split: 'تقسيم مع معلم', assign: 'تعيين مدرس', tmax: 'حد يومي للمعلم' }[k] || k; },
+    async applyPlanFix() {
+      const r = this.planFix.res;
+      if (!r || !r.ops.length) return;
+      this.planFix.busy = true;
+      const res = await this.run('applyPlanFix', { ops: r.ops }, 'تم تحسين الخطة (' + r.ops.length + ' تعديل). أعد توليد الجدول الآن.');
+      this.planFix.busy = false;
+      if (res) { this.planFix.show = false; this.ttView = 'grid'; this.openGenerate(); }
     },
 
     /* ================= 11) النصاب ================= */

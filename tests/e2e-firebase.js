@@ -139,7 +139,11 @@ function del(url) {
     const j = await app(() => {
       const a = document.body._x_dataStack[0], c = a.ttClass, x = a.cellAt(c, 0, 0);
       const free = (e, d, p) => !e || (!a.teacherCells(e.teacherId, d, p).some(o => o.classId !== c) && !a.isUnavailable(a.teacherById(e.teacherId), d, p));
-      for (let p = 1; p < a.periodsPerDay; p++) { const y = a.cellAt(c, 0, p); if (y && free(x, 0, p) && free(y, 0, 0)) return p; }
+      for (let d = 0; d < a.days.length; d++) for (let p = 0; p < a.periodsPerDay; p++) {
+        if (!d && !p) continue;
+        const y = a.cellAt(c, d, p);
+        if (y && y.teacherId !== x.teacherId && free(x, d, p) && free(y, 0, 0)) return d * a.periodsPerDay + p;
+      }
       return -1;
     });
     assert(j > 0, 'no valid swap target');
@@ -1376,6 +1380,40 @@ function del(url) {
     await page.locator('.fixed:visible button', { hasText: /حفظ/ }).last().click();
     await idle();
     assert(await tr.locator('td').nth(2).textContent() === String(t.load + 1), 'quota column updated');
+  });
+
+  await step('اقتراح تحسين الخطة: يناسب عدد الحصص الأسبوعية ونصاب المعلمين ثم التوليد', async () => {
+    await D(() => { const a = document.body._x_dataStack[0]; a.currentTab = 'timetable'; a.ttView = 'plan'; if (a.ttDirty) a.loadTT(); });
+    // معلم فوق نصابه: نصابه أقل من حصصه بـ 3
+    const setup = await app(async () => {
+      const a = document.body._x_dataStack[0];
+      const t = a.teachers.filter(x => a.teacherLoad(x.ID) >= 8).sort((x, y) => a.teacherLoad(y.ID) - a.teacherLoad(x.ID))[0];
+      const q = a.teacherLoad(t.ID) - 3;
+      await a.run('saveTeacher', Object.assign({}, t, { Unavailable: t._unav || [], Quota: q }), 'ok');
+      return { id: t.ID, q, maxClass: Math.max(...a.classes.map(c => a.classLoad(c.ID))) };
+    });
+    await idle();
+    await page.click('[data-plan-fix]');
+    await page.waitForSelector('[data-plan-fix-modal]', { state: 'visible' });
+    const target = Math.min(await app(() => document.body._x_dataStack[0].totalSlots), setup.maxClass - 2);
+    await page.fill('[data-plan-target]', String(target));
+    await page.locator('[data-plan-target]').dispatchEvent('change');
+    const r = await app(() => { const p = document.body._x_dataStack[0].planFix; return { items: p.res.items.length, kinds: [...new Set(p.res.items.map(i => i.k))], before: p.res.before, after: p.res.after, notes: p.res.notes, target: p.target }; });
+    assert(r.target === target && r.before.classes > 0 && r.after.classes === 0 && r.items > 0 && r.kinds.includes('reduce'), JSON.stringify(r));
+    assert(r.after.teachers === 0 || r.notes.length, 'teacher fixed or explained: ' + JSON.stringify(r));
+    await shot('f40-plan-fix');
+    await page.click('[data-plan-apply]');
+    await idle();
+    const chk = await app(s => {
+      const a = document.body._x_dataStack[0], t = a.teacherById(s.id);
+      return { maxClass: Math.max(...a.classes.map(c => a.classLoad(c.ID))), tLoad: a.teacherLoad(s.id), q: a.teacherQuota(t), gen: a.genModal.show, view: a.ttView };
+    }, setup);
+    assert(chk.maxClass <= target && (chk.tLoad <= chk.q || r.notes.length) && chk.gen && chk.view === 'grid', JSON.stringify(chk));
+    await page.click('button:has-text("ابدأ التوليد")');
+    await page.waitForFunction(() => !!document.body._x_dataStack[0].genModal.result, null, { timeout: 30000 });
+    const g = await app(() => { const a = document.body._x_dataStack[0]; const r = a.genModal.result; return { un: r.unplaced.length, conf: a.ttConflicts, errors: r.errors.map(e => a.genErrorText(e)), unplaced: r.unplaced.slice(0, 8).map(u => a.className(u.classId) + "/" + a.subjectName(u.subjectId) + "/" + a.teacherName(u.teacherId) + ":" + u.count), notes: a.planFix.res && a.planFix.res.notes, loads: a.teachers.map(t => t.Name + "=" + a.teacherLoad(t.ID) + "/" + a.teacherQuota(t) + "/md" + t.Max_Per_Day + "/u" + (t._unav || []).length), cls: a.classes.map(c => c.Name + "=" + a.classLoad(c.ID)) }; });
+    assert(g.un === 0 && g.conf === 0, JSON.stringify(g));
+    await app(() => { const a = document.body._x_dataStack[0]; a.genModal.show = false; a.loadTT(); });
   });
 
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {

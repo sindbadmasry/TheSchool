@@ -583,6 +583,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <div x-show="quotaFirst && (overQuota.length || ttOverQuota.length)" class="card p-3 border-2 border-rose-200 bg-rose-50 space-y-2" data-quota-over>
             <p x-show="overQuota.length" class="text-xs font-black text-rose-800" x-text="overQuota.length + ' معلم فوق النصاب في الخطة الحالية: ' + overQuota.map(r => r.t.Name + ' +' + r.diff).join('، ')"></p>
             <p x-show="ttOverQuota.length" class="text-xs font-black text-rose-800" x-text="'خانات الجدول أكثر من النصاب: ' + ttOverQuota.map(x => x.t.Name + ' ' + x.cells + '/' + x.q).join('، ')"></p>
+            <button x-show="isAdmin" @click="openPlanFix()" class="w-full btn bg-indigo-600 text-white text-xs"><i class="fa-solid fa-scale-balanced ml-1"></i> اقتراح تحسين الخطة (الحصص والنصاب)</button>
             <button x-show="isAdmin" @click="enforceQuota()" class="w-full btn bg-rose-600 text-white text-xs" id="enforceQuota"><i class="fa-solid fa-scale-balanced ml-1"></i> إلزام الخطة الحالية بالنصاب</button>
             <p class="text-[10px] font-bold text-rose-700">الحصص الزائدة تُنقل إلى «يحتاج مدرس» لنفس الفصل والمادة، وتُترك خاناتها فارغة في الجدول.</p>
           </div>
@@ -722,6 +723,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button @click="openTpl()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white bg-gradient-to-l from-emerald-600 to-teal-700 shadow-md" id="tplOpen">
             <span class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
             <span class="flex-1 min-w-0"><b class="block text-sm font-black">الخطة الافتراضية</b><span class="block text-[11px] font-bold text-emerald-50">المواد وعدد الحصص لكل صف — عدّلها ثم طبقها على الفصول بضغطة</span></span>
+            <i class="fa-solid fa-chevron-left"></i>
+          </button>
+          <button @click="openPlanFix()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white bg-gradient-to-l from-indigo-600 to-violet-700 shadow-md" data-plan-fix>
+            <span class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-scale-balanced"></i></span>
+            <span class="flex-1 min-w-0"><b class="block text-sm font-black">اقتراح تحسين الخطة</b><span class="block text-[11px] font-bold text-indigo-50" x-text="'أقرب تعديل ليناسب ' + totalSlots + ' حصة أسبوعياً لكل فصل ونصاب كل معلم'"></span></span>
             <i class="fa-solid fa-chevron-left"></i>
           </button>
           <div class="flex gap-2">
@@ -1979,6 +1985,48 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </template>
       <template x-for="a in classAssignments(cellModal.classId).filter(x => isVacant(x))" :key="a.ID">
         <p class="text-[11px] font-bold text-slate-500 bg-slate-50 border border-dashed rounded-xl p-2"><i class="fa-solid fa-user-slash ml-1"></i><span x-text="subjectName(a.Subject_ID) + ': ' + a.Periods + ' حصة تحتاج مدرس — حدّد معلماً من خطة الحصص لتوزيعها'"></span></p>
+      </template>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== اقتراح تحسين الخطة ===================== -->
+<div x-show="planFix.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4" data-plan-fix-modal>
+  <div class="bg-white w-full max-w-lg rounded-t-[2rem] sm:rounded-[2rem] p-6 max-h-[92vh] overflow-y-auto custom-scrollbar">
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="font-black text-lg text-indigo-700"><i class="fa-solid fa-scale-balanced ml-1"></i> اقتراح تحسين الخطة</h3>
+      <button @click="planFix.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="space-y-3">
+      <div class="flex items-center gap-2 text-sm font-black">
+        <label class="flex-1">أقصى حصص للفصل أسبوعياً</label>
+        <input type="number" min="1" :max="totalSlots" x-model.number="planFix.target" @change="buildPlanFix()" class="inp inp-sm w-20 text-center" data-plan-target>
+        <span class="text-[11px] font-bold text-slate-400" x-text="'الخانات ' + days.length + '×' + periodsPerDay + '=' + totalSlots"></span>
+      </div>
+      <template x-if="planFix.res">
+        <div class="space-y-3">
+          <div class="grid grid-cols-3 gap-2 text-center text-xs font-black">
+            <div class="rounded-2xl p-2 bg-slate-50"><p class="text-[10px] text-slate-400">فصول أكبر من الهدف</p><p><span x-text="planFix.res.before.classes"></span> ← <span :class="planFix.res.after.classes ? 'text-rose-600' : 'text-emerald-600'" x-text="planFix.res.after.classes" data-after-classes></span></p></div>
+            <div class="rounded-2xl p-2 bg-slate-50"><p class="text-[10px] text-slate-400">معلمون فوق النصاب</p><p><span x-text="planFix.res.before.teachers"></span> ← <span :class="planFix.res.after.teachers ? 'text-rose-600' : 'text-emerald-600'" x-text="planFix.res.after.teachers" data-after-teachers></span></p></div>
+            <div class="rounded-2xl p-2 bg-slate-50"><p class="text-[10px] text-slate-400">يحتاج مدرس</p><p><span x-text="planFix.res.before.vacant"></span> ← <span x-text="planFix.res.after.vacant"></span></p></div>
+          </div>
+          <p x-show="!planFix.res.items.length" class="p-3 rounded-2xl bg-emerald-50 text-emerald-800 text-sm font-black"><i class="fa-solid fa-circle-check ml-1"></i> الخطة مناسبة لعدد الحصص والنصاب، لا توجد تعديلات مقترحة.</p>
+          <div x-show="planFix.res.items.length" class="space-y-1 max-h-72 overflow-y-auto custom-scrollbar">
+            <template x-for="(it, i) in planFix.res.items" :key="i">
+              <div class="flex items-start gap-2 text-xs font-bold p-2 rounded-xl bg-slate-50" data-plan-fix-item>
+                <span class="chip shrink-0" :class="{ reduce: 'bg-amber-100 text-amber-800', move: 'bg-indigo-100 text-indigo-800', split: 'bg-violet-100 text-violet-800', assign: 'bg-emerald-100 text-emerald-800', vacant: 'bg-rose-100 text-rose-700', maxDay: 'bg-slate-200 text-slate-700', tmax: 'bg-slate-200 text-slate-700' }[it.k]" x-text="planFixLabel(it.k)"></span>
+                <span class="flex-1" x-text="it.text"></span>
+              </div>
+            </template>
+          </div>
+          <template x-for="(n, i) in planFix.res.notes" :key="'n' + i"><p class="text-xs font-bold text-rose-700 bg-rose-50 p-2 rounded-xl"><i class="fa-solid fa-triangle-exclamation ml-1"></i><span x-text="n"></span></p></template>
+          <p x-show="planFix.res.free.length" class="text-[11px] font-bold text-slate-500"><i class="fa-solid fa-user-check ml-1 text-emerald-600"></i>معلمون عندهم مكان في نصابهم: <span x-text="planFix.res.free.join('، ')"></span></p>
+          <p class="text-[10px] font-bold text-slate-400">التقليل من أكبر مادة في الفصل (حصة واحدة كل خطوة)، والنقل لمعلم متخصص أو يدرّس المادة عنده مكان. بعد التطبيق يُطابق الجدول المحفوظ مع الخطة، ثم أعد التوليد.</p>
+          <div class="flex gap-2">
+            <button @click="planFix.show = false" class="flex-1 btn btn-s">إلغاء</button>
+            <button x-show="planFix.res.items.length" @click="applyPlanFix()" :disabled="planFix.busy" class="flex-1 btn bg-indigo-600 text-white" data-plan-apply><i class="fa-solid fa-check ml-1"></i> <span x-text="'تطبيق ' + planFix.res.items.length + ' تعديل'"></span></button>
+          </div>
+        </div>
       </template>
     </div>
   </div>

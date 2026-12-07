@@ -141,7 +141,7 @@ const FB_ACTIONS_ = {
   saveTeacher: d => saveTeacher_(d), deleteTeacher: d => deleteTeacher_(d),
   saveStudent: d => saveStudent_(d), importStudents: d => importStudents_(d),
   bulkImport: (d, u) => bulkImport_(d, u), deleteStudent: d => deleteStudent_(d),
-  saveAssignment: d => saveAssignment_(d), deleteAssignment: d => deleteById_('Assignments', d.id), enforceQuota: () => enforceQuota_(),
+  saveAssignment: d => saveAssignment_(d), deleteAssignment: d => deleteById_('Assignments', d.id), enforceQuota: () => enforceQuota_(), applyPlanFix: d => applyPlanFix_(d),
   saveTimetable: d => saveTimetable_(d), applyPlanTemplate: d => applyPlanTemplate_(d),
   saveAttendance: (d, u) => saveAttendance_(d, u), deleteAttendance: d => deleteById_('Attendance', d.id),
   saveExam: (d, u) => saveExam_(d, u), deleteExam: d => deleteById_('Exams', d.id),
@@ -641,6 +641,69 @@ function enforceQuota_() {
   }
   if (ttChanged) writeAll_('Timetable', tt);
   return out;
+}
+
+/**
+ * تطبيق «اقتراح تحسين الخطة» في معاملة واحدة. العمليات بالترتيب:
+ *  {op:'periods', ID, Periods}        تقليل/تغيير حصص بند (0 = حذف)
+ *  {op:'teacher', ID, Teacher_ID}     نقل البند (أو بند «يحتاج مدرس») لمعلم آخر — يُدمج لو للمعلم نفس المادة في الفصل
+ *  {op:'vacant', ID, n}               نقل n حصة من البند إلى «يحتاج مدرس»
+ *  {op:'split', ID, Teacher_ID, n}    نقل n حصة من البند لمعلم آخر لنفس الفصل والمادة
+ *  {op:'maxDay', ID, Max_Per_Day}     الحد اليومي للمادة
+ *  {op:'teacherMax', ID, Max_Per_Day} الحد اليومي للمعلم
+ * وفي أولوية النصاب: لا يتجاوز أي معلم نصابه بعد التطبيق.
+ */
+function applyPlanFix_(data) {
+  const ops = Array.isArray(data.ops) ? data.ops : [];
+  if (!ops.length) throw new Error('لا توجد تعديلات');
+  if (ops.length > 2000) throw new Error('عدد التعديلات كبير جداً');
+  const touchedT = {};
+  let n = 0;
+  ops.forEach(o => {
+    if (o.op === 'teacherMax') {
+      const t = findById_('Teachers', o.ID);
+      if (!t) throw new Error('المعلم غير موجود');
+      updateRow_('Teachers', t._row, { Max_Per_Day: Math.max(0, Math.min(12, Math.floor(num_(o.Max_Per_Day)))) });
+      n++; return;
+    }
+    const a = findById_('Assignments', o.ID);
+    if (!a) throw new Error('بند في الخطة غير موجود (ربما تغيّرت الخطة). أعد فتح الاقتراح.');
+    if (a.Teacher_ID) touchedT[a.Teacher_ID] = 1;
+    if (o.op === 'periods') {
+      const p = Math.floor(num_(o.Periods));
+      if (p < 0 || p > 40) throw new Error('عدد الحصص غير صحيح');
+      if (!p) deleteRow_('Assignments', a); else updateRow_('Assignments', a._row, { Periods: p });
+    } else if (o.op === 'maxDay') {
+      updateRow_('Assignments', a._row, { Max_Per_Day: Math.max(0, Math.min(12, Math.floor(num_(o.Max_Per_Day)))) });
+    } else if (o.op === 'vacant') {
+      const k = Math.min(num_(a.Periods), Math.max(0, Math.floor(num_(o.n))));
+      if (!k || isVacant_(a)) throw new Error('عملية «يحتاج مدرس» غير صحيحة');
+      if (k === num_(a.Periods)) deleteRow_('Assignments', a); else updateRow_('Assignments', a._row, { Periods: num_(a.Periods) - k });
+      addVacant_(a.Class_ID, a.Subject_ID, k, a.Max_Per_Day);
+    } else if (o.op === 'split') {
+      const tid = clean_(o.Teacher_ID), t = findById_('Teachers', tid);
+      const k = Math.min(num_(a.Periods), Math.max(0, Math.floor(num_(o.n))));
+      if (!t || !k || tid === clean_(a.Teacher_ID)) throw new Error('عملية التقسيم غير صحيحة');
+      touchedT[tid] = 1;
+      if (k === num_(a.Periods)) deleteRow_('Assignments', a); else updateRow_('Assignments', a._row, { Periods: num_(a.Periods) - k });
+      const same = readSheet_('Assignments').find(x => String(x.Class_ID) === String(a.Class_ID) && String(x.Subject_ID) === String(a.Subject_ID) && String(x.Teacher_ID) === tid);
+      if (same) updateRow_('Assignments', same._row, { Periods: num_(same.Periods) + k });
+      else appendObj_('Assignments', { ID: newId_('ASG'), Class_ID: a.Class_ID, Subject_ID: a.Subject_ID, Teacher_ID: tid, Periods: k, Max_Per_Day: a.Max_Per_Day, Notes: '' });
+    } else if (o.op === 'teacher') {
+      const tid = clean_(o.Teacher_ID), t = findById_('Teachers', tid);
+      if (!t) throw new Error('المعلم غير موجود');
+      touchedT[tid] = 1;
+      const same = readSheet_('Assignments').find(x => String(x.ID) !== String(a.ID) && String(x.Class_ID) === String(a.Class_ID) && String(x.Subject_ID) === String(a.Subject_ID) && String(x.Teacher_ID) === tid);
+      if (same) { updateRow_('Assignments', same._row, { Periods: num_(same.Periods) + num_(a.Periods) }); deleteRow_('Assignments', a); }
+      else updateRow_('Assignments', a._row, { Teacher_ID: tid, Notes: isVacant_(a) ? '' : a.Notes });
+    } else throw new Error('عملية غير معروفة');
+    n++;
+  });
+  if (quotaFirst_()) Object.keys(touchedT).forEach(id => {
+    const t = findById_('Teachers', id), q = teacherQuota_(t);
+    if (t && q && teacherLoad_(id) > q) throw new Error('بعد التطبيق يتجاوز ' + t.Name + ' نصابه (' + teacherLoad_(id) + ' من ' + q + ')، وأولوية النصاب مفعلة');
+  });
+  return { success: true, count: n };
 }
 
 function saveAssignment_(data) {

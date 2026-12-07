@@ -682,4 +682,50 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   ok(A('deleteAssignment', { id: a2.ID }));
   assert(!db.Timetable.some(e => e.Assignment_ID === a2.ID), 'orphan removed');
 }
+
+// ===== اقتراح تحسين الخطة: تطبيق العمليات في معاملة واحدة =====
+{
+  ok(A('saveSettings', { values: { Quota_Priority: 'plan' } }));
+  ok(A('saveClass', { Name: 'فصل التحسين', Grade: 'الخامس' }));
+  const c = db.Classes.find(x => x.Name === 'فصل التحسين').ID;
+  const tIds = db.Teachers.map(t => t.ID);
+  db.Subjects.slice(0, 3).forEach((sb, i) => ok(A('saveAssignment', { Class_ID: c, Subject_ID: sb.ID, Teacher_ID: tIds[i], Periods: 3, Max_Per_Day: 0 })));
+  const mine = db.Assignments.filter(a => a.Class_ID === c && a.Teacher_ID);
+  const [x1, x2, x3] = mine;
+  const other = db.Teachers.find(t => t.ID !== x2.Teacher_ID && !db.Assignments.some(a => a.Class_ID === c && a.Subject_ID === x2.Subject_ID && a.Teacher_ID === t.ID)).ID;
+  const p1 = +x1.Periods;
+  const r = ok(A('applyPlanFix', { ops: [
+    { op: 'periods', ID: x1.ID, Periods: p1 - 1 },
+    { op: 'maxDay', ID: x1.ID, Max_Per_Day: 3 },
+    { op: 'teacher', ID: x2.ID, Teacher_ID: other },
+    { op: 'vacant', ID: x3.ID, n: 1 },
+    { op: 'teacherMax', ID: other, Max_Per_Day: 6 }] }));
+  assert.strictEqual(r.count, 5);
+  const g = id => db.Assignments.find(a => a.ID === id);
+  assert.deepStrictEqual([+g(x1.ID).Periods, +g(x1.ID).Max_Per_Day], [p1 - 1, 3]);
+  assert.strictEqual(g(x2.ID).Teacher_ID, other);
+  assert(db.Assignments.find(a => a.Class_ID === c && a.Subject_ID === x3.Subject_ID && !a.Teacher_ID && +a.Periods >= 1), 'vacant created');
+  assert.strictEqual(+db.Teachers.find(t => t.ID === other).Max_Per_Day, 6);
+  // التعيين لبند «يحتاج مدرس» عند معلم يدرّس نفس المادة في الفصل يُدمج
+  const vac = db.Assignments.find(a => a.Class_ID === c && a.Subject_ID === x3.Subject_ID && !a.Teacher_ID);
+  const before = +g(x3.ID).Periods;
+  ok(A('applyPlanFix', { ops: [{ op: 'teacher', ID: vac.ID, Teacher_ID: x3.Teacher_ID }] }));
+  assert.strictEqual(+g(x3.ID).Periods, before + 1); assert(!g(vac.ID), 'merged');
+  // التقسيم مع معلم آخر لنفس الفصل والمادة
+  const x1p = +g(x1.ID).Periods, t2 = tIds.find(id => id !== x1.Teacher_ID && id !== other);
+  ok(A('applyPlanFix', { ops: [{ op: 'split', ID: x1.ID, Teacher_ID: t2, n: 1 }] }));
+  assert.strictEqual(+g(x1.ID).Periods, x1p - 1);
+  assert(db.Assignments.find(a => a.Class_ID === c && a.Subject_ID === x1.Subject_ID && a.Teacher_ID === t2 && +a.Periods === 1), 'split row');
+  fail(A('applyPlanFix', { ops: [{ op: 'split', ID: x1.ID, Teacher_ID: x1.Teacher_ID, n: 1 }] }), /التقسيم/);
+  // أولوية النصاب: لا يتجاوز معلم نصابه بعد التطبيق، وكلها أو لا شيء
+  ok(A('saveSettings', { values: { Quota_Priority: 'quota' } }));
+  ok(A('saveTeacher', Object.assign({}, db.Teachers.find(t => t.ID === other), { Quota: 1 })));
+  const snap = JSON.stringify(db.Assignments);
+  fail(A('applyPlanFix', { ops: [{ op: 'periods', ID: x1.ID, Periods: 1 }, { op: 'teacher', ID: x1.ID, Teacher_ID: other }] }), /نصابه/);
+  assert.strictEqual(JSON.stringify(db.Assignments), snap, 'atomic');
+  fail(A('applyPlanFix', { ops: [{ op: 'periods', ID: 'nope', Periods: 1 }] }), /غير موجود/);
+  fail(A('applyPlanFix', { ops: [] }), /لا توجد/);
+  fail(S('applyPlanFix', { ops: [{ op: 'periods', ID: x1.ID, Periods: 1 }] }), /صلاحية/);
+  ok(A('saveSettings', { values: { Quota_Priority: 'plan' } }));
+}
 console.log('all engine tests passed');
