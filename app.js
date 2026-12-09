@@ -282,7 +282,7 @@ function schoolApp() {
     ttView: 'grid', ttMode: 'class', ttClass: '', ttTeacher: '',
     tt: [], ttIndex: { c: {}, t: {}, iss: new WeakMap(), v: 0 }, ttDirty: false, swapFrom: null,
     cellModal: { show: false, classId: '', day: 0, period: 0 },
-    genModal: { show: false, mode: 'full', keepLocked: true, thorough: false, pairs: false, result: null },
+    genModal: { show: false, mode: 'full', keepLocked: true, thorough: false, result: null },
     asgClass: '', asgModal: { show: false }, asgForm: {},
 
     // الدرجات
@@ -1260,10 +1260,6 @@ function schoolApp() {
       const left = this.ttConflicts;
       this.notify('تم تفريغ ' + drop.size + ' خانة مخالفة' + (this.ttMissingTotal ? ' — استخدم «إكمال الناقص» لتوزيع ' + this.ttMissingTotal + ' حصة' : '') + (left ? ' — بقي ' + left + ' تعارض في حصص مثبتة' : ''), left ? 'error' : 'ok');
     },
-    /** وضع «الفترة» افتراضياً لو الخطة فيها مواد حدها اليومي حصتان أو أكثر (الخطة الافتراضية) */
-    get ttPairsDefault() {
-      return this.data.Assignments.some(a => !this.isVacant(a) && this.num(a.Max_Per_Day) >= 2);
-    },
     /** فحص مسبق قبل التوليد: فصول حصصها أكبر من خانات الأسبوع */
     get ttOverloaded() {
       const slots = this.totalSlots, load = {};
@@ -1272,7 +1268,7 @@ function schoolApp() {
       const max = list.reduce((m, x) => Math.max(m, x.load), 0);
       return { list, need: max ? Math.ceil(max / Math.max(1, this.days.length)) : 0 };
     },
-    openGenerate(mode) { this.genModal = { show: true, mode: mode || 'full', keepLocked: true, thorough: false, pairs: this.ttPairsDefault, result: null }; },
+    openGenerate(mode) { this.genModal = { show: true, mode: mode || 'full', keepLocked: true, thorough: false, result: null }; },
     /** تشغيل المولّد في الخلفية (Web Worker) حتى لا تتجمد الشاشة؛ وإن تعذر يعمل مباشرة */
     runScheduler_(input) {
       const direct = () => window.SchoolScheduler.generate(input);
@@ -1308,7 +1304,6 @@ function schoolApp() {
             // حصص «يحتاج مدرس» لا تدخل التوزيع: تبقى خاناتها فارغة
             assignments: this.data.Assignments.filter(a => !this.isVacant(a)).map(a => ({ id: String(a.ID), classId: String(a.Class_ID), teacherId: String(a.Teacher_ID), subjectId: String(a.Subject_ID), periods: this.num(a.Periods), maxPerDay: this.num(a.Max_Per_Day), label: this.subjectName(a.Subject_ID) })),
             locked: keep.filter(e => !this.cellIssues(e).some(k => TT_FIX_[k])).map(e => ({ classId: e.classId, day: e.day, period: e.period, assignmentId: e.assignmentId })),
-            pairs: !!this.genModal.pairs,
             seed: Math.floor(Math.random() * 1e9),
             timeLimitMs: this.genModal.thorough ? 15000 : 4000
           };

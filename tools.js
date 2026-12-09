@@ -51,40 +51,9 @@ function gradeRank(g) {
   return 0;
 }
 
-/**
- * الخطة الوزارية (المرحلة الابتدائية): العدد بالحصص الأسبوعية، والفترة = حصتان.
- * تُستخدم في «إعدادات الخطة» لملء الخانات الفارغة (أو المحفوظة سابقاً في الإعدادات Default_Plan).
- * a: أسماء بديلة لمطابقة مواد المدرسة تلقائياً أول مرة.
- */
-const DEFAULT_PLAN = {
-  factor: 2,
-  groups: [
-    { label: 'الصفوف الأول والثاني والثالث', grades: [1, 2, 3], rows: [
-      { name: 'اللغة العربية', periods: 9, a: ['عربي', 'لغة عربية'] },
-      { name: 'اللغة الإنجليزية', periods: 5, a: ['انجليزي', 'لغة انجليزية', 'لغة إنجليزية'] },
-      { name: 'الرياضيات', periods: 7, a: ['رياضيات', 'حساب'] },
-      { name: 'التربية الدينية', periods: 5, a: ['دين', 'تربية دينية', 'الدين'] },
-      { name: 'التربية البدنية والصحية', periods: 2, a: ['تربية رياضية', 'التربية الرياضية', 'ألعاب', 'تربية بدنية', 'التربية البدنية'] },
-      { name: 'أنشطة التوكاتسو', periods: 1, a: ['التوكاتسو', 'توكاتسو', 'أنشطة'] }] },
-    { label: 'الصفوف الرابع والخامس والسادس', grades: [4, 5, 6], rows: [
-      { name: 'اللغة العربية', periods: 9, a: ['عربي', 'لغة عربية'] },
-      { name: 'اللغة الإنجليزية', periods: 4, a: ['انجليزي', 'لغة انجليزية', 'لغة إنجليزية'] },
-      { name: 'الرياضيات', periods: 6, a: ['رياضيات', 'حساب'] },
-      { name: 'العلوم', periods: 3, a: ['علوم'] },
-      { name: 'الدراسات الاجتماعية', periods: 3, a: ['دراسات', 'دراسات اجتماعية', 'الدراسات'] },
-      { name: 'التربية الدينية', periods: 4, a: ['دين', 'تربية دينية', 'الدين'] },
-      { name: 'التربية الفنية', periods: 2, a: ['تربية فنية', 'رسم', 'فنون'] },
-      { name: 'تكنولوجيا الاتصال والمعلومات', periods: 1, a: ['تكنولوجيا المعلومات', 'حاسب آلي', 'الحاسب الآلي', 'كمبيوتر', 'الكمبيوتر', 'ICT'] },
-      { name: 'المجالات', periods: 1, a: ['مجالات', 'المهارات', 'مهارات حياتية'] },
-      { name: 'التربية الموسيقية', periods: 1, a: ['تربية موسيقية', 'موسيقى', 'الموسيقى'] },
-      { name: 'التربية البدنية والصحية', periods: 2, a: ['تربية رياضية', 'التربية الرياضية', 'ألعاب', 'تربية بدنية', 'التربية البدنية'] }] }
-  ],
-  lang: { name: 'اللغة الإنجليزية (Connect Plus)', periods: 4, a: ['Connect Plus', 'كونكت بلس', 'كونكت'] }
-};
 /** أعمدة شيت المعلمين: [الحقل، العنوان، إلزامي، أسماء بديلة] — سطر لكل مادة */
 const TCH_XLS_COLS = [['Name', 'اسم المعلم', 1, ['المعلم', 'الاسم']], ['Specialty', 'التخصص'], ['Phone', 'الهاتف', 0, ['رقم الهاتف', 'الموبايل']], ['Quota', 'النصاب الأسبوعي', 0, ['النصاب']],
   ['Max_Per_Day', 'أقصى حصص في اليوم', 0, ['الحد اليومي']], ['Subject', 'المادة', 0, ['اسم المادة']], ['Periods', 'عدد الحصص لكل فصل', 0, ['عدد الحصص', 'الحصص', 'حصص']], ['Classes', 'الفصول', 0, ['الفصل']], ['Notes', 'ملاحظات']];
-const TPL_COLORS = ['#ef4444', '#8b5cf6', '#3b82f6', '#14b8a6', '#84cc16', '#f97316', '#10b981', '#f59e0b', '#ec4899', '#6366f1', '#0ea5e9', '#a855f7', '#64748b'];
 /** نفس مفتاح المطابقة في engine.js: بدون "ال" والهمزات */
 const subjectKey = n => nameKey(n).split(' ').map(w => w.replace(/^ال(?=..)/, '')).join(' ');
 
@@ -104,7 +73,6 @@ function schoolTools() {
     dist: { grade: '', boys: 0, girls: 0, mixed: 2, plan: null, error: '', done: false },
     quotaEdit: { id: '', v: '' },
     planFix: { show: false, target: 0, res: null, busy: false },
-    tpl: { factor: 2, groups: [], langRow: null, dirty: false },
     ps: { show: false, grade: '', cells: {}, orig: {}, subs: [], edit: null, busy: false },
     tx: { show: false, fileName: '', list: [], warn: [], newSubs: [], moves: [], busy: false },
     wipe: { show: false, groups: {}, backupDone: false, backupBusy: false, code: '', input: '', busy: false, done: '' },
@@ -807,36 +775,6 @@ function schoolTools() {
       }
     },
 
-    /* ================= الخطة الافتراضية (خطة الحصص) ================= */
-    /** رقم الصف الابتدائي (1-6) أو 0 لو الصف إعدادي/ثانوي */
-    tplRank(grade) {
-      const g = nameKey(grade), st = nameKey(this.setting('Stage', ''));
-      if (/اعداد|ثانو/.test(g)) return 0;
-      if (!/ابتدا/.test(g) && /اعداد|ثانو/.test(st)) return 0;
-      const r = gradeRank(grade);
-      return r >= 1 && r <= 6 ? r : 0;
-    },
-    /** الصف ينتمي للمجموعة باسمه (من شاشة التعديل) أو برقمه 1-6 (الخطة الأصلية قبل ربطها بصفوف المدرسة) */
-    tplInGroup(g, grade) { const k = nameKey(grade), r = this.tplRank(grade); return g.grades.some(x => typeof x === 'number' ? x === r : nameKey(x) === k); },
-    tplGroupOf(c) { return this.tpl.groups.find(g => this.tplInGroup(g, c.Grade)) || null; },
-    /** مادة المدرسة المطابقة للاسم أو أحد أسمائه البديلة */
-    tplMatch(name, alias) {
-      const keys = [name].concat(alias || []).map(subjectKey);
-      const s = this.subjects.find(x => subjectKey(x.Name) === keys[0]) || this.subjects.find(x => keys.includes(subjectKey(x.Name)));
-      return s ? s.ID : '';
-    },
-    /** الخطة المحفوظة في الإعدادات أو الافتراضية، مع ربط كل مادة بمادة المدرسة */
-    tplLoad(fresh) {
-      let p = null;
-      if (!fresh) try { p = JSON.parse(this.setting('Default_Plan', '') || 'null'); } catch (e) { p = null; }
-      if (!p || !Array.isArray(p.groups)) p = JSON.parse(JSON.stringify(DEFAULT_PLAN));
-      const fix = r => ({ name: String(r.name || ''), periods: Math.max(1, Math.round(this.num(r.periods)) || 1), subjectId: r.subjectId && this.subjects.some(x => x.ID === r.subjectId) ? r.subjectId : this.tplMatch(r.name, r.a) });
-      const base = DEFAULT_PLAN.groups;
-      this.tpl.factor = Math.max(1, Math.round(this.num(p.factor)) || 2);
-      this.tpl.groups = p.groups.map((g, i) => ({ label: g.label || (base[i] || {}).label || '', grades: (g.grades || (base[i] || {}).grades || []).map(x => typeof x === 'number' || /^\d+$/.test(String(x)) ? Number(x) : String(x)), rows: (g.rows || []).map(fix) }));
-      this.tpl.langRow = fix(p.lang || DEFAULT_PLAN.lang);
-      this.tpl.dirty = !!fresh;
-    },
 
     /* ================= إعدادات الخطة (الفصول × المواد: الحصص والمعلمين) ================= */
     /** خانات الخطة من خطة الحصص الحالية (= أعمدة المعلمين): { فصل|مادة: { items:[{t, p}], vac, md } } */
@@ -944,22 +882,6 @@ function schoolTools() {
     },
     psClearCell() { const e = this.ps.edit; delete this.ps.cells[this.psKey(e.c, e.s)]; this.ps.cells = Object.assign({}, this.ps.cells); this.ps.edit = null; },
     psReset() { this.confirmAction('التراجع عن كل التعديلات غير المحفوظة والرجوع لأعمدة المعلمين؟', () => this.openPs()); },
-    /** ملء الخانات الفارغة للمرحلة الابتدائية من الخطة الوزارية (حصص «يحتاج مدرس» تُعيَّن لها المعلمين بعد ذلك) */
-    psFillMinistry() {
-      this.tplLoad(false);
-      let n = 0;
-      this.psClasses.forEach(c => {
-        const g = this.tplGroupOf(c);
-        if (!g) return;
-        g.rows.forEach(r => {
-          if (!r.subjectId || this.psCell(c.ID, r.subjectId)) return;
-          this.ps.cells[this.psKey(c.ID, r.subjectId)] = { items: [], vac: Math.round(this.num(r.periods)), md: this.tpl.factor };
-          this.psAddSub(String(r.subjectId)); n++;
-        });
-      });
-      this.ps.cells = Object.assign({}, this.ps.cells);
-      this.notify(n ? 'أُضيفت ' + n + ' خانة من الخطة الوزارية كـ«يحتاج مدرس» — اختر لها المعلمين ثم احفظ' : 'لا توجد خانات فارغة لمواد الخطة الوزارية في الفصول الابتدائية', n ? 'ok' : 'error');
-    },
     async psSave() {
       if (this.ps.edit && !this.psCommitEdit()) return false;
       const keys = this.psChanged;

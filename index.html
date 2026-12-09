@@ -2076,7 +2076,6 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <p x-text="ttOverloaded.list.slice(0, 6).map(x => x.c.Name + ': ' + x.load).join('، ') + (ttOverloaded.list.length > 6 ? '…' : '')"></p>
         <p>الحل: زِد «عدد الحصص اليومية» في الإعدادات إلى <b x-text="ttOverloaded.need"></b> (الحالي <span x-text="periodsPerDay"></span>) أو قلّل حصص هذه الفصول.</p>
       </div>
-      <label class="flex items-start gap-2 text-sm font-black" data-gen-pairs><input type="checkbox" x-model="genModal.pairs" class="w-4 h-4 mt-1 accent-indigo-600"><span>الفترة = حصتان متتاليتان<span class="block text-[10px] font-bold text-slate-400">المادة تأتي حصتين متتاليتين في اليوم (حسب حدها اليومي) بدل حصة واحدة كل يوم. بدونها تتوزع المادة على أكثر أيام ممكنة. وفي الحالتين لا تأتي المادة مرتين متفرقتين في نفس اليوم.</span></span></label>
       <label x-show="genModal.mode !== 'fill'" class="flex items-center gap-2 text-sm font-black"><input type="checkbox" x-model="genModal.keepLocked" class="w-4 h-4 accent-indigo-600"> الإبقاء على الحصص المثبتة (<span x-text="tt.filter(e => e.locked).length"></span>)</label>
       <label class="flex items-center gap-2 text-sm font-black"><input type="checkbox" x-model="genModal.thorough" class="w-4 h-4 accent-indigo-600"> بحث أعمق (أبطأ لكن نتيجة أفضل)</label>
       <div class="text-[11px] font-bold text-slate-500 bg-slate-50 rounded-2xl p-3 space-y-1">
@@ -2090,7 +2089,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="space-y-2">
           <div class="p-3 rounded-2xl text-sm font-black" :class="genModal.result.unplaced.length ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'">
             <p x-text="'تم توزيع ' + genModal.result.stats.placed + ' من ' + genModal.result.stats.total + ' حصة'"></p>
-            <p class="text-[11px] font-bold" x-text="'فراغات الطلاب: ' + genModal.result.stats.classGaps + ' — مادة متفرقة في يوم: ' + genModal.result.stats.splits + ' — ' + (genModal.result.stats.pairs ? 'حصص منفردة: ' + genModal.result.stats.singles : 'تكرار مادة في يوم: ' + genModal.result.stats.repeats) + ' — فراغات المعلمين: ' + genModal.result.stats.teacherGaps + ' — ' + (genModal.result.stats.ms / 1000).toFixed(1) + ' ث'"></p>
+            <p class="text-[11px] font-bold" x-text="'فراغات الطلاب: ' + genModal.result.stats.classGaps + ' — مادة متفرقة في يوم: ' + genModal.result.stats.splits + ' — ' + 'تكرار مادة في يوم: ' + genModal.result.stats.repeats + ' — فراغات المعلمين: ' + genModal.result.stats.teacherGaps + ' — ' + (genModal.result.stats.ms / 1000).toFixed(1) + ' ث'"></p>
           </div>
           <p x-show="genModal.result.lockedDropped" class="text-xs font-bold text-amber-800 bg-amber-50 p-2 rounded-xl" x-text="genModal.result.lockedDropped + ' حصة مثبتة لم تعد صالحة (بندها حُذف أو قلّت حصصه أو خارج الأيام/الحصص) فلم تُحفظ'"></p>
           <template x-for="(e, i) in genModal.result.errors" :key="i"><p class="text-xs font-bold text-rose-700 bg-rose-50 p-2 rounded-xl" x-text="genErrorText(e)"></p></template>
@@ -2125,7 +2124,6 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <option value="">+ عمود مادة...</option>
         <template x-for="sb in subjects.filter(x => !ps.subs.includes(String(x.ID)))" :key="sb.ID"><option :value="sb.ID" x-text="sb.Name"></option></template>
       </select>
-      <button @click="psFillMinistry()" class="chip bg-slate-100 text-slate-600" title="الخانات الفارغة في الفصول الابتدائية تأخذ عدد حصص الخطة الوزارية كـ«يحتاج مدرس»" data-ps-ministry><i class="fa-solid fa-landmark ml-1"></i>ملء الفراغات من الخطة الوزارية</button>
       <span x-show="psVacant" class="chip bg-amber-100 text-amber-800" x-text="psVacant + ' حصة يحتاج مدرس'"></span>
     </div>
     <div class="flex-1 min-h-0 overflow-auto custom-scrollbar border rounded-2xl" data-ps-grid>

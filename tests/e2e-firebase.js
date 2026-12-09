@@ -123,7 +123,7 @@ function del(url) {
       const a = document.body._x_dataStack[0], g = {};
       a.tt.forEach(e => { const k = e.classId + e.subjectId + '|' + e.day; (g[k] = g[k] || []).push(e.period); });
       const split = Object.values(g).filter(l => { l.sort((x, y) => x - y); return l.length > 1 && l[l.length - 1] - l[0] !== l.length - 1; }).length;
-      return { split, stat: a.genModal.result.stats.splits, pairsBox: !!document.querySelector('[data-gen-pairs] input') };
+      return { split, stat: a.genModal.result.stats.splits, pairsBox: !document.querySelector('[data-gen-pairs]') };
     });
     assert(q.split === 0 && q.stat === 0 && q.pairsBox, JSON.stringify(q));
     await page.locator('.fixed:visible button:has(.fa-floppy-disk)').click();
