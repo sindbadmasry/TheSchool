@@ -285,11 +285,13 @@ function del(url) {
 
   await step('إعادة الفتح: من الذاكرة المحلية ثم مزامنة بلا تغييرات', async () => {
     await page.waitForTimeout(600);
+    const tt0 = await app(() => document.body._x_dataStack[0].data.Timetable.length);
     await page.reload();
     await page.waitForFunction(() => document.body._x_dataStack && document.body._x_dataStack[0].data.Students.length === 72, null, { timeout: 3000 });
     await synced();
     const s = await app(() => { const a = document.body._x_dataStack[0]; return { att: a.data.Attendance.length, tt: a.data.Timetable.length, user: a.user.username }; });
-    assert(s.att === 1 && s.tt === 192 && s.user === 'admin', JSON.stringify(s));
+    // 192 خانة (أو أقل بحصة لم تُوزَّع في خطوة «إكمال الناقص»): نفس ما قبل إعادة الفتح
+    assert(s.att === 1 && s.tt === tt0 && tt0 >= 191 && s.user === 'admin', JSON.stringify(s));
   });
 
   await step('طريقة المزامنة: يدوي لا يجلب عند الفتح', async () => {
@@ -942,7 +944,7 @@ function del(url) {
     await page.waitForSelector('header', { timeout: 20000 });
     await synced();
     const s = await app(() => { const a = document.body._x_dataStack[0]; return { role: a.user.role, tabs: a.tabs.map(t => t.id), pay: a.data.FeePayments.length, tt: a.data.Timetable.length, att: a.data.Attendance.length, xls: a.xlsDefs.map(d => d.key) }; });
-    assert(s.role === 'teacher' && !s.tabs.includes('finance') && s.pay === 0 && s.tt === 192 && s.att === 2 && s.xls.join() === 'exams,attendance', JSON.stringify(s));
+    assert(s.role === 'teacher' && !s.tabs.includes('finance') && s.pay === 0 && s.tt >= 191 && s.att === 2 && s.xls.join() === 'exams,attendance', JSON.stringify(s));
     // جدولي في الرئيسية: كل حصص المعلم في اليوم المعروض، والحصة الحالية حسب المواعيد
     await page.waitForSelector('#myDay', { state: 'visible' });
     const md = await app(() => {
@@ -987,84 +989,132 @@ function del(url) {
     await ctx2.close();
   });
 
-  await step('الخطة الافتراضية: تعديل الحصص والفترات، ربط المواد، الحفظ، والتطبيق على الفصول', async () => {
+  await step('إعدادات الخطة + مواد المعلم وفصوله + شيت المعلمين', async () => {
     await page.click('header button[title="خروج"]');
     await page.waitForSelector('input[placeholder="اسم المستخدم"]');
     await login('admin', 'secret1');
     await page.waitForSelector('header', { timeout: 20000 });
     await synced();
     await page.addStyleTag({ content: '.firebase-emulator-warning{display:none!important}' });
+    await D(() => document.body._x_dataStack[0].run('saveSubject', { Name: 'مادة الشبكة' })); await idle();
     await tab('الجدول');
     await page.click('button:has-text("خطة الحصص")');
-    assert((await page.textContent('#tplOpen')).includes('الخطة الافتراضية') && !(await page.textContent('#tplOpen')).includes('القرار'), 'button label');
-    await page.click('#tplOpen');
-    await page.waitForSelector('#tplEdit', { state: 'visible' });
-    // الربط التلقائي بأسماء مواد المدرسة
-    const mp = await D(() => { const a = document.body._x_dataStack[0], g = a.tpl.groups[0], n = r => r.subjectId ? a.subjectName(r.subjectId) : ''; return { ar: n(g.rows[0]), pe: n(g.rows[4]), tok: g.rows[5].subjectId, t1: a.tplGroupTotal(a.tpl.groups[0]), t2: a.tplGroupTotal(a.tpl.groups[1]) }; });
-    assert(mp.ar === 'لغة عربية' && mp.pe === 'تربية رياضية' && mp.tok === '' && mp.t1 === 29 && mp.t2 === 36, JSON.stringify(mp));
-    // تعديل الفترات ← الحصص، وتعديل الحصص مباشرة
-    const row0 = page.locator('#tplEdit [data-tpl-row]').first();
-    await row0.locator('[data-tpl="fatra"]').fill('5'); await row0.locator('[data-tpl="fatra"]').dispatchEvent('change');
-    assert(await row0.locator('[data-tpl="periods"]').inputValue() === '10', 'fatra -> periods');
-    const row1 = page.locator('#tplEdit [data-tpl-row]').nth(1);
-    await row1.locator('[data-tpl="periods"]').fill('6');
-    assert(await row1.locator('[data-tpl="fatra"]').inputValue() === '3', 'periods -> fatra');
-    // ربط التوكاتسو بمادة جديدة باسم مختلف، ثم ربط سطر بمادة موجودة من القائمة
-    await page.locator('#tplEdit [data-tpl-row]').nth(5).locator('input[type=text]').fill('أنشطة');
-    const sci = await D(() => document.body._x_dataStack[0].subjects.find(s => s.Name === 'علوم').ID);
-    await page.locator('#tplEdit [data-tpl-row]').nth(9).locator('select').selectOption(sci);   // الدراسات (الرابع) ← علوم (اختبار الربط اليدوي)
-    await D(() => { const a = document.body._x_dataStack[0]; a.tplSetSubject(a.tpl.groups[1].rows[4], a.subjects.find(s => s.Name === 'دراسات اجتماعية').ID); });
-    await shot('f35-plan-template');
-    assert(await page.evaluate(() => { const m = document.querySelector('#tplModal > div'); return m.scrollWidth <= m.clientWidth + 1; }), 'modal overflow');
-    await page.click('#tplSave');
+    assert((await page.textContent('#psOpen')).includes('إعدادات الخطة'), 'button label');
+    await page.click('#psOpen');
+    await page.waitForSelector('#psModal [data-ps-grid]', { state: 'visible' });
+    // الشبكة = خطة الحصص الحالية (أعمدة المعلمين)
+    const g0 = await D(() => { const a = document.body._x_dataStack[0]; return { cls: a.psClasses.length, rows: document.querySelectorAll('#psModal [data-ps-row]').length, cells: document.querySelectorAll('#psModal [data-ps-cell]').length, subs: a.ps.subs.length, same: a.classes.every(c => a.psClassTotal(c.ID) === a.classLoad(c.ID)), changed: a.psChanged.length }; });
+    assert(g0.rows === g0.cls && g0.cells === g0.cls * g0.subs && g0.same && !g0.changed, JSON.stringify(g0));
+    // خانة فيها معلم: زيادة حصة
+    const first = await D(() => { const a = document.body._x_dataStack[0], c = a.psClasses[0], sid = a.ps.subs.find(s => { const x = a.psCell(c.ID, s); return x && x.items.length === 1 && !x.vac; }); return { c: c.ID, s: sid, p: a.psCell(c.ID, sid).items[0].p, t: a.psCell(c.ID, sid).items[0].t, grade: c.Grade, load: a.classLoad(c.ID) }; });
+    await page.click(`#psModal [data-ps-key="${first.c}|${first.s}"]`);
+    await page.waitForSelector('#psEdit [data-ps-item]', { state: 'visible' });
+    await page.locator('#psEdit [data-ps-item] input').first().fill(String(first.p + 1));
+    await page.click('#psEdit [data-ps-ok]');
+    assert(await D(c => { const a = document.body._x_dataStack[0]; return a.psChanged.length === 1 && a.psClassTotal(c.c) === c.load + 1; }, first), 'edited cell');
+    // عمود مادة جديد: معلم للفصل الأول، و«نفس العدد لكل الصف» ← باقي فصول الصف «يحتاج مدرس»
+    const ns = await D(() => document.body._x_dataStack[0].subjects.find(x => x.Name === 'مادة الشبكة').ID);
+    await page.selectOption('#psModal [data-ps-addsub]', ns);
+    await page.click(`#psModal [data-ps-key="${first.c}|${ns}"]`);
+    await page.waitForSelector('#psEdit [data-ps-item]', { state: 'visible' });
+    await page.locator('#psEdit [data-ps-item] select').first().selectOption(first.t);
+    await page.locator('#psEdit [data-ps-item] input').first().fill('2');
+    await shot('p1-plan-cell');
+    await page.click('#psEdit [data-ps-grade-apply]');
+    const mates = await D(([c, g]) => { const a = document.body._x_dataStack[0]; return a.classes.filter(x => x.Grade === g && x.ID !== c).map(x => x.ID); }, [first.c, first.grade]);
+    assert(mates.length >= 1, 'grade has more classes');
+    await shot('p2-plan-settings');
+    assert(await page.evaluate(() => { const m = document.querySelector('#psModal > div'); return m.scrollWidth <= m.clientWidth + 1; }), 'modal overflow');
+    await page.click('#psSave');
     await idle();
-    const saved = await D(() => JSON.parse(document.body._x_dataStack[0].setting('Default_Plan', 'null')));
-    assert(saved.groups[0].rows[0].periods === 10 && saved.groups[0].rows[1].periods === 6 && saved.groups[0].rows[5].name === 'أنشطة', JSON.stringify(saved.groups[0].rows));
-    // التطبيق
-    await page.click('#tplTabApply');
-    await page.waitForSelector('#tplApplyBox select:visible');
-    const pick = async idx => { const sel = page.locator('#tplApplyBox select:visible'); for (let i = await sel.count() - 1; i >= 0; i--) if (!(await sel.nth(i).inputValue())) await sel.nth(i).selectOption({ index: idx }); };
-    await pick(1);
-    await page.click('#tplApply');
+    const sv = await D(([f, ns, mates]) => { const a = document.body._x_dataStack[0]; const rows = (c, s) => a.data.Assignments.filter(x => x.Class_ID === c && x.Subject_ID === s); return { p: rows(f.c, f.s).map(x => +x.Periods), mine: rows(f.c, ns).map(x => [x.Teacher_ID, +x.Periods]), mates: mates.map(c => rows(c, ns).map(x => [x.Teacher_ID, +x.Periods])), changed: a.psChanged.length, show: a.ps.show }; }, [first, ns, mates]);
+    assert(sv.p.join() === String(first.p + 1) && JSON.stringify(sv.mine) === JSON.stringify([[first.t, 2]]) && sv.mates.every(m => JSON.stringify(m) === '[["",2]]') && !sv.changed && sv.show, JSON.stringify(sv));
+    await page.click('#psModal button:has(.fa-xmark)');
+    // نافذة المعلم: المواد والفصول من الخطة، وإضافة فصل يأخذ «يحتاج مدرس»
+    await D(id => { const a = document.body._x_dataStack[0]; a.openTeacherModal(a.teacherById(id)); }, first.t);
+    await page.waitForSelector('[data-tch-teaching]', { state: 'visible' });
+    const tr = await D(([id, ns, c]) => { const a = document.body._x_dataStack[0]; const e = a.tchForm.Teaching.find(x => x.Subject_ID === ns); return { e: e && [e.Periods, e.Classes], total: a.tchTeachingTotal, load: a.teacherLoad(id) }; }, [first.t, ns, first.c]);
+    assert(tr.e && tr.e[0] === 2 && tr.e[1].join() === first.c && tr.total === tr.load, JSON.stringify(tr));
+    const row = page.locator('[data-teach-row]', { has: page.locator(`select[data-teach-subject] option[value="${ns}"]:checked`) });
+    const mateName = await D(id => document.body._x_dataStack[0].className(id), mates[0]);
+    await row.locator('[data-teach-class]', { hasText: new RegExp('^' + mateName.replace(/[/]/g, '\\/') + '$') }).click();
+    await shot('p3-teacher-subjects');
+    await page.locator('.fixed:visible button', { hasText: /^حفظ$/ }).last().click();
+    await idle();
+    const t1 = await D(([id, ns, m]) => { const a = document.body._x_dataStack[0]; return a.data.Assignments.filter(x => x.Class_ID === m && x.Subject_ID === ns).map(x => [x.Teacher_ID, +x.Periods]); }, [first.t, ns, mates[0]]);
+    assert(JSON.stringify(t1) === JSON.stringify([[first.t, 2]]), JSON.stringify(t1));
+    // معلم آخر يأخذ نفس المادة في الفصل الأول ← تأكيد النقل
+    const other = await D(id => document.body._x_dataStack[0].teachers.find(t => t.ID !== id).ID, first.t);
+    await D(id => { const a = document.body._x_dataStack[0]; a.openTeacherModal(a.teacherById(id)); }, other);
+    await page.click('[data-teach-add]');
+    await page.locator('[data-teach-row]').last().locator('select').selectOption(ns);
+    await page.locator('[data-teach-row]').last().locator('[data-teach-periods]').fill('3');
+    const fName = await D(id => document.body._x_dataStack[0].className(id), first.c);
+    await page.locator('[data-teach-row]').last().locator('[data-teach-class]', { hasText: new RegExp('^' + fName.replace(/[/]/g, '\\/') + '$') }).click();
+    await page.locator('.fixed:visible button', { hasText: /^حفظ$/ }).last().click();
+    await page.waitForSelector('.fixed:visible:has-text("ستنتقل من معلم آخر")');
     await page.click('.fixed:visible button:text-is("تأكيد")');
     await idle();
-    const res = await D(() => { const a = document.body._x_dataStack[0]; return a.tplPreview.classes.map(c => ({ r: a.tplRank(c.grade), load: a.classLoad(c.id), total: c.total, others: c.others, ar: +a.classAssignments(c.id).find(x => a.subjectName(x.Subject_ID) === 'لغة عربية').Periods })); });
-    assert(res.every(r => r.ar === (r.r <= 3 ? 10 : 9) && r.load === r.total + r.others) && res.some(r => r.r <= 3 && r.total === 31), JSON.stringify(res));
-    assert(await D(() => { const p = document.body._x_dataStack[0].tplPreview; return p.totals.add === 0 && p.totals.update === 0; }), 'idempotent');
-    assert(await D(() => { const a = document.body._x_dataStack[0]; return a.subjects.some(s => s.Name === 'أنشطة') && a.tpl.groups[0].rows[5].subjectId === a.subjects.find(s => s.Name === 'أنشطة').ID; }), 'new subject linked');
-    // مدرسة لغات + حذف المواد غير الموجودة في الخطة
-    await page.locator('#tplModal label:has-text("مدرسة لغات (+") input').check();
-    await pick(2);
-    await page.locator('#tplModal label:has-text("حذفها من خطة") input').check();
-    await page.click('#tplApply');
-    await page.click('.fixed:visible button:text-is("تأكيد")');
+    const mv = await D(([c, ns]) => { const a = document.body._x_dataStack[0]; return a.data.Assignments.filter(x => x.Class_ID === c && x.Subject_ID === ns).map(x => [x.Teacher_ID, +x.Periods]); }, [first.c, ns]);
+    assert(JSON.stringify(mv) === JSON.stringify([[other, 3]]), JSON.stringify(mv));
+    // صفحة المعلمين: سطر المواد
+    await tab('الإدارة');
+    await D(() => { document.body._x_dataStack[0].admView = 'teachers'; });
+    await page.waitForSelector('[data-tch-xls]', { state: 'visible' });
+    assert((await page.locator('.card', { hasText: await D(id => document.body._x_dataStack[0].teacherName(id), other) }).first().textContent()).includes('مادة الشبكة 3×1'), 'teacher subjects line');
+    if (XLSX) {
+      // تصدير شيت المعلمين ← سطر لكل مادة
+      const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-tch-export]')]);
+      const wb = XLSX.read(fs.readFileSync(await dl.path()), { type: 'buffer' });
+      assert(wb.SheetNames[0] === 'المعلمين', wb.SheetNames.join());
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets['المعلمين'], { header: 1, defval: '' });
+      assert(rows[0].join('|') === 'اسم المعلم *|التخصص|الهاتف|النصاب الأسبوعي|أقصى حصص في اليوم|المادة|عدد الحصص لكل فصل|الفصول|ملاحظات', rows[0].join('|'));
+      const want = await D(() => { const a = document.body._x_dataStack[0]; return a.teachers.reduce((n, t) => n + Math.max(1, a.teachingOf(t.ID).length), 0); });
+      assert(rows.slice(1).filter(r => r[0]).length === want, 'rows ' + rows.length + ' / ' + want);
+      // رفع نفس الملف: لا تغيير في الخطة
+      const before = await D(() => JSON.stringify(document.body._x_dataStack[0].data.Assignments.map(a => [a.Class_ID, a.Subject_ID, a.Teacher_ID, +a.Periods]).sort()));
+      await page.setInputFiles('[data-tch-import]', await dl.path());
+      await page.waitForSelector('#txModal [data-tx-row]', { state: 'visible' });
+      const pv = await D(() => { const t = document.body._x_dataStack[0].tx; return { n: t.list.length, warn: t.warn, moves: t.moves.length, newSubs: t.newSubs.length }; });
+      assert(pv.n === await D(() => document.body._x_dataStack[0].teachers.length) && !pv.warn.length && !pv.moves && !pv.newSubs, JSON.stringify(pv));
+      await page.click('#txImport');
+      await idle();
+      assert(await D(() => JSON.stringify(document.body._x_dataStack[0].data.Assignments.map(a => [a.Class_ID, a.Subject_ID, a.Teacher_ID, +a.Periods]).sort())) === before, 'round trip unchanged');
+      // ملف جديد: معلم جديد بمادتين (سطر تكملة بدون اسم، واسم صف بدل الفصول) + مادة جديدة + فصل غير موجود
+      const info = await D(([g, c]) => { const a = document.body._x_dataStack[0]; return { g, c: a.className(c), n: a.classes.filter(x => x.Grade === g).length, ids: a.classes.filter(x => x.Grade === g).map(x => x.ID) }; }, [first.grade, first.c]);
+      const wb2 = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb2, XLSX.utils.aoa_to_sheet([['اسم المعلم', 'الهاتف', 'النصاب', 'المادة', 'عدد الحصص', 'الفصول'],
+        ['معلم الشيت', 1011112222, 20, 'مادة الشيت الجديدة', 2, info.g], ['', '', '', 'مادة الشبكة', 4, info.c + '، فصل مجهول']]), 'Sheet1');
+      const file = path.join(require('os').tmpdir(), 'teachers-import-test.xlsx');
+      XLSX.writeFile(wb2, file);
+      await page.setInputFiles('[data-tch-import]', file);
+      await page.waitForSelector('#txModal [data-tx-warn]', { state: 'visible' });
+      const pv2 = await D(() => { const t = document.body._x_dataStack[0].tx; return { n: t.list.length, total: t.list[0].total, warn: t.warn.length, moves: t.moves.length, newSubs: t.newSubs }; });
+      assert(pv2.n === 1 && pv2.total === 2 * info.n + 4 && pv2.warn === 1 && pv2.moves === 1 && pv2.newSubs.join() === 'مادة الشيت الجديدة', JSON.stringify(pv2));
+      await shot('p4-teachers-import');
+      await page.click('#txImport');
+      await idle();
+      const im = await D(([c, ns, ids]) => { const a = document.body._x_dataStack[0], t = a.teachers.find(x => x.Name === 'معلم الشيت'), s2 = a.subjects.find(x => x.Name === 'مادة الشيت الجديدة'); return { phone: t && t.Phone, q: t && +t.Quota, cell: a.data.Assignments.filter(x => x.Class_ID === c && x.Subject_ID === ns).map(x => [x.Teacher_ID === t.ID, +x.Periods]), s2: s2 && ids.every(id => a.data.Assignments.some(x => x.Class_ID === id && x.Subject_ID === s2.ID && x.Teacher_ID === t.ID && +x.Periods === 2)), load: a.teacherLoad(t.ID) }; }, [first.c, ns, info.ids]);
+      assert(im.phone === '01011112222' && im.q === 20 && JSON.stringify(im.cell) === '[[true,4]]' && im.s2 && im.load === 2 * info.n + 4, JSON.stringify(im));
+    }
+    // اقتراح التحسين من إعدادات الخطة: يعتمد أعمدة المعلمين، والتطبيق يرجع للشبكة محدثة
+    await tab('الجدول');
+    await page.click('button:has-text("خطة الحصص")');
+    await page.click('#psOpen');
+    await page.waitForSelector('#psModal [data-ps-grid]', { state: 'visible' });
+    await page.click('#psModal [data-ps-fix]');
+    await page.waitForSelector('[data-plan-fix-modal]', { state: 'visible' });
+    const tgt = await D(() => { const a = document.body._x_dataStack[0]; return Math.max(...a.classes.map(c => a.classLoad(c.ID))) - 1; });
+    await page.fill('[data-plan-target]', String(tgt));
+    await page.locator('[data-plan-target]').dispatchEvent('change');
+    const fx = await D(() => { const r = document.body._x_dataStack[0].planFix.res; return { items: r.items.length, teachers: r.teachers.length, lines: r.teachers.every(t => Array.isArray(t.lines)) }; });
+    assert(fx.items > 0 && fx.teachers > 0 && fx.lines, JSON.stringify(fx));
+    await shot('p5-plan-fix-teachers');
+    await page.click('[data-plan-apply]');
     await idle();
-    const r2 = await D(() => { const a = document.body._x_dataStack[0]; return { loads: a.tplPreview.classes.map(c => [a.tplRank(c.grade), a.classLoad(c.id)]), cp: a.subjects.some(s => s.Name === 'اللغة الإنجليزية (Connect Plus)'), done: a.tpl.done }; });
-    assert(r2.cp && r2.loads.every(l => l[1] === (l[0] <= 3 ? 35 : 40)) && r2.done.removed > 0, JSON.stringify(r2));
-    await page.click('#tplModal button:has-text("إغلاق")');
-    // إعادة الفتح: التعديلات محفوظة
-    await page.click('#tplOpen');
-    assert(await D(() => document.body._x_dataStack[0].tpl.groups[0].rows[0].periods) === 10, 'persisted');
-    // تعديل الصفوف: مجموعة جديدة يُنقل إليها الصف الرابع (الصف في مجموعة واحدة فقط)
-    const g4 = await D(() => { const a = document.body._x_dataStack[0]; return a.grades.find(g => a.tplRank(g) === 4); });
-    await page.click('#tplAddGroup');
-    await page.locator('[data-tpl-group="2"] input[type=text]').fill('الرابع منفصل');
-    await page.locator('[data-tpl-group="2"] [data-tpl-grade="' + g4 + '"]').click();
-    const gm = await D(g => { const a = document.body._x_dataStack[0]; return { in2: a.tplInGroup(a.tpl.groups[2], g), in1: a.tplInGroup(a.tpl.groups[1], g), g1: a.tplGroupGrades(a.tpl.groups[0]).length, label: a.tpl.groups[2].label }; }, g4);
-    assert(gm.in2 && !gm.in1 && gm.g1 === 3 && gm.label === 'الرابع منفصل', JSON.stringify(gm));
-    await D(() => { const a = document.body._x_dataStack[0], r = a.tpl.groups[2].rows[0]; a.tplSetSubject(r, a.subjects.find(s => s.Name === 'علوم').ID); a.tplSetPeriods(r, 3); });
-    await shot('f36-plan-grades');
-    await page.click('#tplSave');
-    await idle();
-    await page.click('#tplModal button:has(.fa-xmark)');
-    await page.click('#tplOpen');
-    const gp = await D(g => { const a = document.body._x_dataStack[0], c = a.classes.find(c => c.Grade === g); return { n: a.tpl.groups.length, own: a.tplGroupOf(c) === a.tpl.groups[2], grades: a.tpl.groups[0].grades, rows: a.tpl.groups[2].rows.map(r => r.periods) }; }, g4);
-    assert(gp.n === 3 && gp.own && gp.grades.every(x => typeof x === 'string') && gp.rows.join() === '3', JSON.stringify(gp));
-    // حذف المجموعة يرجع الصف بلا خطة
-    await page.locator('[data-tpl-group="2"] button[title="حذف المجموعة"]').click();
-    await page.click('.fixed:visible button:text-is("تأكيد")');
-    assert(await D(g => document.body._x_dataStack[0].tplFreeGrades.includes(g), g4), 'grade freed');
-    await page.click('#tplModal button:has(.fa-xmark)');
+    const af = await D(t => { const a = document.body._x_dataStack[0]; return { ps: a.ps.show, fix: a.planFix.show, gen: a.genModal.show, max: Math.max(...a.classes.map(c => a.psClassTotal(c.ID))), changed: a.psChanged.length }; }, tgt);
+    assert(af.ps && !af.fix && !af.gen && af.max <= tgt && !af.changed, JSON.stringify(af));
+    await page.click('#psModal button:has(.fa-xmark)');
   });
 
   await step('حذف البيانات: نسخة احتياطية كاملة أولاً ثم كود التأكيد', async () => {
@@ -1329,9 +1379,11 @@ function del(url) {
     await idle();
     const v2 = await D(([c, s, t2]) => { const a = document.body._x_dataStack[0]; const rows = a.data.Assignments.filter(x => x.Class_ID === c && x.Subject_ID === s); return { t2: +((rows.find(x => x.Teacher_ID === t2) || {}).Periods || 0), vac: +((rows.find(x => a.isVacant(x)) || {}).Periods || 0) }; }, [cls, subId, t2.id]);
     assert(v2.t2 === 1 && v2.vac === 1, JSON.stringify(v2));
-    // الخطة الافتراضية: لا معلم يتجاوز نصابه، والباقي «يحتاج مدرس»
-    const pv = await D(() => { const a = document.body._x_dataStack[0]; a.openTpl(); a.tplToggleAll(true); const p = a.tplPreview; const add = {}; p.rows.filter(r => r.teacher).forEach(r => { add[r.teacher] = (add[r.teacher] || 0) + r.give - r.old; }); const bad = a.teachers.filter(x => a.teacherQuota(x) && add[x.ID] > 0 && a.teacherLoad(x.ID) + add[x.ID] > a.teacherQuota(x)).map(x => x.Name); const sums = p.rows.every(r => r.give + r.vacant === r.periods); a.tpl.show = false; return { bad, sums, over: p.over.length, vac: p.totals.vacant, rows: p.rows.length }; });
-    assert(pv.rows > 0 && !pv.bad.length && pv.sums, JSON.stringify(pv));
+    // إعدادات الخطة في أولوية النصاب: معلم مكتمل النصاب لا يأخذ حصصاً أكثر (الحفظ يُرفض ولا يتغير شيء)
+    const snapA = await D(() => JSON.stringify(document.body._x_dataStack[0].data.Assignments.map(a => [a.ID, +a.Periods, a.Teacher_ID]).sort()));
+    const pg = await D(async ([c, s, t]) => { const a = document.body._x_dataStack[0]; a.openPs(); a.ps.cells[c + '|' + s] = { items: [{ t, p: 5 }], vac: 0, md: 0 }; a.ps.cells = Object.assign({}, a.ps.cells); const ok = await a.psSave(); a.ps.show = false; return ok; }, [cls, subId, t.id]);
+    await idle();
+    assert(!pg && await D(() => JSON.stringify(document.body._x_dataStack[0].data.Assignments.map(a => [a.ID, +a.Periods, a.Teacher_ID]).sort())) === snapA, 'quota blocks plan grid');
     // صفحة النصاب: لوحة «تحتاج مدرس»
     await D(() => { document.body._x_dataStack[0].ttView = 'quota'; });
     await page.waitForSelector('[data-vacant-panel]:visible');

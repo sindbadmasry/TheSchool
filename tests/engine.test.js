@@ -728,4 +728,83 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   fail(S('applyPlanFix', { ops: [{ op: 'periods', ID: x1.ID, Periods: 1 }] }), /صلاحية/);
   ok(A('saveSettings', { values: { Quota_Priority: 'plan' } }));
 }
+
+// ===== مواد المعلم وفصوله (أعمدة المعلم = بنوده في خطة الحصص) + شيت المعلمين + إعدادات الخطة =====
+{
+  ok(A('saveSettings', { values: { Quota_Priority: 'plan' } }));
+  ok(A('saveClass', { Name: 'تدريس 1', Grade: 'تدريس' })); ok(A('saveClass', { Name: 'تدريس 2', Grade: 'تدريس' }));
+  const [k1, k2] = ['تدريس 1', 'تدريس 2'].map(n => db.Classes.find(c => c.Name === n).ID);
+  ok(A('saveSubject', { Name: 'مادة تدريس' })); const ms = db.Subjects.find(x => x.Name === 'مادة تدريس').ID;
+  const rowsOf = (c, sub) => db.Assignments.filter(a => a.Class_ID === c && a.Subject_ID === sub);
+  // معلم جديد بمادة في فصلين (4 حصص لكل فصل)
+  const r1 = ok(A('saveTeacher', { Name: 'معلم التدريس', Teaching: [{ Subject_ID: ms, Periods: 4, Classes: [k1, k2] }] }));
+  const ta = db.Teachers.find(t => t.Name === 'معلم التدريس').ID;
+  assert.strictEqual((r1.result || r1).id, ta);
+  assert.deepStrictEqual([k1, k2].map(c => rowsOf(c, ms).map(a => [a.Teacher_ID, +a.Periods])), [[[ta, 4]], [[ta, 4]]]);
+  // تحقق: فصل مكرر، حصص خطأ، بدون فصول
+  fail(A('saveTeacher', { ID: ta, Name: 'معلم التدريس', Teaching: [{ Subject_ID: ms, Periods: 4, Classes: [k1] }, { Subject_ID: ms, Periods: 2, Classes: [k1] }] }), /مكررة/);
+  fail(A('saveTeacher', { ID: ta, Name: 'معلم التدريس', Teaching: [{ Subject_ID: ms, Periods: 0, Classes: [k1] }] }), /عدد حصص/);
+  fail(A('saveTeacher', { ID: ta, Name: 'معلم التدريس', Teaching: [{ Subject_ID: ms, Periods: 2, Classes: [] }] }), /اختر فصول/);
+  // معلم آخر يأخذ نفس المادة في فصل 2: مرفوض بدون تأكيد النقل، ومع التأكيد تنتقل
+  const tb0 = ok(A('saveTeacher', { Name: 'معلم التدريس 2' })); const tb = (tb0.result || tb0).id;
+  fail(A('saveTeacher', { ID: tb, Name: 'معلم التدريس 2', Teaching: [{ Subject_ID: ms, Periods: 3, Classes: [k2] }] }), /أكّد نقلها/);
+  const mv = ok(A('saveTeacher', { ID: tb, Name: 'معلم التدريس 2', Teaching: [{ Subject_ID: ms, Periods: 3, Classes: [k2] }], Move: true }));
+  assert.strictEqual((mv.result || mv).moved.length, 1);
+  assert.deepStrictEqual(rowsOf(k2, ms).map(a => [a.Teacher_ID, +a.Periods]), [[tb, 3]]);
+  // حذف فصل من مواد المعلم: حصصه تصبح «يحتاج مدرس»، ومعلم يأخذها تُخصم منها
+  ok(A('saveTeacher', { ID: ta, Name: 'معلم التدريس', Teaching: [] }));
+  assert.deepStrictEqual(rowsOf(k1, ms).map(a => [a.Teacher_ID, +a.Periods]), [['', 4]]);
+  ok(A('saveTeacher', { ID: tb, Name: 'معلم التدريس 2', Teaching: [{ Subject_ID: ms, Periods: 3, Classes: [k1, k2] }] }));
+  assert.deepStrictEqual(rowsOf(k1, ms).map(a => [a.Teacher_ID, +a.Periods]).sort(), [['', 1], [tb, 3]].sort());
+  // بدون Teaching: لا تتغير مواده (مثل تعديل النصاب)
+  const n0 = db.Assignments.length;
+  ok(A('saveTeacher', { ID: tb, Name: 'معلم التدريس 2', Quota: 20 }));
+  assert.strictEqual(db.Assignments.length, n0);
+  // أولوية النصاب: لا يتجاوز نصابه
+  ok(A('saveSettings', { values: { Quota_Priority: 'quota' } }));
+  fail(A('saveTeacher', { ID: tb, Name: 'معلم التدريس 2', Quota: 5, Teaching: [{ Subject_ID: ms, Periods: 3, Classes: [k1, k2] }] }), /أكثر من نصابه/);
+  ok(A('saveSettings', { values: { Quota_Priority: 'plan' } }));
+
+  // شيت المعلمين: معلم جديد + مادة جديدة + نقل من معلم ليس في الملف + معلمان في الملف لنفس الخانة يبقيان
+  const imp = ok(A('importTeachers', { items: [
+    { Name: 'معلم الشيت', Phone: '01000000001', Quota: 18, Teaching: [{ Subject_Name: 'مادة الشيت', Periods: 2, Classes: [k1, k2] }, { Subject_Name: 'مادة تدريس', Periods: 3, Classes: [k2] }] },
+    { Name: 'معلم التدريس', Teaching: [{ Subject_Name: 'مادة تدريس', Periods: 4, Classes: [k1] }] },
+    { Name: 'معلم التدريس 2', Specialty: 'تدريس' }
+  ] }));
+  const ir = imp.result || imp;
+  assert.deepStrictEqual([ir.added, ir.updated, ir.subjects], [1, 2, 1]);
+  const tc = db.Teachers.find(t => t.Name === 'معلم الشيت');
+  assert.strictEqual(tc.Phone, '01000000001'); assert.strictEqual(+tc.Quota, 18);
+  const ns = db.Subjects.find(x => x.Name === 'مادة الشيت').ID;
+  assert.deepStrictEqual([k1, k2].map(c => rowsOf(c, ns).map(a => [a.Teacher_ID, +a.Periods])), [[[tc.ID, 2]], [[tc.ID, 2]]]);
+  // k2/مادة تدريس: كانت مع معلم التدريس 2 (في الملف بدون مواد ← ليس محمياً) فانتقلت
+  assert.deepStrictEqual(rowsOf(k2, ms).map(a => [a.Teacher_ID, +a.Periods]), [[tc.ID, 3]]);
+  assert(ir.moved.length === 2, JSON.stringify(ir.moved));
+  // k1/مادة تدريس: معلم التدريس أخذها ← الشاغر يُخصم، ومعلم التدريس 2 (ليس في مواد الملف) نُقلت منه
+  assert.deepStrictEqual(rowsOf(k1, ms).map(a => [a.Teacher_ID, +a.Periods]), [[ta, 4]]);
+  assert.strictEqual(db.Teachers.find(t => t.Name === 'معلم التدريس 2').Specialty, 'تدريس');
+  fail(A('importTeachers', { items: [{ Name: 'x' }, { Name: 'X ' }] }), /مكرر/);
+  fail(A('importTeachers', { items: [{ Name: 'y', Quota: 99 }] }), /النصاب/);
+  fail(A('importTeachers', { items: [{ Name: 'y', Teaching: [{ Subject_Name: 'مادة الشيت', Periods: 2, Classes: ['nope'] }] }] }), /الفصل غير موجود/);
+  fail(S('importTeachers', { items: [{ Name: 'y' }] }), /صلاحية/);
+
+  // إعدادات الخطة: خانة بمعلمَين + شاغر + حد يومي، ثم مسح خانة
+  const pg = ok(A('savePlanGrid', { Cells: [
+    { Class_ID: k1, Subject_ID: ns, Items: [{ Teacher_ID: tc.ID, Periods: 2 }, { Teacher_ID: ta, Periods: 1 }], Vacant: 1, Max_Per_Day: 2 },
+    { Class_ID: k2, Subject_ID: ns, Items: [], Vacant: 0 }
+  ] }));
+  assert.strictEqual((pg.result || pg).cells, 2);
+  assert.deepStrictEqual(rowsOf(k1, ns).map(a => [a.Teacher_ID, +a.Periods, +a.Max_Per_Day]).sort(), [[tc.ID, 2, 2], [ta, 1, 2], ['', 1, 2]].sort());
+  assert.strictEqual(rowsOf(k2, ns).length, 0);
+  fail(A('savePlanGrid', { Cells: [{ Class_ID: k1, Subject_ID: ns, Items: [{ Teacher_ID: 'nope', Periods: 2 }] }] }), /المعلم غير موجود/);
+  fail(A('savePlanGrid', { Cells: [{ Class_ID: k1, Subject_ID: ns, Items: [{ Teacher_ID: ta, Periods: 31 }] }] }), /من 1 إلى 30/);
+  fail(A('savePlanGrid', { Cells: [] }), /لا توجد/);
+  fail(S('savePlanGrid', { Cells: [{ Class_ID: k1, Subject_ID: ns, Items: [] }] }), /صلاحية/);
+  ok(A('saveSettings', { values: { Quota_Priority: 'quota' } }));
+  ok(A('saveTeacher', Object.assign({}, db.Teachers.find(t => t.ID === ta), { Quota: 5 })));
+  const snap = JSON.stringify(db.Assignments);
+  fail(A('savePlanGrid', { Cells: [{ Class_ID: k2, Subject_ID: ns, Items: [{ Teacher_ID: ta, Periods: 3 }] }] }), /أكثر من نصابه/);
+  assert.strictEqual(JSON.stringify(db.Assignments), snap, 'atomic');
+  ok(A('saveSettings', { values: { Quota_Priority: 'plan' } }));
+}
 console.log('all engine tests passed');

@@ -52,8 +52,8 @@ function gradeRank(g) {
 }
 
 /**
- * الخطة الافتراضية لخطة الحصص (المرحلة الابتدائية). العدد بالحصص الأسبوعية، والفترة = حصتان افتراضياً.
- * المدرسة تعدّل الأعداد والمواد وربطها بموادها، وتُحفظ في الإعدادات (Default_Plan).
+ * الخطة الوزارية (المرحلة الابتدائية): العدد بالحصص الأسبوعية، والفترة = حصتان.
+ * تُستخدم في «إعدادات الخطة» لملء الخانات الفارغة (أو المحفوظة سابقاً في الإعدادات Default_Plan).
  * a: أسماء بديلة لمطابقة مواد المدرسة تلقائياً أول مرة.
  */
 const DEFAULT_PLAN = {
@@ -81,6 +81,9 @@ const DEFAULT_PLAN = {
   ],
   lang: { name: 'اللغة الإنجليزية (Connect Plus)', periods: 4, a: ['Connect Plus', 'كونكت بلس', 'كونكت'] }
 };
+/** أعمدة شيت المعلمين: [الحقل، العنوان، إلزامي، أسماء بديلة] — سطر لكل مادة */
+const TCH_XLS_COLS = [['Name', 'اسم المعلم', 1, ['المعلم', 'الاسم']], ['Specialty', 'التخصص'], ['Phone', 'الهاتف', 0, ['رقم الهاتف', 'الموبايل']], ['Quota', 'النصاب الأسبوعي', 0, ['النصاب']],
+  ['Max_Per_Day', 'أقصى حصص في اليوم', 0, ['الحد اليومي']], ['Subject', 'المادة', 0, ['اسم المادة']], ['Periods', 'عدد الحصص لكل فصل', 0, ['عدد الحصص', 'الحصص', 'حصص']], ['Classes', 'الفصول', 0, ['الفصل']], ['Notes', 'ملاحظات']];
 const TPL_COLORS = ['#ef4444', '#8b5cf6', '#3b82f6', '#14b8a6', '#84cc16', '#f97316', '#10b981', '#f59e0b', '#ec4899', '#6366f1', '#0ea5e9', '#a855f7', '#64748b'];
 /** نفس مفتاح المطابقة في engine.js: بدون "ال" والهمزات */
 const subjectKey = n => nameKey(n).split(' ').map(w => w.replace(/^ال(?=..)/, '')).join(' ');
@@ -101,7 +104,9 @@ function schoolTools() {
     dist: { grade: '', boys: 0, girls: 0, mixed: 2, plan: null, error: '', done: false },
     quotaEdit: { id: '', v: '' },
     planFix: { show: false, target: 0, res: null, busy: false },
-    tpl: { show: false, tab: 'plan', classes: {}, lang: false, teachers: {}, remove: false, done: null, factor: 2, groups: [], langRow: null, dirty: false },
+    tpl: { factor: 2, groups: [], langRow: null, dirty: false },
+    ps: { show: false, grade: '', cells: {}, orig: {}, subs: [], edit: null, busy: false },
+    tx: { show: false, fileName: '', list: [], warn: [], newSubs: [], moves: [], busy: false },
     wipe: { show: false, groups: {}, backupDone: false, backupBusy: false, code: '', input: '', busy: false, done: '' },
 
     initTools() {
@@ -814,26 +819,6 @@ function schoolTools() {
     /** الصف ينتمي للمجموعة باسمه (من شاشة التعديل) أو برقمه 1-6 (الخطة الأصلية قبل ربطها بصفوف المدرسة) */
     tplInGroup(g, grade) { const k = nameKey(grade), r = this.tplRank(grade); return g.grades.some(x => typeof x === 'number' ? x === r : nameKey(x) === k); },
     tplGroupOf(c) { return this.tpl.groups.find(g => this.tplInGroup(g, c.Grade)) || null; },
-    get tplClasses() {
-      const gi = c => this.tpl.groups.indexOf(this.tplGroupOf(c));
-      return this.classes.filter(c => this.tplGroupOf(c)).sort((a, b) => gi(a) - gi(b) || this.grades.indexOf(a.Grade) - this.grades.indexOf(b.Grade) || String(a.Name).localeCompare(String(b.Name), 'ar', { numeric: true }));
-    },
-    /** الصفوف التابعة للمجموعة من صفوف المدرسة */
-    tplGroupGrades(g) { return this.grades.filter(x => this.tplInGroup(g, x)); },
-    /** تفعيل/إلغاء صف في مجموعة (الصف في مجموعة واحدة فقط) */
-    tplToggleGrade(g, grade) {
-      const on = this.tplInGroup(g, grade);
-      this.tpl.groups.forEach(x => { x.grades = this.tplGroupGrades(x).filter(n => n !== grade); });
-      if (!on) g.grades.push(grade);
-      this.tpl.dirty = true;
-    },
-    tplAddGroup() { this.tpl.groups.push({ label: 'مجموعة صفوف ' + (this.tpl.groups.length + 1), grades: [], rows: [{ name: '', periods: 2, subjectId: '' }] }); this.tpl.dirty = true; },
-    tplDelGroup(i) {
-      const g = this.tpl.groups[i];
-      this.confirmAction('حذف «' + (g.label || 'المجموعة') + '» وموادها من الخطة الافتراضية؟', () => { this.tpl.groups.splice(i, 1); this.tpl.dirty = true; });
-    },
-    /** صفوف المدرسة غير الموجودة في أي مجموعة */
-    get tplFreeGrades() { return this.grades.filter(x => !this.tpl.groups.some(g => this.tplInGroup(g, x))); },
     /** مادة المدرسة المطابقة للاسم أو أحد أسمائه البديلة */
     tplMatch(name, alias) {
       const keys = [name].concat(alias || []).map(subjectKey);
@@ -852,118 +837,348 @@ function schoolTools() {
       this.tpl.langRow = fix(p.lang || DEFAULT_PLAN.lang);
       this.tpl.dirty = !!fresh;
     },
-    openTpl() {
-      this.tpl = Object.assign(this.tpl, { show: true, tab: 'plan', classes: {}, lang: /لغات/.test(String(this.setting('Affiliation', ''))), teachers: {}, remove: false, done: null });
-      this.tplLoad(false);
-      this.tplClasses.forEach(c => { this.tpl.classes[c.ID] = true; });
-    },
-    tplFatra(r) { return Math.round(r.periods / this.tpl.factor * 100) / 100; },
-    tplSetFatra(r, v) { const n = Math.round(this.num(v) * this.tpl.factor); if (n >= 1) { r.periods = n; this.tpl.dirty = true; } },
-    tplSetPeriods(r, v) { const n = Math.round(this.num(v)); if (n >= 1) { r.periods = n; this.tpl.dirty = true; } },
-    tplSetName(r, v) { r.name = v; if (!r.subjectId) r.subjectId = this.tplMatch(v); this.tpl.dirty = true; },
-    tplSetSubject(r, id) { r.subjectId = id; if (id) r.name = this.subjectName(id); this.tpl.dirty = true; },
-    tplAddRow(g) { g.rows.push({ name: '', periods: 2, subjectId: '' }); this.tpl.dirty = true; },
-    tplDelRow(g, i) { g.rows.splice(i, 1); this.tpl.dirty = true; },
-    tplGroupTotal(g) { return g.rows.reduce((t, r) => t + this.num(r.periods), 0); },
-    tplReset() { this.confirmAction('استعادة الخطة الافتراضية الأصلية (المواد والأعداد)؟ تعديلاتك غير المحفوظة ستضيع.', () => this.tplLoad(true)); },
-    tplPlanJson() {
-      const row = r => ({ name: String(r.name).trim(), periods: Math.round(this.num(r.periods)), subjectId: r.subjectId || '' });
-      return JSON.stringify({ factor: this.tpl.factor, groups: this.tpl.groups.map(g => ({ label: String(g.label || '').trim(), grades: this.tplGroupGrades(g).length ? this.tplGroupGrades(g) : g.grades, rows: g.rows.filter(r => String(r.name).trim()).map(row) })), lang: row(this.tpl.langRow) });
-    },
-    async tplSave(silent) {
-      const bad = this.tpl.groups.some(g => g.rows.some(r => String(r.name).trim() && !(this.num(r.periods) >= 1)));
-      if (bad) { this.notify('راجع عدد الحصص (حصة واحدة على الأقل لكل مادة)', 'error'); return false; }
-      const ok = await this.run('saveSettings', { values: { Default_Plan: this.tplPlanJson() } }, silent ? '' : 'تم حفظ الخطة الافتراضية');
-      if (ok) this.tpl.dirty = false;
-      return !!ok;
-    },
-    /** المعاينة: لكل فصل مختار بنود الخطة، والمعلم المقترح، والفرق مع خطته الحالية */
-    get tplPreview() {
-      const load = {}, quota = {}, qFirst = this.quotaFirst;
-      const out = { rows: [], classes: [], subjects: [], missingTeacher: {}, others: [], quotaMiss: [], over: [], totals: { add: 0, update: 0, same: 0, skip: 0, newSubs: 0, vacant: 0 } };
-      this.teachers.forEach(t => { load[t.ID] = this.teacherLoad(t.ID); quota[t.ID] = this.teacherQuota(t); });
-      const subs = {};
-      this.tplClasses.filter(c => this.tpl.classes[c.ID]).forEach(c => {
-        const g = this.tplGroupOf(c), cur = this.classAssignments(c.ID);
-        const rows = g.rows.concat(this.tpl.lang && this.tpl.langRow ? [this.tpl.langRow] : []).filter(r => String(r.name).trim() && this.num(r.periods) >= 1);
-        const used = new Set();
-        let total = 0;
-        rows.forEach((row, i) => {
-          const sub = row.subjectId ? this.subjects.find(x => x.ID === row.subjectId) : null;
-          const name = sub ? sub.Name : String(row.name).trim(), key = sub ? sub.ID : 'new:' + subjectKey(name);
-          const periods = Math.round(this.num(row.periods));
-          total += periods;
-          if (!subs[key]) subs[key] = { key, name, exists: !!sub, color: TPL_COLORS[Object.keys(subs).length % TPL_COLORS.length] };
-          // بند المعلم وبند «يحتاج مدرس» (إن وجد) لنفس المادة
-          const ex = sub ? cur.find(a => String(a.Subject_ID) === String(sub.ID) && !this.isVacant(a)) : null;
-          const vac = sub ? cur.find(a => String(a.Subject_ID) === String(sub.ID) && this.isVacant(a)) : null;
-          if (ex) used.add(ex.ID);
-          if (vac) used.add(vac.ID);
-          const exP = ex ? this.num(ex.Periods) : 0, vacP = vac ? this.num(vac.Periods) : 0;
-          // المتبقي في نصاب المعلم (مع إرجاع حصصه الحالية في نفس البند)
-          const room = id => (quota[id] ? quota[id] - (load[id] || 0) + (ex && String(ex.Teacher_ID) === String(id) ? exP : 0) : 1e6);
-          let teacher = ex ? ex.Teacher_ID : (this.tpl.teachers[key] || '');
-          if (!ex && teacher && qFirst && room(teacher) <= 0) teacher = '';
-          if (!teacher) {
-            // المتخصصون: من يسع نصابه المادة كلها أولاً، ثم الأكثر متبقياً، ثم الأقل حصصاً
-            const cand = this.teachers.filter(t => this.hasSpec(t, name) || this.hasSpec(t, row.name))
-              .sort((a, b) => ((room(b.ID) >= periods) - (room(a.ID) >= periods)) || (room(b.ID) - room(a.ID)) || ((load[a.ID] || 0) - (load[b.ID] || 0)));
-            const pick = qFirst ? cand.find(t => room(t.ID) > 0) : cand[0];
-            if (pick) teacher = pick.ID;
-          }
-          // أولوية النصاب: المعلم يأخذ ما يسعه نصابه فقط، والباقي «يحتاج مدرس»
-          const give = !teacher ? 0 : qFirst ? Math.max(0, Math.min(periods, room(teacher))) : periods;
-          const vacant = qFirst ? periods - give : 0;
-          if (teacher) load[teacher] = (load[teacher] || 0) + give - exP;
-          const status = !qFirst && !teacher ? 'skip'
-            : exP === give && vacP === vacant && (ex || !give) ? 'same' : !ex && !vac ? 'add' : 'update';
-          if (!teacher) out.missingTeacher[key] = name;
-          if (vacant) { out.quotaMiss.push(c.Name + ' — ' + name + ' (' + vacant + ')'); out.totals.vacant += vacant; }
-          out.totals[status]++;
-          out.rows.push({ classId: c.ID, className: c.Name, key, subjectId: sub ? sub.ID : '', name, periods, old: exP, teacher, give, vacant, status, color: subs[key].color });
-        });
-        const others = cur.filter(a => !used.has(a.ID));
-        others.forEach(a => out.others.push({ id: a.ID, className: c.Name, name: this.subjectName(a.Subject_ID), periods: this.num(a.Periods) }));
-        out.classes.push({ id: c.ID, name: c.Name, grade: c.Grade, total, others: others.reduce((t, a) => t + this.num(a.Periods), 0) });
+
+    /* ================= إعدادات الخطة (الفصول × المواد: الحصص والمعلمين) ================= */
+    /** خانات الخطة من خطة الحصص الحالية (= أعمدة المعلمين): { فصل|مادة: { items:[{t, p}], vac, md } } */
+    psFromData() {
+      const cells = {};
+      this.data.Assignments.forEach(a => {
+        const k = a.Class_ID + '|' + a.Subject_ID, c = cells[k] = cells[k] || { items: [], vac: 0, md: 0 };
+        if (this.isVacant(a)) c.vac += this.num(a.Periods);
+        else { const x = c.items.find(i => i.t === String(a.Teacher_ID)); if (x) x.p += this.num(a.Periods); else c.items.push({ t: String(a.Teacher_ID), p: this.num(a.Periods) }); }
+        c.md = Math.max(c.md, this.num(a.Max_Per_Day));
       });
-      // حذف المواد غير الموجودة في الخطة يخفف الحمل قبل الحكم على النصاب
-      if (this.tpl.remove) out.others.forEach(o => { const a = this.data.Assignments.find(x => x.ID === o.id); if (a) load[a.Teacher_ID] = (load[a.Teacher_ID] || 0) - this.num(a.Periods); });
-      out.over = this.teachers.filter(t => quota[t.ID] && load[t.ID] > quota[t.ID]).map(t => ({ id: t.ID, name: t.Name, load: load[t.ID], q: quota[t.ID] }));
-      out.subjects = Object.values(subs);
-      out.totals.newSubs = out.subjects.filter(x => !x.exists).length;
+      return cells;
+    },
+    openPs() {
+      if (this.ttDirty) return this.notify('احفظ تعديلات الجدول أو تراجع عنها أولاً', 'error');
+      const cells = this.psFromData();
+      const used = new Set(Object.keys(cells).map(k => k.split('|')[1]));
+      this.ps = { show: true, grade: this.ps.grade && this.grades.includes(this.ps.grade) ? this.ps.grade : '', cells, orig: JSON.parse(JSON.stringify(cells)), subs: this.subjects.filter(x => used.has(String(x.ID))).map(x => String(x.ID)), edit: null, busy: false };
+    },
+    psKey(c, s) { return c + '|' + s; },
+    psCell(c, s) { return this.ps.cells[this.psKey(c, s)] || null; },
+    psTotal(cell) { return cell ? cell.items.reduce((n, i) => n + this.num(i.p), 0) + this.num(cell.vac) : 0; },
+    get psClasses() {
+      return this.classes.filter(c => !this.ps.grade || c.Grade === this.ps.grade)
+        .sort((a, b) => this.grades.indexOf(a.Grade) - this.grades.indexOf(b.Grade) || String(a.Name).localeCompare(String(b.Name), 'ar', { numeric: true }));
+    },
+    psClassTotal(cid) { return this.ps.subs.reduce((n, s) => n + this.psTotal(this.psCell(cid, s)), 0) + Object.keys(this.ps.cells).filter(k => k.startsWith(cid + '|') && !this.ps.subs.includes(k.split('|')[1])).reduce((n, k) => n + this.psTotal(this.ps.cells[k]), 0); },
+    psSubTotal(sid) { return this.psClasses.reduce((n, c) => n + this.psTotal(this.psCell(c.ID, sid)), 0); },
+    /** الخانات المعدلة عن المحفوظ */
+    get psChanged() {
+      const norm = c => c ? JSON.stringify({ i: c.items.filter(i => i.t && this.num(i.p) > 0).map(i => [i.t, this.num(i.p)]).sort(), v: this.num(c.vac), m: this.psTotal(c) ? this.num(c.md) : 0 }) : JSON.stringify({ i: [], v: 0, m: 0 });
+      const keys = new Set(Object.keys(this.ps.cells).concat(Object.keys(this.ps.orig)));
+      return [...keys].filter(k => norm(this.ps.cells[k]) !== norm(this.ps.orig[k]));
+    },
+    /** حمل كل معلم حسب الخانات الحالية في الشاشة */
+    get psLoads() {
+      const l = {};
+      Object.values(this.ps.cells).forEach(c => c.items.forEach(i => { if (i.t) l[i.t] = (l[i.t] || 0) + this.num(i.p); }));
+      return l;
+    },
+    get psTeacherRows() {
+      const l = this.psLoads;
+      return this.teachers.filter(t => l[t.ID] || this.teacherLoad(t.ID)).map(t => ({ t, load: l[t.ID] || 0, q: this.teacherQuota(t), avail: this.totalSlots - (t._unav || []).length }))
+        .sort((a, b) => ((b.q && b.load > b.q) - (a.q && a.load > a.q)) || b.load - a.load);
+    },
+    get psVacant() { return Object.values(this.ps.cells).reduce((n, c) => n + this.num(c.vac), 0); },
+    psShortName(id) { const n = String(this.teacherName(id) || ''); const w = n.split(' '); return w.length > 2 ? w.slice(0, 2).join(' ') : n; },
+    psAddSub(id) { if (id && !this.ps.subs.includes(id)) this.ps.subs.push(id); },
+    psEditCell(c, s) {
+      const cell = this.psCell(c.ID, s);
+      const items = cell ? cell.items.map(i => ({ t: i.t, p: i.p })) : [];
+      if (!items.length) {
+        // اقتراح المعلم: من يدرّس المادة في فصل آخر بنفس الصف، ثم من يدرّسها، ثم المتخصص
+        const same = this.classes.filter(x => x.Grade === c.Grade && x.ID !== c.ID).map(x => this.psCell(x.ID, s)).find(x => x && x.items.length);
+        const ref = same || Object.values(this.ps.cells).find(x => x.items.length && Object.keys(this.ps.cells).find(k => this.ps.cells[k] === x).endsWith('|' + s));
+        items.push({ t: '', p: ref ? this.psTotal(ref) : 2 });
+      }
+      this.ps.edit = { c: c.ID, cn: c.Name, grade: c.Grade, s, sn: this.subjectName(s), items, vac: cell ? cell.vac : 0, md: cell ? cell.md : 0 };
+    },
+    /** المعلمون المرشحون للمادة: من يدرّسها ثم المتخصص ثم الباقي */
+    psTeacherOptions(s) {
+      if (!s) return [];
+      const sn = this.subjectName(s), l = this.psLoads;
+      const teaches = id => Object.keys(this.ps.cells).some(k => k.endsWith('|' + s) && this.ps.cells[k].items.some(i => i.t === id));
+      const rank = t => (teaches(t.ID) ? 2 : 0) + (this.hasSpec(t, sn) ? 1 : 0);
+      return this.teachers.slice().sort((a, b) => rank(b) - rank(a) || this.byName(a, b)).map(t => ({ id: t.ID, label: t.Name + ' (' + (l[t.ID] || 0) + (this.teacherQuota(t) ? '/' + this.teacherQuota(t) : '') + ')' + (rank(t) ? ' ★' : '') }));
+    },
+    /** الخانة المفتوحة للتعديل (كائن فارغ بعد الإغلاق حتى لا تفشل تعبيرات النافذة أثناء إخفائها) */
+    get psE() { return this.ps.edit || { items: [], c: '', s: '', cn: '', sn: '', grade: '', vac: 0, md: 0 }; },
+    psEditTotal() { const e = this.ps.edit; return e ? e.items.reduce((n, i) => n + this.num(i.p), 0) + this.num(e.vac) : 0; },
+    psCommitEdit(close) {
+      const e = this.ps.edit;
+      if (!e) return true;
+      const items = [];
+      for (const i of e.items) {
+        const p = Math.round(this.num(i.p));
+        if (!i.t && !p) continue;
+        if (!i.t) { this.notify('اختر المعلم أو اجعل الحصص «يحتاج مدرس»', 'error'); return false; }
+        if (!(p >= 1 && p <= 30)) { this.notify('عدد الحصص من 1 إلى 30', 'error'); return false; }
+        const x = items.find(y => y.t === i.t); if (x) x.p += p; else items.push({ t: i.t, p });
+      }
+      const vac = Math.max(0, Math.round(this.num(e.vac))), md = Math.max(0, Math.min(12, Math.round(this.num(e.md))));
+      const k = this.psKey(e.c, e.s);
+      if (!items.length && !vac) delete this.ps.cells[k];
+      else this.ps.cells[k] = { items, vac, md };
+      this.ps.cells = Object.assign({}, this.ps.cells);
+      if (close !== false) this.ps.edit = null;
+      return true;
+    },
+    /** نفس عدد الحصص لكل فصول الصف (المعلم يبقى كما هو؛ الخانة الفارغة تصبح «يحتاج مدرس») */
+    psApplyGrade() {
+      if (!this.psCommitEdit(false)) return;
+      const e = this.ps.edit, T = this.psEditTotal();
+      if (!T) return;
+      let n = 0;
+      this.classes.filter(c => c.Grade === e.grade && c.ID !== e.c).forEach(c => {
+        const k = this.psKey(c.ID, e.s), cell = this.ps.cells[k];
+        if (!cell) { this.ps.cells[k] = { items: [], vac: T, md: this.num(e.md) }; n++; return; }
+        if (cell.items.length === 1 && T - this.num(cell.vac) >= 1) { cell.items[0].p = T - this.num(cell.vac); n++; }
+        else if (!cell.items.length) { cell.vac = T; n++; }
+      });
+      this.ps.cells = Object.assign({}, this.ps.cells);
+      this.ps.edit = null;
+      this.notify(n ? 'تم ضبط ' + this.subjectName(e.s) + ' = ' + T + ' حصة في ' + n + ' فصل من ' + e.grade : 'لا توجد فصول أخرى في الصف', n ? 'ok' : 'error');
+    },
+    psClearCell() { const e = this.ps.edit; delete this.ps.cells[this.psKey(e.c, e.s)]; this.ps.cells = Object.assign({}, this.ps.cells); this.ps.edit = null; },
+    psReset() { this.confirmAction('التراجع عن كل التعديلات غير المحفوظة والرجوع لأعمدة المعلمين؟', () => this.openPs()); },
+    /** ملء الخانات الفارغة للمرحلة الابتدائية من الخطة الوزارية (حصص «يحتاج مدرس» تُعيَّن لها المعلمين بعد ذلك) */
+    psFillMinistry() {
+      this.tplLoad(false);
+      let n = 0;
+      this.psClasses.forEach(c => {
+        const g = this.tplGroupOf(c);
+        if (!g) return;
+        g.rows.forEach(r => {
+          if (!r.subjectId || this.psCell(c.ID, r.subjectId)) return;
+          this.ps.cells[this.psKey(c.ID, r.subjectId)] = { items: [], vac: Math.round(this.num(r.periods)), md: this.tpl.factor };
+          this.psAddSub(String(r.subjectId)); n++;
+        });
+      });
+      this.ps.cells = Object.assign({}, this.ps.cells);
+      this.notify(n ? 'أُضيفت ' + n + ' خانة من الخطة الوزارية كـ«يحتاج مدرس» — اختر لها المعلمين ثم احفظ' : 'لا توجد خانات فارغة لمواد الخطة الوزارية في الفصول الابتدائية', n ? 'ok' : 'error');
+    },
+    async psSave() {
+      if (this.ps.edit && !this.psCommitEdit()) return false;
+      const keys = this.psChanged;
+      if (!keys.length) { this.notify('لا توجد تعديلات'); return true; }
+      const cells = keys.map(k => { const [c, s] = k.split('|'), x = this.ps.cells[k]; return { Class_ID: c, Subject_ID: s, Items: x ? x.items.map(i => ({ Teacher_ID: i.t, Periods: i.p })) : [], Vacant: x ? x.vac : 0, Max_Per_Day: x ? x.md : 0 }; });
+      // التنبيه فقط لمن زادت حصصه بالتعديل وصار فوق نصابه
+      const over = this.psTeacherRows.filter(r => r.q && r.load > r.q && r.load > this.teacherLoad(r.t.ID));
+      const go = async () => {
+        this.ps.busy = true;
+        const res = await this.run('savePlanGrid', { Cells: cells }, 'تم حفظ إعدادات الخطة (' + cells.length + ' خانة) — أعمدة المعلمين اتحدثت');
+        this.ps.busy = false;
+        if (res) { const g = this.ps.grade; this.openPs(); this.ps.grade = g; }
+        return !!res;
+      };
+      if (over.length && !this.quotaFirst) { this.confirmAction('فوق النصاب: ' + over.map(r => r.t.Name + ' ' + r.load + '/' + r.q).join('، ') + ' — حفظ على أي حال؟', go); return false; }
+      return go();
+    },
+    psOpenFix() {
+      if (this.psChanged.length) return this.notify('احفظ تعديلات إعدادات الخطة أولاً', 'error');
+      this.openPlanFix(true);
+    },
+
+    /* ================= مواد المعلم وفصوله (في نافذة المعلم) ================= */
+    /** بنود المعلم في خطة الحصص مجمعة: مادة + حصص لكل فصل + الفصول */
+    teachingOf(tid) {
+      const byCS = {};
+      this.data.Assignments.filter(a => !this.isVacant(a) && String(a.Teacher_ID) === String(tid)).forEach(a => {
+        const k = a.Class_ID + '|' + a.Subject_ID;
+        byCS[k] = (byCS[k] || 0) + this.num(a.Periods);
+      });
+      const groups = {};
+      Object.keys(byCS).forEach(k => {
+        const [c, s] = k.split('|'), g = groups[s + '|' + byCS[k]] = groups[s + '|' + byCS[k]] || { Subject_ID: s, Periods: byCS[k], Classes: [] };
+        g.Classes.push(c);
+      });
+      const order = id => this.classes.findIndex(c => c.ID === id);
+      return Object.values(groups).map(g => Object.assign(g, { Classes: g.Classes.sort((a, b) => order(a) - order(b)) }))
+        .sort((a, b) => this.subjectName(a.Subject_ID).localeCompare(this.subjectName(b.Subject_ID), 'ar') || b.Periods - a.Periods);
+    },
+    tchAddTeaching() {
+      const used = new Set(this.tchForm.Teaching.map(e => e.Subject_ID));
+      const sub = this.subjects.find(x => this.hasSpec(this.tchForm, x.Name) && !used.has(x.ID));
+      this.tchForm.Teaching.push({ Subject_ID: sub ? sub.ID : '', Periods: 2, Classes: [] });
+    },
+    tchToggleClass(e, cid) { const i = e.Classes.indexOf(cid); if (i >= 0) e.Classes.splice(i, 1); else e.Classes.push(cid); },
+    tchGradeClasses(g) { return this.classes.filter(c => c.Grade === g).sort((a, b) => String(a.Name).localeCompare(String(b.Name), 'ar', { numeric: true })); },
+    tchToggleGrade(e, g) {
+      const ids = this.tchGradeClasses(g).map(c => c.ID), all = ids.every(id => e.Classes.includes(id));
+      e.Classes = all ? e.Classes.filter(id => !ids.includes(id)) : e.Classes.concat(ids.filter(id => !e.Classes.includes(id)));
+    },
+    /** من يدرّس المادة في الفصل غير هذا المعلم */
+    tchHolder(cid, sid) {
+      const a = this.data.Assignments.find(x => !this.isVacant(x) && x.Class_ID === cid && x.Subject_ID === sid && String(x.Teacher_ID) !== String(this.tchForm.ID || ''));
+      return a ? this.teacherName(a.Teacher_ID) : '';
+    },
+    get tchTeachingTotal() { return (this.tchForm.Teaching || []).reduce((n, e) => n + this.num(e.Periods) * e.Classes.length, 0); },
+    /** الخانات الجديدة على المعلم وهي مع معلم آخر (ستُنقل منه) */
+    tchMoves() {
+      const mine = new Set(this.data.Assignments.filter(a => !this.isVacant(a) && String(a.Teacher_ID) === String(this.tchForm.ID || '')).map(a => a.Class_ID + '|' + a.Subject_ID));
+      const out = [];
+      (this.tchForm.Teaching || []).forEach(e => e.Classes.forEach(c => {
+        if (mine.has(c + '|' + e.Subject_ID)) return;
+        const h = this.tchHolder(c, e.Subject_ID);
+        if (h) out.push(this.className(c) + ' — ' + this.subjectName(e.Subject_ID) + ' (من ' + h + ')');
+      }));
       return out;
     },
-    tplToggleAll(on) { this.tplClasses.forEach(c => { this.tpl.classes[c.ID] = on; }); },
-    async tplApply() {
-      const pv = this.tplPreview;
-      // أولوية النصاب: المواد بدون معلم تُرسل أيضاً لتُسجل «يحتاج مدرس»
-      const rows = pv.rows.filter(r => (r.teacher || this.quotaFirst) && r.status !== 'same').map(r => ({ Class_ID: r.classId, Subject_ID: r.subjectId, Subject_Name: r.subjectId ? '' : r.name, Color: r.color, Teacher_ID: r.teacher, Periods: r.periods, Max_Per_Day: this.tpl.factor, Notes: 'الخطة الافتراضية' }));
-      const remove = this.tpl.remove ? pv.others.map(o => o.id) : [];
-      if (!rows.length && !remove.length) return this.notify(pv.totals.skip ? 'حدد معلماً للمواد التي بدون معلم أولاً' : 'الخطة مطبقة بالفعل على الفصول المختارة', 'error');
-      const go = async () => {
-        if (this.tpl.dirty && !(await this.tplSave(true))) return;
-        const res = await this.run('applyPlanTemplate', { Rows: JSON.stringify(rows), Remove: remove });
-        if (!res) return;
-        const r = res.result || res;
-        this.tpl.done = r;
-        // المواد الجديدة صار لها معرف: نربط الخطة بها ونحفظ الربط
-        const fixIds = x => { if (!x.subjectId) x.subjectId = this.tplMatch(x.name); };
-        this.tpl.groups.forEach(g => g.rows.forEach(fixIds)); if (this.tpl.langRow) fixIds(this.tpl.langRow);
-        if (r.subjects) await this.tplSave(true);
-        this.notify('تم تطبيق الخطة الافتراضية: ' + (r.added || 0) + ' مادة جديدة، ' + (r.updated || 0) + ' تعديل' + (r.subjects ? '، ' + r.subjects + ' مادة أُنشئت' : '') + (r.removed ? '، حُذف ' + r.removed : '') + (r.vacant ? ' — ⚠️ ' + r.vacant + ' حصة تحتاج مدرس' : ''), r.vacant ? 'error' : 'ok');
-      };
-      const over = pv.classes.filter(c => c.total + (this.tpl.remove ? 0 : c.others) > this.totalSlots);
-      const msg = 'تطبيق الخطة الافتراضية على ' + pv.classes.length + ' فصل؟' +
-        (pv.over.length ? ' — ⚠️ فوق النصاب: ' + pv.over.map(t => t.name + ' ' + t.load + '/' + t.q).join('، ') : '') +
-        (pv.totals.vacant ? ' — ' + pv.totals.vacant + ' حصة ستبقى «يحتاج مدرس» لإكمال النصاب' : '') + (over.length ? ' — ⚠️ الحصص أكثر من خانات الجدول (' + this.totalSlots + ') في: ' + over.map(c => c.name).join('، ') : '') + (remove.length ? ' — سيُحذف ' + remove.length + ' بند ليس في الخطة.' : '');
-      this.confirmAction(msg, go);
+    tchTeachingError() {
+      const seen = {};
+      for (const e of this.tchForm.Teaching || []) {
+        if (!e.Subject_ID) return 'اختر المادة لكل سطر في «المواد والفصول»';
+        const sn = this.subjectName(e.Subject_ID), p = this.num(e.Periods);
+        if (!(p >= 1 && p <= 30 && Math.round(p) === p)) return 'عدد حصص ' + sn + ' لكل فصل من 1 إلى 30';
+        if (!e.Classes.length) return 'اختر فصول مادة ' + sn;
+        for (const c of e.Classes) { const k = c + '|' + e.Subject_ID; if (seen[k]) return 'مادة ' + sn + ' مكررة في فصل ' + this.className(c); seen[k] = 1; }
+      }
+      return '';
     },
 
+    /* ================= شيت المعلمين (تصدير واستيراد) ================= */
+    async exportTeachersXls(withData) {
+      let X;
+      try { this.loading = true; X = await loadXlsx(); } catch (e) { this.loading = false; return this.notify(e.message, 'error'); } finally { this.loading = false; }
+      const head = TCH_XLS_COLS.map(c => c[1] + (c[2] ? ' *' : ''));
+      const rows = [];
+      if (withData) this.teachers.forEach(t => {
+        const base = [t.Name, t.Specialty || '', t.Phone || '', t.Quota === '' || t.Quota === undefined || t.Quota === null ? '' : this.num(t.Quota), this.num(t.Max_Per_Day) || ''];
+        const lines = this.teachingOf(t.ID);
+        if (!lines.length) rows.push(base.concat(['', '', '', t.Notes || '']));
+        lines.forEach((g, i) => rows.push((i ? [t.Name, '', '', '', ''] : base).concat([this.subjectName(g.Subject_ID), g.Periods, g.Classes.map(c => this.className(c)).join('، '), i ? '' : (t.Notes || '')])));
+      });
+      const wb = X.utils.book_new();
+      wb.Workbook = { Views: [{ RTL: true }] };
+      const ws = X.utils.aoa_to_sheet([head].concat(rows));
+      const last = Math.max(rows.length, 200);
+      [2, 7].forEach(j => { for (let i = 1; i <= last; i++) { const ad = X.utils.encode_cell({ r: i, c: j }); ws[ad] = { t: 's', v: ws[ad] ? String(ws[ad].v) : '', z: '@' }; } });
+      ws['!ref'] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: last, c: head.length - 1 } });
+      ws['!cols'] = [24, 16, 14, 10, 12, 18, 12, 40, 18].map(w => ({ wch: w }));
+      const info = X.utils.aoa_to_sheet([
+        ['شيت المعلمين — ' + this.schoolName], [''],
+        ['• سطر لكل مادة يدرّسها المعلم: المادة + عدد الحصص لكل فصل + الفصول (افصل بينها بفاصلة: 4/1، 4/2).'],
+        ['• المعلم الذي يدرّس أكثر من مادة (أو نفس المادة بعدد حصص مختلف) يأخذ أكثر من سطر: كرر اسمه أو اترك خانة الاسم فارغة في السطور التالية.'],
+        ['• يمكن كتابة اسم الصف بدل الفصول (مثلاً: الصف الرابع) لكل فصوله.'],
+        ['• المعلم الذي له سطور مواد في الملف: مواده في البرنامج تُستبدل بما في الملف. بدون مادة: تتحدث بياناته فقط.'],
+        ['• المادة في فصل مع معلم ليس في الملف تنتقل لمعلم الملف. المادة الجديدة تُضاف تلقائياً.'],
+        ['• الخانة الفارغة لا تمسح القيمة الموجودة (الهاتف، النصاب، ...). النصاب الفارغ = النصاب الافتراضي من الإعدادات.'],
+        [''], ['الفصول: ' + (this.classes.map(c => c.Name).join('، ') || '—')], ['المواد: ' + (this.subjects.map(x => x.Name).join('، ') || '—')]
+      ]);
+      info['!cols'] = [{ wch: 110 }];
+      X.utils.book_append_sheet(wb, ws, 'المعلمين');
+      X.utils.book_append_sheet(wb, info, 'تعليمات');
+      X.writeFile(wb, (withData ? 'المعلمين-' + this.today() : 'نموذج-المعلمين') + '.xlsx');
+    },
+    /** فصول من نص الخانة: أسماء فصول أو اسم صف (كل فصوله) */
+    txClasses(v) {
+      if (v instanceof Date) { const n = this.classFromDate(v); const c = this.classes.find(x => nameKey(x.Name) === nameKey(n)); return { ids: c ? [c.ID] : [], bad: c ? [] : [n] }; }
+      const byName = {}, ids = [], bad = [];
+      this.classes.forEach(c => { byName[nameKey(c.Name)] = c.ID; });
+      const add = id => { if (!ids.includes(id)) ids.push(id); };
+      String(v || '').split(/[،,؛;\n+]+|\s+[-–]\s+/).map(x => x.trim()).filter(Boolean).forEach(tok => {
+        const k = nameKey(tok);
+        if (byName[k]) return add(byName[k]);
+        const g = this.grades.find(x => nameKey(x) === k || nameKey(x).replace(/^الصف /, '') === k.replace(/^الصف /, ''));
+        if (g) return this.tchGradeClasses(g).forEach(c => add(c.ID));
+        const parts = tok.split(/\s+/);
+        if (parts.length > 1 && parts.every(x => byName[nameKey(x)])) return parts.forEach(x => add(byName[nameKey(x)]));
+        bad.push(tok);
+      });
+      return { ids, bad };
+    },
+    async readTeachersXls(ev) {
+      const f = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!f) return;
+      let X, wb;
+      try { this.loading = true; X = await loadXlsx(); wb = X.read(await f.arrayBuffer(), { type: 'array', cellDates: true }); }
+      catch (e) { this.loading = false; return this.notify(e.message && e.message.includes('Excel') ? e.message : 'تعذر قراءة الملف. تأكد أنه ملف Excel صحيح.', 'error'); }
+      this.loading = false;
+      const labels = TCH_XLS_COLS.map(c => [headerKey(c[1])].concat((c[3] || []).map(headerKey)));
+      let found = null;
+      wb.SheetNames.slice().sort((a, b) => (b === 'المعلمين') - (a === 'المعلمين')).some(n => {
+        const aoa = X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' });
+        for (let h = 0; h < Math.min(15, aoa.length); h++) {
+          const map = {};
+          aoa[h].forEach((v, j) => { const k = headerKey(v); if (!k) return; const i = labels.findIndex(l => l.includes(k) || l.some(x => x.length >= 4 && k.includes(x))); if (i >= 0 && map[TCH_XLS_COLS[i][0]] === undefined) map[TCH_XLS_COLS[i][0]] = j; });
+          if (map.Name !== undefined && (map.Subject !== undefined || Object.keys(map).length >= 2)) { found = { aoa, h, map, sheet: n }; return true; }
+        }
+        return false;
+      });
+      if (!found) return this.notify('لم نجد عمود «اسم المعلم» في الملف. استخدم نموذج المعلمين من البرنامج.', 'error');
+      this.tx = Object.assign(this.txParse(found), { show: true, fileName: f.name, busy: false });
+    },
+    /** تحويل الصفوف إلى معلمين + مواد، مع تنبيهات المعاينة */
+    txParse({ aoa, h, map }) {
+      const get = (row, k) => { const j = map[k]; if (j === undefined) return ''; const v = row[j]; return v instanceof Date && k === 'Classes' ? v : String(v === undefined || v === null ? '' : v).trim(); };
+      const list = [], warn = [], byKey = {};
+      let cur = null;
+      for (let i = h + 1; i < aoa.length; i++) {
+        const row = aoa[i], r = i + 1;
+        if (!row.some(v => String(v).trim())) continue;
+        const name = get(row, 'Name');
+        if (name) {
+          const k = nameKey(name);
+          cur = byKey[k];
+          if (!cur) { cur = byKey[k] = { Name: name, Specialty: '', Phone: '', Quota: '', Max_Per_Day: '', Notes: '', Teaching: [], rows: [] }; list.push(cur); }
+          ['Specialty', 'Phone', 'Quota', 'Max_Per_Day', 'Notes'].forEach(f => { const v = get(row, f); if (v !== '') cur[f] = f === 'Phone' && /^1\d{9}$/.test(v) ? '0' + v : v; });
+        } else if (!cur) { warn.push('صف ' + r + ': بدون اسم معلم — تم تخطيه'); continue; }
+        const sub = get(row, 'Subject'), cls = get(row, 'Classes'), per = get(row, 'Periods');
+        if (!sub && !cls && !per) continue;
+        if (!sub) { warn.push('صف ' + r + ' (' + cur.Name + '): اكتب المادة — تم تخطي السطر'); continue; }
+        const p = Number(String(per).replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660)));
+        if (!(p >= 1 && p <= 30 && Math.round(p) === p)) { warn.push('صف ' + r + ' (' + cur.Name + ' — ' + sub + '): عدد الحصص لكل فصل من 1 إلى 30 — تم تخطي السطر'); continue; }
+        const cl = this.txClasses(cls);
+        if (cl.bad.length) warn.push('صف ' + r + ' (' + cur.Name + ' — ' + sub + '): فصول غير موجودة: ' + cl.bad.join('، '));
+        if (!cl.ids.length) { warn.push('صف ' + r + ' (' + cur.Name + ' — ' + sub + '): بدون فصول — تم تخطي السطر'); continue; }
+        const sk = subjectKey(sub);
+        const dup = cl.ids.filter(c => cur.Teaching.some(e => subjectKey(e.Subject_Name) === sk && e.Classes.includes(c)));
+        if (dup.length) warn.push('صف ' + r + ' (' + cur.Name + ' — ' + sub + '): مكررة في ' + dup.map(c => this.className(c)).join('، ') + ' — أُخذ أول سطر');
+        const ids = cl.ids.filter(c => !dup.includes(c));
+        if (ids.length) cur.Teaching.push({ Subject_Name: sub, Periods: p, Classes: ids });
+      }
+      // ملخص لكل معلم
+      const inFile = new Set(list.filter(t => t.Teaching.length).map(t => nameKey(t.Name)));
+      const subByKey = {}; this.subjects.forEach(x => { subByKey[subjectKey(x.Name)] = x; });
+      const newSubs = new Set(), moves = [];
+      list.forEach(t => {
+        const ex = this.teachers.find(x => nameKey(x.Name) === nameKey(t.Name));
+        t.isNew = !ex;
+        t.total = t.Teaching.reduce((n, e) => n + e.Periods * e.Classes.length, 0);
+        t.quota = t.Quota !== '' ? this.num(t.Quota) : ex ? this.teacherQuota(ex) : this.defaultQuota;
+        t.lines = t.Teaching.map(e => e.Subject_Name + ': ' + e.Periods + ' × ' + e.Classes.map(c => this.className(c)).join('، '));
+        t.Teaching.forEach(e => {
+          const sb = subByKey[subjectKey(e.Subject_Name)];
+          if (!sb) { newSubs.add(e.Subject_Name); return; }
+          e.Classes.forEach(c => this.data.Assignments.filter(a => !this.isVacant(a) && a.Class_ID === c && a.Subject_ID === sb.ID).forEach(a => {
+            const h = this.teacherById(a.Teacher_ID);
+            if (h && !inFile.has(nameKey(h.Name))) moves.push(this.className(c) + ' — ' + sb.Name + ': ' + h.Name + ' ← ' + t.Name);
+          }));
+        });
+      });
+      return { list, warn, newSubs: [...newSubs], moves };
+    },
+    async importTeachersXls() {
+      const t = this.tx;
+      if (!t.list.length) return;
+      const items = t.list.map(x => { const o = { Name: x.Name, Specialty: x.Specialty, Phone: x.Phone, Quota: x.Quota, Max_Per_Day: x.Max_Per_Day, Notes: x.Notes }; if (x.Teaching.length) o.Teaching = x.Teaching; return o; });
+      t.busy = true;
+      const res = await this.run('importTeachers', { items });
+      t.busy = false;
+      if (!res) return;
+      const r = res.result || res;
+      this.tx.show = false;
+      this.notify('تم استيراد المعلمين: ' + r.added + ' جديد، ' + r.updated + ' تحديث' + (r.subjects ? '، ' + r.subjects + ' مادة جديدة' : '') + (r.moved.length ? '، نُقلت ' + r.moved.length + ' مادة' : '') + (r.vacated ? ' — ' + r.vacated + ' حصة أصبحت «يحتاج مدرس»' : ''), r.vacated ? 'error' : 'ok');
+    },
 
     /* ================= اقتراح تحسين الخطة ================= */
-    openPlanFix() {
+    openPlanFix(fromPs) {
       if (this.ttDirty) return this.notify('احفظ تعديلات الجدول أو تراجع عنها أولاً', 'error');
-      this.planFix = { show: true, target: this.totalSlots, res: null, busy: false };
+      this.planFix = { show: true, target: this.totalSlots, res: null, busy: false, fromPs: !!fromPs };
       this.buildPlanFix();
     },
     /**
@@ -989,7 +1204,11 @@ function schoolTools() {
       const out_ = a => a.vac + a.sp.reduce((m, x) => m + x.k, 0);
       const room = id => T[id] ? T[id].cap - load(id) : -Infinity;
       const over = id => T[id] ? load(id) - T[id].cap : 0;
-      const qualified = (tid, sid) => { const t = T[tid] && T[tid].t; return !!t && (this.hasSpec(t, this.subjectName(sid)) || A.some(a => a.t === tid && a.s === sid && a.p > 0)); };
+      // المؤهل: يدرّس المادة فعلاً في أعمدته (أي فصل) أو متخصص فيها — ومن يدرّسها مقدَّم
+      const teaches0 = {};
+      A.forEach(a => { if (a.t) teaches0[a.t + '|' + a.s] = 1; });
+      const qualified = (tid, sid) => { const t = T[tid] && T[tid].t; return !!t && (!!teaches0[tid + '|' + sid] || this.hasSpec(t, this.subjectName(sid))); };
+      const rank = (tid, sid) => (teaches0[tid + '|' + sid] ? 2 : 0) + (this.hasSpec(T[tid].t, this.subjectName(sid)) ? 1 : 0);
       const notes = [];
       const before = this.planFixStats_(A, T, target);
 
@@ -1010,7 +1229,7 @@ function schoolTools() {
       // 2) «يحتاج مدرس» ← معلم مؤهل عنده مكان
       A.filter(a => !a.t && a.p > 0).forEach(a => {
         const cand = Object.keys(T).filter(id => qualified(id, a.s) && room(id) >= a.p)
-          .sort((x, y) => (this.hasSpec(T[y].t, this.subjectName(a.s)) ? 1 : 0) - (this.hasSpec(T[x].t, this.subjectName(a.s)) ? 1 : 0) || room(y) - room(x));
+          .sort((x, y) => rank(y, a.s) - rank(x, a.s) || room(y) - room(x));
         if (cand.length) a.t = cand[0];
       });
       // 3) المعلمون فوق نصابهم/خاناتهم
@@ -1024,11 +1243,11 @@ function schoolTools() {
           const a = mine.find(x => x.p >= ex) || mine[mine.length - 1];
           tried.add(a);
           const cand = Object.keys(T).filter(r => r !== id && qualified(r, a.s) && room(r) >= a.p)
-            .sort((x, y) => (this.hasSpec(T[y].t, this.subjectName(a.s)) ? 1 : 0) - (this.hasSpec(T[x].t, this.subjectName(a.s)) ? 1 : 0) || room(y) - room(x));
+            .sort((x, y) => rank(y, a.s) - rank(x, a.s) || room(y) - room(x));
           if (cand.length) { a.t = cand[0]; continue; }
           // لا يوجد من يأخذ البند كاملاً: نقسمه مع معلم مؤهل عنده مكان (لنفس الفصل والمادة)
           const part = Object.keys(T).filter(r => r !== id && qualified(r, a.s) && room(r) >= 1)
-            .sort((x, y) => (this.hasSpec(T[y].t, this.subjectName(a.s)) ? 1 : 0) - (this.hasSpec(T[x].t, this.subjectName(a.s)) ? 1 : 0) || room(y) - room(x));
+            .sort((x, y) => rank(y, a.s) - rank(x, a.s) || room(y) - room(x));
           if (part.length && a.p > 1) {
             const k = Math.min(ex, a.p - 1, room(part[0]));
             a.p -= k; const sp = a.sp.find(x => x.t === part[0]); if (sp) sp.k += k; else a.sp.push({ t: part[0], k });
@@ -1063,7 +1282,25 @@ function schoolTools() {
       A.forEach(a => { if (a.p + out_(a) > 0 && a.t !== a.t0) { ops.push({ op: 'teacher', ID: a.id, Teacher_ID: a.t }); items.push({ k: a.t0 ? 'move' : 'assign', text: cn(a) + ' (' + a.p + ' حصة): ' + tn(a.t0) + ' ← ' + tn(a.t) }); } });
       tMax.forEach(x => { ops.push({ op: 'teacherMax', ID: x.id, Max_Per_Day: x.to }); items.push({ k: 'tmax', text: this.teacherName(x.id) + ': حده اليومي ' + x.from + ' ← ' + x.to + ' (حصصه ' + load(x.id) + ')' }); });
       const free = Object.keys(T).filter(id => T[id].q && load(id) < T[id].q).map(id => this.teacherName(id) + ' (' + (T[id].q - load(id)) + ')');
-      this.planFix.res = { ops, items, notes, free, before, after: this.planFixStats_(A, T, target), target };
+      // أعمدة المعلمين بعد التحسين: لكل معلم تغيّرت مواده (المادة: الحصص × الفصول)
+      const cols = (rows) => {
+        const g = {};
+        rows.forEach(r => { const k = r.s + '|' + r.p; (g[k] = g[k] || { s: r.s, p: r.p, c: [] }).c.push(r.c); });
+        return Object.values(g).sort((x, y) => this.subjectName(x.s).localeCompare(this.subjectName(y.s), 'ar')).map(x => this.subjectName(x.s) + ' ' + x.p + ' × ' + x.c.map(c => this.className(c)).join('، '));
+      };
+      const rowsOf = (id, after) => {
+        const m = {};
+        A.forEach(a => {
+          const add = (t, p) => { if (t === id && p > 0) m[a.c + '|' + a.s] = (m[a.c + '|' + a.s] || 0) + p; };
+          if (after) { add(a.t, a.p); a.sp.forEach(x => add(x.t, x.k)); } else add(a.t0, a.p0);
+        });
+        return Object.keys(m).map(k => ({ c: k.split('|')[0], s: k.split('|')[1], p: m[k] }));
+      };
+      const teachers = Object.keys(T).map(id => {
+        const b = cols(rowsOf(id, false)), af = cols(rowsOf(id, true));
+        return b.join('|') === af.join('|') ? null : { id, name: T[id].t.Name, before: rowsOf(id, false).reduce((n, r) => n + r.p, 0), after: load(id), q: T[id].q, lines: af };
+      }).filter(Boolean);
+      this.planFix.res = { ops, items, notes, free, teachers, before, after: this.planFixStats_(A, T, target), target };
     },
     planFixStats_(A, T, target) {
       const cl = {}, tl = {};
@@ -1081,7 +1318,10 @@ function schoolTools() {
       this.planFix.busy = true;
       const res = await this.run('applyPlanFix', { ops: r.ops }, 'تم تحسين الخطة (' + r.ops.length + ' تعديل). أعد توليد الجدول الآن.');
       this.planFix.busy = false;
-      if (res) { this.planFix.show = false; this.ttView = 'grid'; this.openGenerate(); }
+      if (!res) return;
+      this.planFix.show = false;
+      if (this.planFix.fromPs && this.ps.show) { const g = this.ps.grade; this.openPs(); this.ps.grade = g; return; }
+      this.ttView = 'grid'; this.openGenerate();
     },
 
     /* ================= 11) النصاب ================= */

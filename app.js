@@ -1562,7 +1562,7 @@ function schoolApp() {
     async saveSubject() { if (await this.run('saveSubject', this.subForm, 'تم الحفظ')) this.subModal.show = false; },
     deleteSubject(s) { this.confirmAction('حذف المادة "' + s.Name + '"؟', () => this.run('deleteSubject', { id: s.ID }, 'تم الحذف')); },
     openTeacherModal(t) {
-      this.tchForm = t ? Object.assign({}, t, { Unavailable: (t._unav || []).slice() }) : { Name: '', Phone: '', Specialty: '', Max_Per_Day: 0, Quota: '', Unavailable: [], Notes: '' };
+      this.tchForm = t ? Object.assign({}, t, { Unavailable: (t._unav || []).slice(), Teaching: this.teachingOf(t.ID) }) : { Name: '', Phone: '', Specialty: '', Max_Per_Day: 0, Quota: '', Unavailable: [], Notes: '', Teaching: [] };
       this.tchModal.show = true;
     },
     isUnav(d, p) { return (this.tchForm.Unavailable || []).indexOf(d + '-' + p) >= 0; },
@@ -1577,7 +1577,19 @@ function schoolApp() {
       if (!all) arr = arr.concat(this.periodList.map(p => d + '-' + p));
       this.tchForm.Unavailable = arr;
     },
-    async saveTeacher() { if (await this.run('saveTeacher', this.tchForm, 'تم الحفظ')) this.tchModal.show = false; },
+    /** حفظ المعلم مع مواده وفصوله (المادة في فصل مع معلم آخر تُنقل منه بعد التأكيد) */
+    async saveTeacher() {
+      const err = this.tchTeachingError();
+      if (err) return this.notify(err, 'error');
+      const moves = this.tchMoves(), q = this.num(this.tchForm.Quota) || (this.tchForm.Quota === '' || this.tchForm.Quota === null || this.tchForm.Quota === undefined ? this.defaultQuota : 0), total = this.tchTeachingTotal;
+      const go = async move => {
+        const data = Object.assign({}, this.tchForm, { Teaching: this.tchForm.Teaching.map(e => ({ Subject_ID: e.Subject_ID, Periods: Math.round(this.num(e.Periods)), Classes: e.Classes.slice() })), Move: move });
+        if (await this.run('saveTeacher', data, 'تم الحفظ')) this.tchModal.show = false;
+      };
+      const warn = (moves.length ? 'ستنتقل من معلم آخر: ' + moves.join('، ') + '. ' : '') + (q && total > q && total > (this.tchForm.ID ? this.teacherLoad(this.tchForm.ID) : 0) && !this.quotaFirst ? 'مجموع حصصه ' + total + ' أكثر من نصابه ' + q + '. ' : '');
+      if (warn) this.confirmAction(warn + 'متابعة؟', () => go(!!moves.length));
+      else go(false);
+    },
     deleteTeacher(t) { this.confirmAction('حذف المعلم "' + t.Name + '"؟', () => this.run('deleteTeacher', { id: t.ID }, 'تم الحذف')); },
     async addUser() {
       if (await this.run('addUser', this.userForm, 'تمت إضافة المستخدم')) this.userForm = { username: '', password: '', role: 'staff', teacherId: '' };

@@ -43,6 +43,7 @@ const SHEETS = {
 const TEXT_COLS = { National_ID: 1, Gender_Mode: 1, Year: 1, Place: 1, Transfer_Date: 1, Date: 1, Birth_Date: 1, Phone: 1, Guardian_Phone: 1, Code: 1, Username: 1, Value: 1, Name: 1, Section: 1, Room: 1, Grade: 1, Key: 1 };
 
 const ROLES = ['admin', 'staff', 'teacher'];
+const SUBJECT_COLORS_ = ['#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', '#14b8a6', '#06b6d4', '#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#64748b'];
 /** العمليات المسموحة لغير المدير (المدير مسموح له بكل شيء) */
 const PERMS = {
   staff:   ['saveStudent', 'importStudents', 'bulkImport', 'saveAttendance', 'saveExam', 'saveFeePayment', 'saveExpense', 'setFeeStatus', 'changePassword',
@@ -138,7 +139,7 @@ function newId_(prefix) {
 const FB_ACTIONS_ = {
   saveClass: d => saveClass_(d), deleteClass: d => deleteClass_(d),
   saveSubject: d => saveSubject_(d), deleteSubject: d => deleteSubject_(d),
-  saveTeacher: d => saveTeacher_(d), deleteTeacher: d => deleteTeacher_(d),
+  saveTeacher: d => saveTeacher_(d), deleteTeacher: d => deleteTeacher_(d), importTeachers: d => importTeachers_(d), savePlanGrid: d => savePlanGrid_(d),
   saveStudent: d => saveStudent_(d), importStudents: d => importStudents_(d),
   bulkImport: (d, u) => bulkImport_(d, u), deleteStudent: d => deleteStudent_(d),
   saveAssignment: d => saveAssignment_(d), deleteAssignment: d => deleteById_('Assignments', d.id), enforceQuota: () => enforceQuota_(), applyPlanFix: d => applyPlanFix_(d),
@@ -379,15 +380,192 @@ function saveTeacher_(data) {
     Unavailable: JSON.stringify(unavailable), Notes: clean_(data.Notes),
     Quota: data.Quota === '' || data.Quota === undefined || data.Quota === null ? '' : Math.max(0, Math.floor(num_(data.Quota)))
   };
+  // مواد المعلم وفصوله (اختياري): تُتحقق قبل أي كتابة
+  const teaching = data.Teaching === undefined || data.Teaching === null ? null : teachingMap_(Array.isArray(data.Teaching) ? data.Teaching : parseJson_(data.Teaching, null), name);
+  let id = data.ID;
   if (data.ID) {
     const row = findById_('Teachers', data.ID);
     if (!row) throw new Error('المعلم غير موجود');
     updateRow_('Teachers', row._row, obj);
   } else {
-    obj.ID = newId_('TCH'); obj.Created_At = new Date();
+    obj.ID = id = newId_('TCH'); obj.Created_At = new Date();
     appendObj_('Teachers', obj);
   }
-  return { success: true };
+  const out = { success: true, id: String(id) };
+  if (teaching) {
+    const r = { moved: [], vacated: 0 };
+    teachingRemove_(id, teaching, r);
+    teachingAdd_(id, teaching, { move: !!data.Move }, r);
+    teachingQuotaCheck_([id]);
+    Object.assign(out, r);
+  }
+  return out;
+}
+
+/* ---- مواد المعلم وفصوله: أعمدة المعلم هي نفسها بنوده في خطة الحصص ---- */
+/** [{Subject_ID, Periods, Classes:[...]}] ← {فصل|مادة: {c, s, p}} مع التحقق (المادة مرة واحدة في الفصل) */
+function teachingMap_(list, who) {
+  if (!Array.isArray(list)) throw new Error('مواد المعلم غير صحيحة');
+  if (list.length > 40) throw new Error('مواد المعلم كثيرة جداً');
+  const classes = {}, subjects = {};
+  readSheet_('Classes').forEach(c => { classes[String(c.ID)] = c; });
+  readSheet_('Subjects').forEach(x => { subjects[String(x.ID)] = x; });
+  const out = {};
+  list.forEach(e => {
+    const sub = subjects[clean_(e && e.Subject_ID)];
+    if (!sub) throw new Error((who ? who + ': ' : '') + 'اختر المادة لكل سطر من مواد المعلم');
+    const p = Math.floor(num_(e.Periods));
+    if (!(p >= 1 && p <= 30)) throw new Error((who ? who + ': ' : '') + 'عدد حصص ' + sub.Name + ' غير صحيح (من 1 إلى 30 لكل فصل)');
+    const cl = Array.isArray(e.Classes) ? e.Classes : [];
+    if (!cl.length) throw new Error((who ? who + ': ' : '') + 'اختر فصول مادة ' + sub.Name);
+    cl.forEach(cid => {
+      const c = classes[clean_(cid)];
+      if (!c) throw new Error('الفصل غير موجود');
+      const k = String(c.ID) + '|' + String(sub.ID);
+      if (out[k]) throw new Error((who ? who + ': ' : '') + 'مادة ' + sub.Name + ' مكررة في فصل ' + c.Name);
+      out[k] = { c: String(c.ID), s: String(sub.ID), p, cn: c.Name, sn: sub.Name };
+    });
+  });
+  return out;
+}
+/** حذف بنود المعلم غير الموجودة في مواده الجديدة: حصصها تصبح «يحتاج مدرس» لنفس الفصل والمادة */
+function teachingRemove_(tid, map, out) {
+  const seen = {};
+  readSheet_('Assignments').filter(a => !isVacant_(a) && String(a.Teacher_ID) === String(tid)).forEach(a => {
+    const k = String(a.Class_ID) + '|' + String(a.Subject_ID);
+    if (map[k] && !seen[k]) { seen[k] = 1; return; }
+    deleteRow_('Assignments', a);
+    if (!map[k]) { addVacant_(a.Class_ID, a.Subject_ID, num_(a.Periods), a.Max_Per_Day); out.vacated += num_(a.Periods); }
+  });
+}
+/**
+ * إضافة/تحديث بنود المعلم. المادة في الفصل مع معلم آخر: تُنقل منه (opts.move) أو تُرفض،
+ * إلا لو المعلم الآخر في opts.keep (استيراد ملف فيه الاثنان: يبقيان معاً). تُخصم حصص «يحتاج مدرس» المقابلة.
+ */
+function teachingAdd_(tid, map, opts, out) {
+  const tName = id => { const t = findById_('Teachers', id); return t ? t.Name : ''; };
+  Object.keys(map).forEach(k => {
+    const e = map[k], all = readSheet_('Assignments');
+    const same = a => String(a.Class_ID) === e.c && String(a.Subject_ID) === e.s;
+    const mine = all.find(a => same(a) && String(a.Teacher_ID) === String(tid));
+    if (mine) { if (num_(mine.Periods) !== e.p) updateRow_('Assignments', mine._row, { Periods: e.p }); return; }
+    const others = all.filter(a => same(a) && !isVacant_(a) && !(opts.keep && opts.keep[String(a.Teacher_ID)]));
+    if (others.length && !opts.move) throw new Error(e.cn + ' — ' + e.sn + ' مع ' + others.map(a => tName(a.Teacher_ID)).join('، ') + '. أكّد نقلها أولاً');
+    others.forEach(a => { out.moved.push(e.cn + ' — ' + e.sn + ' (من ' + tName(a.Teacher_ID) + ')'); deleteRow_('Assignments', a); });
+    const vac = all.find(a => same(a) && isVacant_(a));
+    const ref = others[0] || vac || all.find(a => same(a));
+    appendObj_('Assignments', { ID: newId_('ASG'), Class_ID: e.c, Subject_ID: e.s, Teacher_ID: String(tid), Periods: e.p, Max_Per_Day: ref ? Math.max(0, Math.floor(num_(ref.Max_Per_Day))) : 0, Notes: '' });
+    if (vac) setVacant_(e.c, e.s, num_(vac.Periods) - e.p, vac.Max_Per_Day);
+  });
+}
+/** أولوية النصاب: لا يتجاوز أي معلم نصابه بعد التعديل */
+function teachingQuotaCheck_(ids) {
+  if (!quotaFirst_()) return;
+  ids.forEach(id => {
+    const t = findById_('Teachers', id), q = teacherQuota_(t), l = teacherLoad_(id);
+    if (t && q && l > q) throw new Error(t.Name + ': مجموع حصصه ' + l + ' أكثر من نصابه ' + q + ' (أولوية النصاب مفعلة)');
+  });
+}
+
+/**
+ * استيراد شيت المعلمين: بيانات المعلم + مواده وفصوله.
+ * items: [{Name, Specialty, Phone, Quota, Max_Per_Day, Notes, Teaching?: [{Subject_Name, Periods, Classes:[IDs]}]}]
+ * المعلم يُطابق بالاسم، والخانة الفارغة لا تمسح القيمة. لو للمعلم سطور مواد في الملف تحل محل مواده الحالية،
+ * والمادة غير الموجودة تُنشأ. المادة في فصل مع معلم ليس في الملف تُنقل لمعلم الملف.
+ */
+function importTeachers_(data) {
+  const items = Array.isArray(data.items) ? data.items : [];
+  if (!items.length) throw new Error('الملف لا يحتوي على معلمين');
+  if (items.length > 500) throw new Error('عدد المعلمين في الملف كبير جداً');
+  const out = { success: true, added: 0, updated: 0, subjects: 0, moved: [], vacated: 0 };
+  const seen = {};
+  items.forEach(it => {
+    const k = nameKey_(requireField_(it.Name, 'اسم المعلم مطلوب'));
+    if (seen[k]) throw new Error('المعلم "' + clean_(it.Name) + '" مكرر في الملف');
+    seen[k] = 1;
+    if (clean_(it.Quota) !== '' && !(Number(it.Quota) >= 0 && Number(it.Quota) <= 60)) throw new Error(clean_(it.Name) + ': النصاب رقم من 0 إلى 60');
+    if (clean_(it.Max_Per_Day) !== '' && !(Number(it.Max_Per_Day) >= 0 && Number(it.Max_Per_Day) <= 12)) throw new Error(clean_(it.Name) + ': أقصى حصص في اليوم رقم من 0 إلى 12');
+  });
+  // المواد الجديدة
+  const subByKey = {};
+  readSheet_('Subjects').forEach(x => { subByKey[subjectKey_(x.Name)] = String(x.ID); });
+  items.forEach(it => (Array.isArray(it.Teaching) ? it.Teaching : []).forEach(e => {
+    const n = requireField_(e.Subject_Name, clean_(it.Name) + ': اسم المادة مطلوب'), sk = subjectKey_(n);
+    if (!subByKey[sk]) {
+      if (out.subjects >= 100) throw new Error('مواد جديدة كثيرة جداً');
+      const id = newId_('SUB');
+      appendObj_('Subjects', { ID: id, Name: n, Color: SUBJECT_COLORS_[(readSheet_('Subjects').length) % SUBJECT_COLORS_.length], Notes: '', Created_At: new Date() });
+      subByKey[sk] = id; out.subjects++;
+    }
+    e.Subject_ID = subByKey[sk];
+  }));
+  const maps = items.map(it => Array.isArray(it.Teaching) && it.Teaching.length ? teachingMap_(it.Teaching, clean_(it.Name)) : null);
+  // المعلمون
+  const r = upsert_('Teachers', items, o => ['n:' + nameKey_(o.Name)], (it, old) => {
+    const o = {
+      Specialty: pick_(it.Specialty, old && old.Specialty), Phone: pick_(it.Phone, old && old.Phone), Notes: pick_(it.Notes, old && old.Notes),
+      Max_Per_Day: clean_(it.Max_Per_Day) !== '' ? Math.floor(num_(it.Max_Per_Day)) : (old ? old.Max_Per_Day : 0),
+      Quota: clean_(it.Quota) !== '' ? Math.floor(num_(it.Quota)) : (old ? old.Quota : '')
+    };
+    if (!old) { o.ID = newId_('TCH'); o.Name = clean_(it.Name); o.Unavailable = '[]'; o.Created_At = new Date(); }
+    return o;
+  });
+  out.added = r.added; out.updated = r.updated;
+  const byName = nameIndex_('Teachers'), ids = items.map(it => byName[nameKey_(it.Name)]);
+  const keep = {};
+  ids.forEach((id, i) => { if (maps[i]) keep[id] = 1; });
+  // الحذف لكل المعلمين أولاً ثم الإضافة (حتى تنتقل المادة بين معلمَين في نفس الملف بدون «يحتاج مدرس» زائد)
+  ids.forEach((id, i) => { if (maps[i]) teachingRemove_(id, maps[i], out); });
+  ids.forEach((id, i) => { if (maps[i]) teachingAdd_(id, maps[i], { move: true, keep }, out); });
+  teachingQuotaCheck_(ids.filter((id, i) => maps[i]));
+  return out;
+}
+
+/**
+ * إعدادات الخطة: حفظ خانات (فصل × مادة) معدلة يدوياً دفعة واحدة.
+ * Cells: [{Class_ID, Subject_ID, Items:[{Teacher_ID, Periods}], Vacant, Max_Per_Day}] — الخانة تحل محل كل بنود المادة في الفصل.
+ */
+function savePlanGrid_(data) {
+  const cells = Array.isArray(data.Cells) ? data.Cells : parseJson_(data.Cells, []);
+  if (!Array.isArray(cells) || !cells.length) throw new Error('لا توجد تعديلات');
+  if (cells.length > 3000) throw new Error('تعديلات كثيرة جداً');
+  const touchedT = {}, seen = {};
+  const prep = cells.map(x => {
+    const c = findById_('Classes', clean_(x.Class_ID)), s = findById_('Subjects', clean_(x.Subject_ID));
+    if (!c) throw new Error('الفصل غير موجود');
+    if (!s) throw new Error('المادة غير موجودة');
+    const k = c.ID + '|' + s.ID;
+    if (seen[k]) throw new Error('خانة مكررة: ' + c.Name + ' — ' + s.Name);
+    seen[k] = 1;
+    const items = {};
+    (Array.isArray(x.Items) ? x.Items : []).forEach(i => {
+      const tid = clean_(i.Teacher_ID), p = Math.floor(num_(i.Periods));
+      if (!tid) return;
+      if (!findById_('Teachers', tid)) throw new Error('المعلم غير موجود');
+      if (!(p >= 1 && p <= 30)) throw new Error(c.Name + ' — ' + s.Name + ': عدد الحصص من 1 إلى 30');
+      items[tid] = (items[tid] || 0) + p;
+    });
+    const vac = Math.max(0, Math.floor(num_(x.Vacant)));
+    const total = Object.keys(items).reduce((n, t) => n + items[t], 0) + vac;
+    if (total > 30) throw new Error(c.Name + ' — ' + s.Name + ': الحصص أكثر من 30');
+    return { c, s, items, vac, md: Math.max(0, Math.min(12, Math.floor(num_(x.Max_Per_Day)))) };
+  });
+  const out = { success: true, cells: prep.length };
+  prep.forEach(x => {
+    const old = readSheet_('Assignments').filter(a => String(a.Class_ID) === String(x.c.ID) && String(a.Subject_ID) === String(x.s.ID));
+    const byT = {};
+    old.forEach(a => { if (!isVacant_(a)) { touchedT[String(a.Teacher_ID)] = 1; if (!byT[String(a.Teacher_ID)]) byT[String(a.Teacher_ID)] = a; } });
+    old.forEach(a => { if (isVacant_(a) || byT[String(a.Teacher_ID)] !== a || !x.items[String(a.Teacher_ID)]) deleteRow_('Assignments', a); });
+    Object.keys(x.items).forEach(tid => {
+      touchedT[tid] = 1;
+      const a = byT[tid];
+      if (a) updateRow_('Assignments', a._row, { Periods: x.items[tid], Max_Per_Day: x.md });
+      else appendObj_('Assignments', { ID: newId_('ASG'), Class_ID: x.c.ID, Subject_ID: x.s.ID, Teacher_ID: tid, Periods: x.items[tid], Max_Per_Day: x.md, Notes: '' });
+    });
+    setVacant_(x.c.ID, x.s.ID, x.vac, x.md);
+  });
+  teachingQuotaCheck_(Object.keys(touchedT));
+  return out;
 }
 
 function deleteTeacher_(data) {
@@ -1087,7 +1265,7 @@ function bulkImport_(data, user) {
   // المواد
   if (lists.subjects.length) {
     const items = valid('subjects', it => (clean_(it.Name) ? it : 'اسم المادة مطلوب'));
-    const palette = ['#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', '#14b8a6', '#06b6d4', '#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#64748b'];
+    const palette = SUBJECT_COLORS_;
     let n = readSheet_('Subjects').length;
     const r = upsert_('Subjects', items, o => ['n:' + nameKey_(o.Name)], (it, old) => old
       ? { Notes: pick_(it.Notes, old.Notes) }
