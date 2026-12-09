@@ -783,6 +783,10 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   // k1/مادة تدريس: معلم التدريس أخذها ← الشاغر يُخصم، ومعلم التدريس 2 (ليس في مواد الملف) نُقلت منه
   assert.deepStrictEqual(rowsOf(k1, ms).map(a => [a.Teacher_ID, +a.Periods]), [[ta, 4]]);
   assert.strictEqual(db.Teachers.find(t => t.Name === 'معلم التدريس 2').Specialty, 'تدريس');
+  // المعلم عنده الخانة بالفعل ومعها معلم آخر ليس في الملف + «يحتاج مدرس»: الملف هو الخطة للخانة
+  ok(A('savePlanGrid', { Cells: [{ Class_ID: k2, Subject_ID: ns, Items: [{ Teacher_ID: tc.ID, Periods: 2 }, { Teacher_ID: tb, Periods: 1 }], Vacant: 3 }] }));
+  ok(A('importTeachers', { items: [{ Name: 'معلم الشيت', Teaching: [{ Subject_Name: 'مادة الشيت', Periods: 4, Classes: [k1, k2] }, { Subject_Name: 'مادة تدريس', Periods: 3, Classes: [k2] }] }] }));
+  assert.deepStrictEqual(rowsOf(k2, ns).map(a => [a.Teacher_ID, +a.Periods]), [[tc.ID, 4]]);
   fail(A('importTeachers', { items: [{ Name: 'x' }, { Name: 'X ' }] }), /مكرر/);
   fail(A('importTeachers', { items: [{ Name: 'y', Quota: 99 }] }), /النصاب/);
   fail(A('importTeachers', { items: [{ Name: 'y', Teaching: [{ Subject_Name: 'مادة الشيت', Periods: 2, Classes: ['nope'] }] }] }), /الفصل غير موجود/);

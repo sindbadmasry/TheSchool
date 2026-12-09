@@ -448,14 +448,22 @@ function teachingAdd_(tid, map, opts, out) {
     const e = map[k], all = readSheet_('Assignments');
     const same = a => String(a.Class_ID) === e.c && String(a.Subject_ID) === e.s;
     const mine = all.find(a => same(a) && String(a.Teacher_ID) === String(tid));
-    if (mine) { if (num_(mine.Periods) !== e.p) updateRow_('Assignments', mine._row, { Periods: e.p }); return; }
-    const others = all.filter(a => same(a) && !isVacant_(a) && !(opts.keep && opts.keep[String(a.Teacher_ID)]));
+    const others = all.filter(a => same(a) && !isVacant_(a) && String(a.Teacher_ID) !== String(tid) && !(opts.keep && opts.keep[String(a.Teacher_ID)]));
+    if (mine) {
+      if (num_(mine.Periods) !== e.p) updateRow_('Assignments', mine._row, { Periods: e.p });
+      // استيراد ملف: الملف هو الخطة لهذه الخانة — معلم آخر ليس في الملف يُشال، و«يحتاج مدرس» القديم يُلغى
+      if (opts.keep) {
+        others.forEach(a => { out.moved.push(e.cn + ' — ' + e.sn + ' (من ' + tName(a.Teacher_ID) + ')'); deleteRow_('Assignments', a); });
+        if (all.some(a => same(a) && isVacant_(a))) setVacant_(e.c, e.s, 0);
+      }
+      return;
+    }
     if (others.length && !opts.move) throw new Error(e.cn + ' — ' + e.sn + ' مع ' + others.map(a => tName(a.Teacher_ID)).join('، ') + '. أكّد نقلها أولاً');
     others.forEach(a => { out.moved.push(e.cn + ' — ' + e.sn + ' (من ' + tName(a.Teacher_ID) + ')'); deleteRow_('Assignments', a); });
     const vac = all.find(a => same(a) && isVacant_(a));
     const ref = others[0] || vac || all.find(a => same(a));
     appendObj_('Assignments', { ID: newId_('ASG'), Class_ID: e.c, Subject_ID: e.s, Teacher_ID: String(tid), Periods: e.p, Max_Per_Day: ref ? Math.max(0, Math.floor(num_(ref.Max_Per_Day))) : 0, Notes: '' });
-    if (vac) setVacant_(e.c, e.s, num_(vac.Periods) - e.p, vac.Max_Per_Day);
+    if (vac) setVacant_(e.c, e.s, opts.keep ? 0 : num_(vac.Periods) - e.p, vac.Max_Per_Day);
   });
 }
 /** أولوية النصاب: لا يتجاوز أي معلم نصابه بعد التعديل */
@@ -471,7 +479,7 @@ function teachingQuotaCheck_(ids) {
  * استيراد شيت المعلمين: بيانات المعلم + مواده وفصوله.
  * items: [{Name, Specialty, Phone, Quota, Max_Per_Day, Notes, Teaching?: [{Subject_Name, Periods, Classes:[IDs]}]}]
  * المعلم يُطابق بالاسم، والخانة الفارغة لا تمسح القيمة. لو للمعلم سطور مواد في الملف تحل محل مواده الحالية،
- * والمادة غير الموجودة تُنشأ. المادة في فصل مع معلم ليس في الملف تُنقل لمعلم الملف.
+ * والمادة غير الموجودة تُنشأ. المادة في فصل مع معلم ليس في الملف تُنقل لمعلم الملف، و«يحتاج مدرس» القديم لنفس الخانة يُلغى.
  */
 function importTeachers_(data) {
   const items = Array.isArray(data.items) ? data.items : [];
