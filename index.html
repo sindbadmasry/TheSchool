@@ -15,6 +15,7 @@
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="stylesheet" href="styles.css">
 <script src="scheduler.js"></script>
+<script src="engine.js"></script>
 <script src="firebase-config.js"></script>
 <script src="tools.js"></script>
 <script src="control.js"></script>
@@ -204,11 +205,12 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <button @click="openAttFor(attForm.classId)" class="p-4 bg-emerald-600 text-white rounded-2xl font-black text-sm shadow-lg shadow-emerald-100"><i class="fa-solid fa-clipboard-check block text-2xl mb-1"></i>تسجيل الحضور</button>
         <button @click="goTab('timetable')" class="p-4 bg-indigo-600 text-white rounded-2xl font-black text-sm shadow-lg shadow-indigo-100"><i class="fa-solid fa-calendar-days block text-2xl mb-1"></i>الجدول الدراسي</button>
-        <button x-show="isStaff" @click="goTab('students'); openStudentModal()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-user-plus block text-2xl mb-1 text-indigo-500"></i>طالب جديد</button>
-        <button x-show="isStaff && !isGovFees" @click="goTab('finance'); openPayModal()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-money-bill-wave block text-2xl mb-1 text-emerald-500"></i>تحصيل مصروفات</button>
+        <button x-show="can('students', 'e')" @click="goTab('students'); openStudentModal()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-user-plus block text-2xl mb-1 text-indigo-500"></i>طالب جديد</button>
+        <button x-show="can('finance', 'e') && !isGovFees" @click="goTab('finance'); openPayModal()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-money-bill-wave block text-2xl mb-1 text-emerald-500"></i>تحصيل مصروفات</button>
         <button x-show="!isStaff" @click="openCtl('exams')" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-file-pen block text-2xl mb-1 text-indigo-500"></i>رصد الدرجات</button>
-        <button x-show="isStaff" @click="openMsg('absent')" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-brands fa-whatsapp block text-2xl mb-1 text-emerald-500"></i>رسائل أولياء الأمور</button>
-        <button x-show="isStaff" @click="goTab('attendance'); attView = 'subs'; loadSubs()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-people-arrows block text-2xl mb-1 text-amber-500"></i>الاحتياط اليوم</button>
+        <button x-show="can('attendance')" @click="openAbsReport()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700" data-home-absrep><i class="fa-solid fa-print block text-2xl mb-1 text-rose-500"></i>تقرير الغياب</button>
+        <button x-show="isStaff && can('attendance')" @click="openMsg('absent')" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-brands fa-whatsapp block text-2xl mb-1 text-emerald-500"></i>رسائل أولياء الأمور</button>
+        <button x-show="can('subs')" @click="goTab('attendance'); attView = 'subs'; loadSubs()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-people-arrows block text-2xl mb-1 text-amber-500"></i>الاحتياط اليوم</button>
       </div>
 
       <!-- فصول لم يسجل حضورها -->
@@ -264,7 +266,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <i class="fa-solid fa-search absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
           <input type="search" x-model="stuSearch" placeholder="بحث بالاسم أو الكود أو الهاتف" class="inp pr-10">
         </div>
-        <button x-show="isStaff" @click="openStudentModal()" class="btn btn-p"><i class="fa-solid fa-plus"></i></button>
+        <button x-show="can('students', 'e')" @click="openStudentModal()" class="btn btn-p"><i class="fa-solid fa-plus"></i></button>
       </div>
       <div class="flex gap-2">
         <select x-model="stuClass" class="inp inp-sm flex-1">
@@ -280,13 +282,13 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <div x-show="unassignedCount" class="card p-3 flex items-center gap-3 bg-amber-50 border border-amber-200">
         <i class="fa-solid fa-people-arrows text-amber-600 text-xl"></i>
         <p class="flex-1 text-xs font-black text-amber-900" x-text="unassignedCount + ' طالب بدون فصل' + (isAdmin ? ' — وزّعهم على الفصول تلقائياً' : ' — يوزعهم المدير على الفصول')"></p>
-        <button x-show="isAdmin" @click="goTab('admin'); openDist(studentGrade(data.Students.find(s => !INACTIVE[s.Status] && !classById(s.Class_ID))))" class="chip bg-amber-600 text-white">توزيع</button>
+        <button x-show="can('data', 'e')" @click="goTab('admin'); admView = 'classes'; openDist(studentGrade(data.Students.find(s => !INACTIVE[s.Status] && !classById(s.Class_ID))))" class="chip bg-amber-600 text-white">توزيع</button>
       </div>
       <div class="flex gap-2 justify-between items-start">
         <p class="text-xs font-black text-slate-500 shrink-0 pt-1" x-text="filteredStudents.length + ' طالب'"></p>
         <div class="flex gap-1.5 flex-wrap justify-end">
-          <button x-show="isStaff" @click="openXls()" class="chip bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
-          <button x-show="isStaff" @click="openImport()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-paste ml-1"></i>لصق أسماء</button>
+          <button x-show="can('students', 'e')" @click="openXls()" class="chip bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
+          <button x-show="can('students', 'e')" @click="openImport()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-paste ml-1"></i>لصق أسماء</button>
           <button @click="printStudentList()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة كشف</button><button @click="toXlsx(() => printStudentList())" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printStudentList"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           <button @click="printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID))" class="chip bg-white border text-slate-600" title="كشف بأسماء الطلاب حسب الفصل (الشكل الرسمي)"><i class="fa-solid fa-file-lines ml-1"></i>كشف الفصل</button><button @click="toXlsx(() => printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID)))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printRoster"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
         </div>
@@ -300,7 +302,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               <p class="text-[11px] text-slate-500 font-bold" x-text="'#' + s.Code + ' — ' + (classById(s.Class_ID) ? className(s.Class_ID) : (studentGrade(s) || '') + ' (بدون فصل)') + (INACTIVE[s.Status] ? ' — ' + s.Status : '')"></p>
             </div>
             <span x-show="absCount(s.ID)" class="chip bg-rose-50 text-rose-700" x-text="'غ ' + absCount(s.ID)"></span>
-            <span x-show="isStaff && !isGovFees && studentRemaining(s) > 0" class="chip bg-amber-50 text-amber-700" x-text="fmt(studentRemaining(s))"></span>
+            <span x-show="can('finance') && !isGovFees && studentRemaining(s) > 0" class="chip bg-amber-50 text-amber-700" x-text="fmt(studentRemaining(s))"></span>
           </div>
         </template>
         <button x-show="filteredStudents.length > stuLimit" @click="stuLimit += 60" class="w-full btn btn-s">عرض المزيد</button>
@@ -313,12 +315,12 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <div class="seg">
         <button :class="attView === 'take' ? 'on' : ''" @click="attView = 'take'">تسجيل الحضور</button>
         <button :class="attView === 'report' ? 'on' : ''" @click="attView = 'report'">التقارير</button>
-        <button x-show="isStaff" :class="attView === 'subs' ? 'on' : ''" @click="attView = 'subs'; loadSubs()">الاحتياط</button>
-        <button x-show="isStaff" :class="attView === 'warn' ? 'on' : ''" @click="attView = 'warn'">الإنذارات</button>
+        <button x-show="can('subs')" :class="attView === 'subs' ? 'on' : ''" @click="attView = 'subs'; loadSubs()">الاحتياط</button>
+        <button x-show="can('warn')" :class="attView === 'warn' ? 'on' : ''" @click="attView = 'warn'">الإنذارات</button>
       </div>
 
       <!-- الاحتياط -->
-      <template x-if="attView === 'subs' && isStaff">
+      <template x-if="attView === 'subs' && can('subs')">
         <div class="space-y-3">
           <div class="card p-4 space-y-3">
             <div class="flex gap-2 items-center">
@@ -362,7 +364,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </template>
 
       <!-- الإنذارات -->
-      <template x-if="attView === 'warn' && isStaff">
+      <template x-if="attView === 'warn' && can('warn')">
         <div class="space-y-3">
           <div class="card p-4 space-y-2">
             <div class="flex gap-2 items-center">
@@ -396,7 +398,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <!-- تسجيل -->
       <template x-if="attView === 'take'"><div class="space-y-3">
         <div class="card p-4 space-y-3">
-          <div x-show="isStaff" class="seg">
+          <div x-show="can('tattendance') && can('attendance')" class="seg">
             <button :class="attForm.kind === 'طلاب' ? 'on' : ''" @click="attForm.kind = 'طلاب'; loadAttForm()">الطلاب</button>
             <button :class="attForm.kind === 'معلمين' ? 'on' : ''" @click="attForm.kind = 'معلمين'; loadAttForm()">المعلمين</button>
           </div>
@@ -500,6 +502,26 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
         </div>
 
+        <div class="card p-4" id="absNames">
+          <div class="flex flex-wrap gap-2 justify-between items-center mb-2">
+            <p class="font-black text-sm">تقرير الغياب بالأسماء <span class="text-[10px] text-slate-400" x-text="'(' + repAbsentList.length + ' طالب)'"></span></p>
+            <div class="flex gap-1">
+              <button @click="printAbsenceNames()" class="chip bg-slate-100 text-slate-600" data-abs-print><i class="fa-solid fa-print ml-1"></i>طباعة</button>
+              <button @click="toXlsx(() => printAbsenceNames())" class="chip bg-emerald-50 text-emerald-700" data-abs-xls><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 mb-2 text-xs font-bold text-slate-500"><span>من غاب</span><input type="number" min="1" x-model.number="rep.minAbs" class="inp inp-sm w-16 text-center" data-abs-min><span>يوم أو أكثر في الفترة والفصل المختارين أعلاه</span></div>
+          <div class="overflow-x-auto max-h-96 custom-scrollbar">
+            <table class="tbl w-full">
+              <tr><th>#</th><th>الطالب</th><th>الفصل</th><th>أيام الغياب</th><th>التواريخ</th></tr>
+              <template x-for="(x, i) in repAbsentList" :key="x.s.ID">
+                <tr><td x-text="i + 1"></td><td class="font-black text-right"><button @click="openProfile(x.s)" x-text="x.s.Name"></button></td><td x-text="className(x.s.Class_ID)"></td><td class="text-rose-600 font-black" x-text="x.n"></td><td class="text-[10px] text-slate-500" x-text="x.dates.map(d => d.slice(5).split('-').reverse().join('/')).join('، ')"></td></tr>
+              </template>
+            </table>
+            <p x-show="!repAbsentList.length" class="text-xs text-slate-400 font-bold py-2">لا يوجد غياب في هذه الفترة</p>
+          </div>
+        </div>
+
         <div class="card p-4">
           <p class="font-black text-sm mb-2">الطلاب الأكثر غياباً في الفترة</p>
           <div class="divide-y">
@@ -513,7 +535,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
         </div>
 
-        <div x-show="isStaff && repTeachers.length" class="card p-4">
+        <div x-show="can('tattendance') && repTeachers.length" class="card p-4">
           <p class="font-black text-sm mb-2">غياب المعلمين في الفترة</p>
           <template x-for="x in repTeachers" :key="x.t.ID">
             <div class="flex justify-between items-center py-2 border-b last:border-0 text-sm">
@@ -527,22 +549,43 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
     <!-- ===================== الجدول الدراسي ===================== -->
     <template x-if="currentTab === 'timetable'"><div class="space-y-4">
+      <!-- وضع عدد الحصص: الافتراضي (للجميع) والمخصص (للمدير فقط) -->
+      <div x-show="isAdmin" class="card p-3 space-y-2" :class="custom ? 'border-2 border-violet-300' : ''" id="modeCard">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <p class="font-black text-sm"><i class="fa-solid fa-layer-group text-violet-500 ml-1"></i> عدد الحصص اليومية</p>
+          <label class="flex items-center gap-2 text-xs font-black cursor-pointer"><input type="checkbox" :checked="customOn" @change="toggleCustom($event.target.checked); $event.target.checked = customOn" class="w-4 h-4 accent-violet-600" data-custom-toggle> الوضع المخصص</label>
+        </div>
+        <div x-show="customOn" class="seg" data-mode-seg>
+          <button :class="!custom ? 'on' : ''" @click="setPlanMode('default')" data-mode-default>الافتراضي (<span x-text="periodsOf(false)"></span> حصص)</button>
+          <button :class="custom ? 'on' : ''" @click="setPlanMode('custom')" data-mode-custom>المخصص (<span x-text="periodsOf(true)"></span> حصص)</button>
+        </div>
+        <p x-show="custom" class="text-[11px] font-bold text-violet-800 bg-violet-50 p-2 rounded-xl" data-custom-note><i class="fa-solid fa-eye-slash ml-1"></i> أنت تعدّل الوضع المخصص: الخطة والنصاب والجدول هنا منفصلة عن الافتراضي، ولا يراها غيرك. المدرسين والعاملين يرون الوضع الافتراضي.</p>
+        <div class="grid gap-2" :class="custom ? 'grid-cols-2' : 'grid-cols-1'">
+          <button x-show="custom" @click="customClear()" class="btn bg-rose-50 text-rose-700 text-xs" data-custom-clear><i class="fa-solid fa-user-xmark ml-1"></i> تفريغ حسابات المدرسين</button>
+          <button @click="openClassPeriods()" class="btn btn-s text-xs" data-class-periods><i class="fa-solid fa-list-ol ml-1"></i> عدد الحصص اليومية للفصل</button>
+        </div>
+        <div x-show="customOn" class="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600 pt-1 border-t" data-custom-home>
+          <span>جدول المدرس في الصفحة الرئيسية:</span>
+          <div class="seg text-xs"><button :class="!homeCustom ? 'on' : ''" @click="homeCustom && setCustomHome(false)">الوضع الافتراضي</button><button :class="homeCustom ? 'on' : ''" @click="!homeCustom && setCustomHome(true)" data-home-custom>الوضع المخصص</button></div>
+          <button x-show="custom" @click="customCopy()" class="mr-auto text-[11px] text-violet-700 underline">نسخ من الافتراضي من جديد</button>
+        </div>
+      </div>
       <div class="seg">
         <button :class="ttView === 'grid' ? 'on' : ''" @click="ttView = 'grid'">الجدول</button>
-        <button x-show="isAdmin" :class="ttView === 'plan' ? 'on' : ''" @click="ttView = 'plan'">خطة الحصص</button>
+        <button x-show="can('plan')" :class="ttView === 'plan' ? 'on' : ''" @click="ttView = 'plan'">خطة الحصص</button>
         <button :class="ttView === 'duty' ? 'on' : ''" @click="ttView = 'duty'; loadDuty()">الإشراف</button>
-        <button x-show="isStaff" :class="ttView === 'quota' ? 'on' : ''" @click="ttView = 'quota'">النصاب</button>
+        <button x-show="can('plan')" :class="ttView === 'quota' ? 'on' : ''" @click="ttView = 'quota'">النصاب</button>
       </div>
 
       <!-- الإشراف اليومي -->
       <template x-if="ttView === 'duty'">
         <div class="space-y-3">
-          <div x-show="isStaff" class="flex gap-2">
+          <div x-show="can('duties', 'e')" class="flex gap-2">
             <button @click="autoDuty()" class="flex-1 btn btn-p text-xs"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توزيع تلقائي</button>
             <button x-show="duty.dirty" @click="saveDuty()" class="flex-1 btn bg-emerald-600 text-white text-xs"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ</button>
             <button @click="printDuty()" class="btn btn-s text-xs"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printDuty())" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printDuty"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
           </div>
-          <p x-show="isStaff" class="text-[10px] font-bold text-slate-400">أماكن الإشراف تُعدّل من الإعدادات. التوزيع التلقائي يعطي كل معلم عدداً متقارباً من أيام الإشراف ويفضّل الأقل حصصاً في اليوم.</p>
+          <p x-show="can('duties', 'e')" class="text-[10px] font-bold text-slate-400">أماكن الإشراف تُعدّل من الإعدادات. التوزيع التلقائي يعطي كل معلم عدداً متقارباً من أيام الإشراف ويفضّل الأقل حصصاً في اليوم.</p>
           <template x-for="(dn, d) in days" :key="dn">
             <div class="card p-3">
               <p class="font-black text-sm mb-2" x-text="dn"></p>
@@ -550,11 +593,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 <template x-for="pl in dutyPlaces" :key="pl">
                   <div class="flex items-center gap-2">
                     <span class="text-[11px] font-black text-slate-500 w-28 shrink-0" x-text="pl"></span>
-                    <select x-show="isStaff" class="inp inp-sm flex-1" :value="duty.grid[d + '|' + pl] || ''" @change="setDuty(d, pl, $event.target.value)">
+                    <select x-show="can('duties', 'e')" class="inp inp-sm flex-1" :value="duty.grid[d + '|' + pl] || ''" @change="setDuty(d, pl, $event.target.value)">
                       <option value="">—</option>
                       <template x-for="t in teachers" :key="t.ID"><option :value="t.ID" :selected="duty.grid[d + '|' + pl] === t.ID" x-text="t.Name + ' (' + dutyCount(t.ID) + ')' + (dutyBusyDay(t.ID, d, pl) ? ' ⚠' : '')"></option></template>
                     </select>
-                    <span x-show="!isStaff" class="text-sm font-bold" :class="duty.grid[d + '|' + pl] === user.teacherId && 'text-indigo-700 font-black'" x-text="teacherName(duty.grid[d + '|' + pl]) || '—'"></span>
+                    <span x-show="!can('duties', 'e')" class="text-sm font-bold" :class="duty.grid[d + '|' + pl] === user.teacherId && 'text-indigo-700 font-black'" x-text="teacherName(duty.grid[d + '|' + pl]) || '—'"></span>
                   </div>
                 </template>
               </div>
@@ -564,7 +607,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </template>
 
       <!-- النصاب -->
-      <template x-if="ttView === 'quota' && isStaff">
+      <template x-if="ttView === 'quota' && can('plan')">
         <div class="space-y-3">
           <div class="card p-4 space-y-2">
             <div class="grid grid-cols-4 gap-2 text-center">
@@ -574,7 +617,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             </div>
 <div class="rounded-2xl bg-indigo-50 p-2 space-y-1" data-quota-priority>
               <div class="flex items-center gap-2"><p class="text-xs font-black text-indigo-900 flex-1">الأولوية عند توزيع الحصص</p>
-                <div class="seg text-xs"><button :class="!quotaFirst && 'on'" :disabled="!isAdmin" @click="setQuotaPriority('plan')">الخطة</button><button :class="quotaFirst && 'on'" :disabled="!isAdmin" @click="setQuotaPriority('quota')">النصاب</button></div></div>
+                <div class="seg text-xs"><button :class="!quotaFirst && 'on'" :disabled="!can('plan', 'e')" @click="setQuotaPriority('plan')">الخطة</button><button :class="quotaFirst && 'on'" :disabled="!can('plan', 'e')" @click="setQuotaPriority('quota')">النصاب</button></div></div>
               <p class="text-[10px] font-bold text-indigo-700" x-text="quotaFirst ? 'النصاب أولاً: لا يُسند لمعلم أكثر من نصابه، والحصص الزائدة تبقى «بدون معلم» حتى تحددها.' : 'الخطة أولاً: تكتمل حصص كل فصل، مع اختيار من عنده مكان في نصابه أولاً وتنبيه عند التجاوز.'"></p>
             </div>
             <p class="text-[11px] font-bold text-slate-500">النصاب المقرر لكل معلم من القلم ✏️ بجواره (أو نافذة المعلم)، أو النصاب الافتراضي من الإعدادات<span x-text="defaultQuota ? ' (' + defaultQuota + ' حصة)' : ''"></span>. الحصص الفعلية من خطة الحصص.</p>
@@ -583,8 +626,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <div x-show="quotaFirst && (overQuota.length || ttOverQuota.length)" class="card p-3 border-2 border-rose-200 bg-rose-50 space-y-2" data-quota-over>
             <p x-show="overQuota.length" class="text-xs font-black text-rose-800" x-text="overQuota.length + ' معلم فوق النصاب في الخطة الحالية: ' + overQuota.map(r => r.t.Name + ' +' + r.diff).join('، ')"></p>
             <p x-show="ttOverQuota.length" class="text-xs font-black text-rose-800" x-text="'خانات الجدول أكثر من النصاب: ' + ttOverQuota.map(x => x.t.Name + ' ' + x.cells + '/' + x.q).join('، ')"></p>
-            <button x-show="isAdmin" @click="openPlanFix()" class="w-full btn bg-indigo-600 text-white text-xs"><i class="fa-solid fa-scale-balanced ml-1"></i> اقتراح تحسين الخطة (الحصص والنصاب)</button>
-            <button x-show="isAdmin" @click="enforceQuota()" class="w-full btn bg-rose-600 text-white text-xs" id="enforceQuota"><i class="fa-solid fa-scale-balanced ml-1"></i> إلزام الخطة الحالية بالنصاب</button>
+            <button x-show="can('plan', 'e')" @click="openPlanFix()" class="w-full btn bg-indigo-600 text-white text-xs"><i class="fa-solid fa-scale-balanced ml-1"></i> اقتراح تحسين الخطة (الحصص والنصاب)</button>
+            <button x-show="can('plan', 'e')" @click="enforceQuota()" class="w-full btn bg-rose-600 text-white text-xs" id="enforceQuota"><i class="fa-solid fa-scale-balanced ml-1"></i> إلزام الخطة الحالية بالنصاب</button>
             <p class="text-[10px] font-bold text-rose-700">الحصص الزائدة تُنقل إلى «يحتاج مدرس» لنفس الفصل والمادة، وتُترك خاناتها فارغة في الجدول.</p>
           </div>
           <div x-show="vacantTotal" class="card p-3 border-2 border-amber-300 bg-amber-50 space-y-2" data-vacant-panel>
@@ -601,7 +644,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               </div>
               <span class="font-black tabular-nums text-sm" x-text="r.load + (r.q ? ' / ' + r.q : '')"></span>
               <span class="chip" :class="quotaChip(r.state)" x-text="r.state + (r.q && r.diff ? ' ' + Math.abs(r.diff) : '')"></span>
-              <button x-show="isAdmin" @click="editQuota(r.t)" class="p-2 text-slate-400" title="تعديل النصاب" data-quota-edit><i class="fa-solid fa-pen"></i></button>
+              <button x-show="can('plan', 'e')" @click="editQuota(r.t)" class="p-2 text-slate-400" title="تعديل النصاب" data-quota-edit><i class="fa-solid fa-pen"></i></button>
               <template x-if="quotaEdit.id === r.t.ID">
                 <div class="w-full flex items-center gap-2 pt-2 border-t" data-quota-form>
                   <label class="text-xs font-black text-slate-600 shrink-0">النصاب الأسبوعي</label>
@@ -618,7 +661,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
       <!-- عرض الجدول -->
       <template x-if="ttView === 'grid'"><div class="space-y-3">
-        <div x-show="isAdmin" class="flex flex-wrap gap-2">
+        <div x-show="can('timetable', 'e')" class="flex flex-wrap gap-2">
           <button @click="openGenerate()" class="btn btn-p flex-1"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توليد تلقائي</button>
           <button x-show="ttDirty" @click="saveTT()" class="btn bg-emerald-600 text-white flex-1 animate-pulse"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ الجدول</button>
           <button x-show="ttDirty" @click="loadTT()" class="btn btn-s" title="تراجع عن التعديلات"><i class="fa-solid fa-rotate-left"></i></button>
@@ -630,7 +673,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <p><i class="fa-solid ml-1" :class="x.hard ? 'fa-triangle-exclamation text-rose-600' : 'fa-circle-exclamation text-amber-600'"></i><span x-text="x.text"></span>: <b x-text="x.n"></b></p>
           </template>
           <p x-show="ttMissingTotal && tt.length"><i class="fa-solid fa-circle-exclamation ml-1 text-amber-600"></i>حصص في الخطة لم توزع: <b x-text="ttMissingTotal"></b></p>
-          <div x-show="isAdmin" class="flex flex-wrap gap-2">
+          <div x-show="can('timetable', 'e')" class="flex flex-wrap gap-2">
             <button x-show="ttConflicts" @click="fixTT()" class="btn bg-rose-600 text-white text-xs" data-tt-fix><i class="fa-solid fa-screwdriver-wrench ml-1"></i> إصلاح تلقائي</button>
             <button x-show="ttMissingTotal && !ttConflicts" @click="openGenerate('fill')" class="btn bg-amber-500 text-white text-xs" data-tt-fill><i class="fa-solid fa-puzzle-piece ml-1"></i> إكمال الناقص دون تغيير الموجود</button>
           </div>
@@ -671,12 +714,13 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                   <td class="p-0">
                     <template x-if="ttMode === 'class'">
                       <button @click="clickCell(ttClass, d, p)" class="tt-cell w-full rounded-xl text-[11px] font-black leading-tight p-1 relative transition-all"
-                        :class="[cellAt(ttClass, d, p) ? 'text-white' : 'bg-slate-50 text-slate-300 border border-dashed border-slate-200', isConflict(cellAt(ttClass, d, p)) ? 'ring-4 ring-rose-500' : (isTTWarn(cellAt(ttClass, d, p)) ? 'ring-4 ring-amber-400' : ''), swapFrom && swapFrom.day === d && swapFrom.period === p ? 'ring-4 ring-indigo-400 scale-95' : '']"
+                        :title="p >= classPeriods(ttClass) ? 'خارج اليوم الدراسي لهذا الفصل' : ''"
+                        :class="[p >= classPeriods(ttClass) ? 'opacity-30 !bg-slate-300' : '', cellAt(ttClass, d, p) ? 'text-white' : 'bg-slate-50 text-slate-300 border border-dashed border-slate-200', isConflict(cellAt(ttClass, d, p)) ? 'ring-4 ring-rose-500' : (isTTWarn(cellAt(ttClass, d, p)) ? 'ring-4 ring-amber-400' : ''), swapFrom && swapFrom.day === d && swapFrom.period === p ? 'ring-4 ring-indigo-400 scale-95' : '']"
                         :style="cellAt(ttClass, d, p) ? 'background:' + subjectColor(cellAt(ttClass, d, p)?.subjectId) : ''">
                         <template x-if="cellAt(ttClass, d, p)">
                           <span><span class="block" x-text="subjectName(cellAt(ttClass, d, p)?.subjectId)"></span><span class="block text-[9px] font-bold opacity-90 truncate" x-text="teacherName(cellAt(ttClass, d, p)?.teacherId)"></span></span>
                         </template>
-                        <span x-show="!cellAt(ttClass, d, p) && isAdmin">+</span>
+                        <span x-show="!cellAt(ttClass, d, p) && can('timetable', 'e') && p < classPeriods(ttClass)">+</span><span x-show="p >= classPeriods(ttClass)" class="text-[9px]">—</span>
                         <i x-show="cellAt(ttClass, d, p) && cellAt(ttClass, d, p).locked" class="fa-solid fa-lock absolute top-1 left-1 text-[8px]"></i>
                       </button>
                     </template>
@@ -713,11 +757,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button @click="printTT('allClasses')" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة جداول كل الفصول</button><button @click="toXlsx(() => printTT('allClasses'))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printTT"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           <button @click="printTT('allTeachers')" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة جداول كل المعلمين</button><button @click="toXlsx(() => printTT('allTeachers'))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printTT"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
         </div>
-        <p x-show="isAdmin" class="text-[11px] text-slate-400 font-bold"><i class="fa-solid fa-circle-info ml-1"></i> اضغط على أي حصة لتغييرها أو تبديلها أو تثبيتها. الحصص المثبتة <i class="fa-solid fa-lock"></i> لا يغيرها التوليد التلقائي.</p>
+        <p x-show="can('timetable', 'e')" class="text-[11px] text-slate-400 font-bold"><i class="fa-solid fa-circle-info ml-1"></i> اضغط على أي حصة لتغييرها أو تبديلها أو تثبيتها. الحصص المثبتة <i class="fa-solid fa-lock"></i> لا يغيرها التوليد التلقائي.</p>
       </div></template>
 
       <!-- خطة الحصص -->
-      <template x-if="ttView === 'plan' && isAdmin"><div class="space-y-3">
+      <template x-if="ttView === 'plan' && can('plan')"><div class="space-y-3">
         <div class="card p-4 space-y-3">
           <p class="text-xs font-bold text-slate-500">حدد لكل فصل المواد التي يدرسها، والمعلم، وعدد الحصص في الأسبوع. التوليد التلقائي يعتمد على هذه الخطة.</p>
           <button @click="openPs()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white bg-gradient-to-l from-emerald-600 to-teal-700 shadow-md" id="psOpen">
@@ -725,18 +769,18 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <span class="flex-1 min-w-0"><b class="block text-sm font-black">إعدادات الخطة</b><span class="block text-[11px] font-bold text-emerald-50">الفصول × المواد: عدد الحصص والمعلم — من أعمدة المعلمين، وتتعدل يدوياً</span></span>
             <i class="fa-solid fa-chevron-left"></i>
           </button>
-          <button @click="openPlanFix()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white bg-gradient-to-l from-indigo-600 to-violet-700 shadow-md" data-plan-fix>
+          <button x-show="can('plan', 'e')" @click="openPlanFix()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white bg-gradient-to-l from-indigo-600 to-violet-700 shadow-md" data-plan-fix>
             <span class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-scale-balanced"></i></span>
             <span class="flex-1 min-w-0"><b class="block text-sm font-black">اقتراح تحسين الخطة</b><span class="block text-[11px] font-bold text-indigo-50" x-text="'أقرب تعديل ليناسب ' + totalSlots + ' حصة أسبوعياً لكل فصل ونصاب كل معلم'"></span></span>
             <i class="fa-solid fa-chevron-left"></i>
           </button>
           <div class="flex gap-2">
             <select x-model="asgClass" class="inp flex-1"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
-            <button @click="openAsgModal()" class="btn btn-p"><i class="fa-solid fa-plus"></i></button>
+            <button x-show="can('plan', 'e')" @click="openAsgModal()" class="btn btn-p"><i class="fa-solid fa-plus"></i></button>
           </div>
           <div x-show="vacantTotal" class="text-xs font-black text-amber-800 bg-amber-50 p-2 rounded-xl" data-vacant-banner><i class="fa-solid fa-triangle-exclamation ml-1"></i><span x-text="vacantTotal + ' حصة تحتاج مدرس لإكمال النصاب: ' + vacantSummary.map(g => g.name + ' ' + g.total).join('، ') + ' — التفاصيل في «النصاب»'"></span></div>
           <div x-show="asgClass" class="flex items-center justify-between text-xs font-black">
-            <span :class="classLoad(asgClass) > totalSlots ? 'text-rose-600' : 'text-slate-600'" x-text="'إجمالي الحصص: ' + classLoad(asgClass) + ' من ' + totalSlots + ' خانة أسبوعياً'"></span>
+            <span :class="classLoad(asgClass) > classSlots(asgClass) ? 'text-rose-600' : 'text-slate-600'" x-text="'إجمالي الحصص: ' + classLoad(asgClass) + ' من ' + classSlots(asgClass) + ' خانة أسبوعياً'"></span>
             <select x-show="classes.length > 1" @change="copyPlan($event.target.value); $event.target.value = ''" class="inp inp-sm w-40">
               <option value="">نسخ خطة من فصل...</option>
               <template x-for="c in classes.filter(c => c.ID !== asgClass && classAssignments(c.ID).length)" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template>
@@ -753,8 +797,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 <p x-show="isVacant(a)" class="text-[11px] text-amber-800 font-black"><i class="fa-solid fa-triangle-exclamation ml-1"></i>يحتاج مدرس لإكمال النصاب</p>
               </div>
               <span class="chip" :class="isVacant(a) ? 'bg-amber-200 text-amber-900' : 'bg-indigo-50 text-indigo-700'" x-text="a.Periods + ' حصة'"></span>
-              <button @click="openAsgModal(a)" class="p-2" :class="isVacant(a) ? 'text-amber-700' : 'text-slate-400'" :title="isVacant(a) ? 'تعيين مدرس لهذه الحصص' : 'تعديل المادة: المعلم وعدد الحصص'"><i class="fa-solid" :class="isVacant(a) ? 'fa-user-plus' : 'fa-pen'"></i></button>
-              <button @click="deleteAsg(a)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
+              <button x-show="can('plan', 'e')" @click="openAsgModal(a)" class="p-2" :class="isVacant(a) ? 'text-amber-700' : 'text-slate-400'" :title="isVacant(a) ? 'تعيين مدرس لهذه الحصص' : 'تعديل المادة: المعلم وعدد الحصص'"><i class="fa-solid" :class="isVacant(a) ? 'fa-user-plus' : 'fa-pen'"></i></button>
+              <button x-show="can('plan', 'e')" @click="deleteAsg(a)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
             </div>
           </template>
           <p x-show="asgClass && !classAssignments(asgClass).length" class="text-center text-slate-400 font-bold py-6 text-sm">لا توجد مواد في خطة هذا الفصل</p>
@@ -779,7 +823,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
     <!-- ===================== الكنترول ===================== -->
     <template x-if="currentTab === 'grades'"><div class="space-y-4">
       <!-- ===== الكنترول: امتحانات نصف العام وآخر العام ===== -->
-      <template x-if="isStaff && !ctlIsGeneral">
+      <template x-if="ctlStaff && !ctlIsGeneral">
         <div class="rounded-[1.75rem] p-5 text-white shadow-lg bg-gradient-to-br from-indigo-950 via-indigo-800 to-violet-700 relative overflow-hidden" id="ctlHero">
           <div class="absolute -left-10 -top-10 w-40 h-40 rounded-full bg-white/10"></div>
           <div class="absolute left-16 -bottom-14 w-32 h-32 rounded-full bg-fuchsia-400/20"></div>
@@ -816,10 +860,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
         </template>
       </div>
-      <p x-show="isStaff && !ctlIsGeneral && !grades.length" class="card p-6 text-center text-sm font-bold text-slate-400">لا توجد صفوف دراسية بعد. أضف الفصول والطلاب أولاً من الإدارة.</p>
+      <p x-show="ctlStaff && !ctlIsGeneral && !grades.length" class="card p-6 text-center text-sm font-bold text-slate-400">لا توجد صفوف دراسية بعد. أضف الفصول والطلاب أولاً من الإدارة.</p>
 
       <!-- لوحة الكنترول -->
-      <template x-if="isStaff && ctl.view === 'dash' && grades.length"><div class="space-y-4" id="ctlDash">
+      <template x-if="ctlStaff && ctl.view === 'dash' && grades.length"><div class="space-y-4" id="ctlDash">
         <div class="card p-4 space-y-3">
           <p class="font-black text-sm"><i class="fa-solid fa-route text-indigo-500 ml-1"></i> <span x-text="'خطوات ' + ctlSessionName() + ' — ' + cg"></span></p>
           <div class="grid grid-cols-5 gap-1 text-center">
@@ -881,7 +925,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div></template>
 
       <!-- 1) المواد والدرجات وجدول الامتحانات -->
-      <template x-if="isStaff && ctl.view === 'setup' && grades.length"><div class="space-y-3" id="ctlSetup">
+      <template x-if="ctlStaff && ctl.view === 'setup' && grades.length"><div class="space-y-3" id="ctlSetup">
         <template x-if="!ctlSetup.empty">
           <div class="space-y-3">
             <div class="card p-4 space-y-2">
@@ -918,7 +962,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div></template>
 
       <!-- 2) اللجان وأرقام الجلوس -->
-      <template x-if="isStaff && ctl.view === 'seats' && grades.length"><div class="space-y-3" id="ctlSeats">
+      <template x-if="ctlStaff && ctl.view === 'seats' && grades.length"><div class="space-y-3" id="ctlSeats">
         <div class="card p-4 space-y-3">
           <p class="font-black text-sm"><i class="fa-solid fa-chair text-indigo-500 ml-1"></i> <span x-text="'توزيع أرقام الجلوس واللجان — ' + cg"></span></p>
           <div class="grid grid-cols-3 gap-2">
@@ -959,7 +1003,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div></template>
 
       <!-- 3) الرصد -->
-      <template x-if="isStaff && ctl.view === 'entry' && grades.length"><div class="space-y-3" id="ctlEntry">
+      <template x-if="ctlStaff && ctl.view === 'entry' && grades.length"><div class="space-y-3" id="ctlEntry">
         <div x-show="!ctlSubjects.length" class="card p-6 text-center space-y-2"><p class="text-sm font-bold text-slate-500">لم تُعد مواد هذا الامتحان بعد</p><button @click="ctlGo('setup')" class="btn btn-p text-xs">إعداد المواد والدرجات</button></div>
         <template x-if="ctlSubjects.length">
           <div class="space-y-3">
@@ -1009,7 +1053,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div></template>
 
       <!-- 4) النتيجة -->
-      <template x-if="isStaff && ctl.view === 'result' && grades.length"><div class="space-y-3" id="ctlResult">
+      <template x-if="ctlStaff && ctl.view === 'result' && grades.length"><div class="space-y-3" id="ctlResult">
         <div class="card p-3 space-y-2">
           <div class="grid grid-cols-4 gap-2 text-center text-[11px] font-black">
             <div class="rounded-xl bg-slate-50 py-1.5"><p class="text-base tabular-nums" x-text="ctlRes.stats.done + '/' + ctlRes.stats.students"></p>اكتملت</div>
@@ -1068,7 +1112,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div></template>
 
       <!-- الأوائل -->
-      <template x-if="isStaff && ctl.view === 'top' && grades.length"><div class="space-y-3" id="ctlTop">
+      <template x-if="ctlStaff && ctl.view === 'top' && grades.length"><div class="space-y-3" id="ctlTop">
         <div class="card p-3 space-y-2">
           <div class="flex items-center gap-2"><label class="text-xs font-black text-slate-500">عدد الأوائل</label><input type="number" min="1" x-model="ctl.topN" class="inp inp-sm w-20 text-center"><p class="flex-1 text-[11px] font-bold text-slate-400" x-text="ctlTitle"></p></div>
           <div class="grid grid-cols-4 gap-2">
@@ -1099,7 +1143,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div></template>
 
       <!-- الراسبون / الدور الثاني -->
-      <template x-if="isStaff && ctl.view === 'fail' && grades.length"><div class="space-y-3" id="ctlFail">
+      <template x-if="ctlStaff && ctl.view === 'fail' && grades.length"><div class="space-y-3" id="ctlFail">
         <div class="card p-3 space-y-2">
           <div class="flex gap-2 items-center">
             <select x-model="ctl.failSub" class="inp inp-sm flex-1"><option value="">كل المواد</option><template x-for="sb in ctlRes.subs" :key="sb.id"><option :value="sb.id" x-text="sb.name"></option></template></select>
@@ -1125,7 +1169,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div></template>
 
       <!-- الشهادات -->
-      <template x-if="isStaff && ctl.view === 'certs' && grades.length"><div class="space-y-3" id="ctlCerts">
+      <template x-if="ctlStaff && ctl.view === 'certs' && grades.length"><div class="space-y-3" id="ctlCerts">
         <div class="card p-4 space-y-3">
           <p class="font-black text-sm"><i class="fa-solid fa-award text-amber-500 ml-1"></i> <span x-text="'شهادات ' + ctlSessionName() + ' — ' + cg"></span></p>
           <div class="grid grid-cols-2 gap-2">
@@ -1155,7 +1199,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div></template>
 
       <!-- الكشوف والتقارير -->
-      <template x-if="isStaff && ctl.view === 'reports' && grades.length"><div class="space-y-3" id="ctlExports">
+      <template x-if="ctlStaff && ctl.view === 'reports' && grades.length"><div class="space-y-3" id="ctlExports">
         <p class="text-[11px] font-bold text-slate-500 px-1" x-text="'كل الكشوف لـ ' + ctlTitle"></p>
         <template x-for="rp in ctlReports" :key="rp.k">
           <div class="card p-4">
@@ -1272,7 +1316,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               <button @click="openScores(x)" class="chip bg-indigo-600 text-white"><i class="fa-solid fa-pen-to-square ml-1"></i>رصد الدرجات</button>
               <button @click="printExam(x)" class="chip bg-slate-100 text-slate-600"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printExam(x))" class="chip bg-slate-100 text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printExam"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
               <button @click="openExamModal(x)" class="chip bg-slate-100 text-slate-600"><i class="fa-solid fa-gear"></i></button>
-              <button x-show="isAdmin" @click="deleteExam(x)" class="chip bg-rose-50 text-rose-600"><i class="fa-solid fa-trash"></i></button>
+              <button x-show="can('exams', 'd')" @click="deleteExam(x)" class="chip bg-rose-50 text-rose-600"><i class="fa-solid fa-trash"></i></button>
             </div>
           </div>
         </template>
@@ -1315,7 +1359,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
     </div></template>
 
     <!-- ===================== المالية ===================== -->
-    <template x-if="currentTab === 'finance' && isStaff && isGovFees"><div class="space-y-4">
+    <template x-if="currentTab === 'finance' && can('finance') && isGovFees"><div class="space-y-4">
       <div class="card p-4 space-y-2">
         <div class="flex items-center justify-between">
           <p class="font-black text-sm">المصروفات الدراسية <span class="text-slate-400 text-xs" x-text="academicYear ? '— ' + academicYear : ''"></span></p>
@@ -1354,11 +1398,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
     </div></template>
 
-    <template x-if="currentTab === 'finance' && isStaff && !isGovFees"><div class="space-y-4">
+    <template x-if="currentTab === 'finance' && can('finance') && !isGovFees"><div class="space-y-4">
       <div class="seg">
         <button :class="finView === 'collect' ? 'on' : ''" @click="finView = 'collect'">التحصيل</button>
         <button :class="finView === 'expenses' ? 'on' : ''" @click="finView = 'expenses'">المصروفات</button>
-        <button x-show="isAdmin" :class="finView === 'plans' ? 'on' : ''" @click="finView = 'plans'">بنود الرسوم</button>
+        <button x-show="can('finance', 'e')" :class="finView === 'plans' ? 'on' : ''" @click="finView = 'plans'">بنود الرسوم</button>
       </div>
 
       <div class="card p-4 space-y-2">
@@ -1408,7 +1452,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 <div class="flex items-center gap-1">
                   <span class="font-black text-emerald-600 tabular-nums" x-text="fmt(p.Amount)"></span>
                   <button @click="printReceipt(p)" class="p-2 text-slate-400"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printReceipt(p))" class="p-2 text-slate-400" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printReceipt"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
-                  <button x-show="isAdmin" @click="deletePayment(p)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
+                  <button x-show="can('finance', 'd')" @click="deletePayment(p)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
                 </div>
               </div>
             </template>
@@ -1424,7 +1468,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <template x-for="p in filteredExpenses" :key="p.ID">
             <div class="flex justify-between items-center py-2 text-sm">
               <div><p class="font-black" x-text="p.Description"></p><p class="text-[10px] text-slate-400 font-bold"><i x-show="p._pending" class="fa-regular fa-clock text-amber-500 ml-1" title="في انتظار الإرسال"></i><span x-text="p.Date + (p.Category ? ' — ' + p.Category : '') + ' — ' + p.User"></span></p></div>
-              <div class="flex items-center gap-1"><span class="font-black text-rose-600 tabular-nums" x-text="fmt(p.Amount)"></span><button x-show="isAdmin" @click="deleteExpense(p)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button></div>
+              <div class="flex items-center gap-1"><span class="font-black text-rose-600 tabular-nums" x-text="fmt(p.Amount)"></span><button x-show="can('finance', 'd')" @click="deleteExpense(p)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button></div>
             </div>
           </template>
           <p x-show="!filteredExpenses.length" class="text-xs text-slate-400 font-bold py-2">لا توجد مصروفات في الفترة</p>
@@ -1432,7 +1476,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div></template>
 
       <!-- بنود الرسوم -->
-      <template x-if="finView === 'plans' && isAdmin"><div class="space-y-3">
+      <template x-if="finView === 'plans' && can('finance', 'e')"><div class="space-y-3">
         <p class="text-xs font-bold text-slate-500">بنود الرسوم المطلوبة من كل طالب. اترك "الصف" فارغاً ليُطبق البند على كل الصفوف. يمكن تحديد خصم لكل طالب من بياناته.</p>
         <button @click="openPlanModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> بند جديد</button>
         <template x-for="f in data.FeePlans" :key="f.ID">
@@ -1448,12 +1492,12 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
     <!-- ===================== الإدارة والإعدادات ===================== -->
     <template x-if="currentTab === 'admin'"><div class="space-y-4">
-      <div x-show="isAdmin" class="flex gap-1 overflow-x-auto custom-scrollbar pb-1">
-        <template x-for="v in [['classes','الفصول','fa-door-open'],['subjects','المواد','fa-book'],['teachers','المعلمين','fa-chalkboard-user'],['users','المستخدمين','fa-users'],['settings','الإعدادات','fa-sliders']]" :key="v[0]">
+      <div x-show="isAdmin || can('data')" class="flex gap-1 overflow-x-auto custom-scrollbar pb-1">
+        <template x-for="v in [['classes','الفصول','fa-door-open'],['subjects','المواد','fa-book'],['teachers','المعلمين','fa-chalkboard-user'],['users','المستخدمين','fa-users'],['settings','الإعدادات','fa-sliders']].filter(v => isAdmin || v[0] !== 'users')" :key="v[0]">
           <button @click="admView = v[0]" class="chip flex items-center gap-1 py-2" :class="admView === v[0] ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid" :class="v[2]"></i><span x-text="v[1]"></span></button>
         </template>
-        <button @click="openPromotion()" class="chip flex items-center gap-1 py-2" :class="admView === 'yearEnd' ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid fa-graduation-cap"></i><span>نهاية العام</span></button>
-        <button @click="openXls()" class="chip flex items-center gap-1 py-2 bg-emerald-600 text-white"><i class="fa-solid fa-file-excel"></i><span>استيراد Excel</span></button>
+        <button x-show="isAdmin" @click="openPromotion()" class="chip flex items-center gap-1 py-2" :class="admView === 'yearEnd' ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid fa-graduation-cap"></i><span>نهاية العام</span></button>
+        <button x-show="xlsDefs.length" @click="openXls()" class="chip flex items-center gap-1 py-2 bg-emerald-600 text-white"><i class="fa-solid fa-file-excel"></i><span>استيراد Excel</span></button>
       </div>
 
       <!-- ترحيل آخر العام -->
@@ -1490,9 +1534,9 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </template>
 
       <!-- الفصول -->
-      <div x-show="isAdmin && admView === 'classes'" class="space-y-2">
+      <div x-show="can('data') && admView === 'classes'" class="space-y-2">
         <!-- توزيع الطلاب على الفصول تلقائياً -->
-        <div class="card p-4 space-y-3 border-2 border-indigo-100" id="distCard">
+        <div x-show="can('data', 'e')" class="card p-4 space-y-3 border-2 border-indigo-100" id="distCard">
           <p class="font-black text-sm"><i class="fa-solid fa-people-arrows text-indigo-500 ml-1"></i> توزيع الطلاب على الفصول تلقائياً</p>
           <p class="text-[11px] font-bold text-slate-500">يوزع كل طلاب الصف بالتساوي (الأسماء أبجدياً بالتناوب) ويسمي الفصول 1/1، 1/2 ... النوع من الرقم القومي.</p>
           <select x-model="dist.grade" @change="distSuggest()" class="inp inp-sm">
@@ -1536,7 +1580,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             </div>
           </template>
         </div>
-        <button @click="openClassModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> فصل جديد</button>
+        <button x-show="can('data', 'e')" @click="openClassModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> فصل جديد</button>
         <template x-for="c in classes" :key="c.ID">
           <div class="card p-3 flex flex-wrap items-center gap-x-2 gap-y-1">
             <div class="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center"><i class="fa-solid fa-door-open"></i></div>
@@ -1544,29 +1588,29 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <span x-show="c.Gender_Mode" class="chip" :class="c.Gender_Mode === 'بنات' ? 'bg-pink-50 text-pink-700' : (c.Gender_Mode === 'بنين' ? 'bg-sky-50 text-sky-700' : 'bg-slate-100 text-slate-600')" x-text="c.Gender_Mode"></span>
             <span class="chip bg-indigo-50 text-indigo-700" x-text="classStudents(c.ID).length + ' طالب'"></span>
             <button @click="printRoster([c.ID])" class="p-2 text-slate-400" title="كشف الفصل"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printRoster([c.ID]))" class="p-2 text-slate-400" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printRoster"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
-            <button @click="openClassModal(c)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
-            <button @click="deleteClass(c)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
+            <button x-show="can('data', 'e')" @click="openClassModal(c)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
+            <button x-show="can('data', 'd')" @click="deleteClass(c)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
           </div>
         </template>
       </div>
 
       <!-- المواد -->
-      <div x-show="isAdmin && admView === 'subjects'" class="space-y-2">
-        <button @click="openSubjectModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> مادة جديدة</button>
+      <div x-show="can('data') && admView === 'subjects'" class="space-y-2">
+        <button x-show="can('data', 'e')" @click="openSubjectModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> مادة جديدة</button>
         <template x-for="s in subjects" :key="s.ID">
           <div class="card p-3 flex items-center gap-3">
             <span class="w-4 h-10 rounded-full" :style="'background:' + subjectColor(s.ID)"></span>
             <p class="flex-1 font-black text-sm" x-text="s.Name"></p>
             <span class="chip bg-slate-100 text-slate-600" x-text="data.Assignments.filter(a => a.Subject_ID === s.ID).length + ' فصل'"></span>
-            <button @click="openSubjectModal(s)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
-            <button @click="deleteSubject(s)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
+            <button x-show="can('data', 'e')" @click="openSubjectModal(s)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
+            <button x-show="can('data', 'd')" @click="deleteSubject(s)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
           </div>
         </template>
       </div>
 
       <!-- المعلمين -->
-      <div x-show="isAdmin && admView === 'teachers'" class="space-y-2">
-        <button @click="openTeacherModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> معلم جديد</button>
+      <div x-show="can('data') && admView === 'teachers'" class="space-y-2">
+        <button x-show="can('data', 'e')" @click="openTeacherModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> معلم جديد</button>
         <div class="card p-3 space-y-2" data-tch-xls>
           <p class="text-xs font-black text-slate-600"><i class="fa-solid fa-file-excel text-emerald-600 ml-1"></i> شيت المعلمين: البيانات + المواد وعدد الحصص والفصول لكل معلم</p>
           <div class="grid grid-cols-3 gap-2">
@@ -1581,8 +1625,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <div class="w-11 h-11 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-black" x-text="String(t.Name).charAt(0)"></div>
             <div class="flex-1 min-w-0"><p class="font-black text-sm" x-text="t.Name"></p><p class="text-[11px] text-slate-500 font-bold truncate" x-text="[t.Specialty, t.Phone, (t._unav || []).length ? 'غير متاح ' + t._unav.length + ' حصة' : ''].filter(Boolean).join(' — ')"></p><p class="text-[10px] text-indigo-600 font-bold truncate" x-text="teachingOf(t.ID).map(g => subjectName(g.Subject_ID) + ' ' + g.Periods + '×' + g.Classes.length).join(' • ')"></p></div>
             <span class="chip" :class="teacherQuota(t) && teacherLoad(t.ID) > teacherQuota(t) ? 'bg-rose-100 text-rose-700' : 'bg-indigo-50 text-indigo-700'" x-text="loadText(t) + ' حصة'"></span>
-            <button @click="openTeacherModal(t)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
-            <button @click="deleteTeacher(t)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
+            <button x-show="can('data', 'e')" @click="openTeacherModal(t)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
+            <button x-show="can('data', 'd')" @click="deleteTeacher(t)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
           </div>
         </template>
       </div>
@@ -1594,21 +1638,50 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <div class="grid grid-cols-2 gap-2">
             <input type="text" x-model="userForm.username" placeholder="اسم المستخدم" class="inp inp-sm">
             <input type="text" x-model="userForm.password" placeholder="كلمة المرور (6 أحرف على الأقل)" class="inp inp-sm">
-            <select x-model="userForm.role" class="inp inp-sm"><option value="staff">موظف (شؤون طلاب)</option><option value="teacher">معلم</option><option value="admin">مدير</option></select>
+            <select :value="userForm.role" @change="setUserRole($event.target.value)" class="inp inp-sm" data-user-role><option value="staff">موظف (شؤون طلاب)</option><option value="teacher">معلم</option><option value="admin">مدير</option></select>
             <select x-show="userForm.role === 'teacher'" x-model="userForm.teacherId" class="inp inp-sm"><option value="">-- المعلم --</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name + ' (' + loadText(t) + ')'"></option></template></select>
+          </div>
+          <div x-show="userForm.role !== 'admin'">
+          <div class="rounded-2xl border overflow-hidden" data-perm-grid>
+            <div class="flex items-center justify-between bg-slate-50 px-3 py-2"><p class="text-xs font-black">الصلاحيات لكل صفحة</p><div class="flex gap-1"><button @click="permAll(userForm.perms, true)" class="chip bg-white border text-slate-600 text-[10px]">الكل</button><button @click="permAll(userForm.perms, false)" class="chip bg-white border text-slate-600 text-[10px]">لا شيء</button></div></div>
+            <table class="tbl w-full text-xs">
+              <tr><th class="text-right">الصفحة</th><th>عرض</th><th>إضافة وتعديل</th><th>حذف</th></tr>
+              <template x-for="pg in permPages" :key="pg.id">
+                <tr><td class="text-right font-bold" x-text="pg.name"></td>
+                  <template x-for="lv in ['v', 'e', 'd']" :key="lv"><td><input x-show="pg.lv.includes(lv)" type="checkbox" class="w-4 h-4 accent-indigo-600" :checked="permHas(userForm.perms, pg.id, lv)" @change="permToggle(userForm.perms, pg.id, lv)" :data-perm="pg.id + '-' + lv"></td></template>
+                </tr>
+              </template>
+            </table>
+          </div>
           </div>
           <button @click="addUser()" class="w-full btn btn-p">إضافة</button>
         </div>
         <div class="card p-4 divide-y">
           <template x-for="u in data.Users" :key="u.Username">
             <div class="flex justify-between items-center py-2">
-              <div><p class="font-black text-sm" x-text="u.Username"></p><p class="text-[10px] text-slate-400 font-bold" x-text="(ROLE_NAMES[u.Role] || u.Role) + (u.Teacher_ID ? ' — ' + teacherName(u.Teacher_ID) : '')"></p></div>
+              <div><p class="font-black text-sm" x-text="u.Username"></p><p class="text-[10px] text-slate-400 font-bold" x-text="(ROLE_NAMES[u.Role] || u.Role) + (u.Teacher_ID ? ' — ' + teacherName(u.Teacher_ID) : '') + ' — ' + permSummary(u)"></p></div>
               <div class="flex gap-1">
+                <button x-show="u.Role !== 'admin'" @click="openPermEdit(u)" class="p-2 text-slate-400" title="الصلاحيات" data-perm-edit><i class="fa-solid fa-user-shield"></i></button>
                 <button @click="resetForm.username = u.Username" class="p-2 text-slate-400" title="تغيير كلمة المرور"><i class="fa-solid fa-key"></i></button>
                 <button x-show="u.Username !== user.username" @click="deleteUser(u)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
               </div>
             </div>
           </template>
+        </div>
+        <div x-show="permEdit.username" class="card p-4 space-y-2 border-2 border-indigo-200" id="permEdit">
+          <p class="font-black text-sm" x-text="'صلاحيات المستخدم: ' + permEdit.username"></p>
+          <div class="rounded-2xl border overflow-hidden" data-perm-edit-grid>
+            <div class="flex items-center justify-between bg-slate-50 px-3 py-2"><p class="text-xs font-black">الصلاحيات لكل صفحة</p><div class="flex gap-1"><button @click="permAll(permEdit.perms, true)" class="chip bg-white border text-slate-600 text-[10px]">الكل</button><button @click="permAll(permEdit.perms, false)" class="chip bg-white border text-slate-600 text-[10px]">لا شيء</button></div></div>
+            <table class="tbl w-full text-xs">
+              <tr><th class="text-right">الصفحة</th><th>عرض</th><th>إضافة وتعديل</th><th>حذف</th></tr>
+              <template x-for="pg in permPages" :key="pg.id">
+                <tr><td class="text-right font-bold" x-text="pg.name"></td>
+                  <template x-for="lv in ['v', 'e', 'd']" :key="lv"><td><input x-show="pg.lv.includes(lv)" type="checkbox" class="w-4 h-4 accent-indigo-600" :checked="permHas(permEdit.perms, pg.id, lv)" @change="permToggle(permEdit.perms, pg.id, lv)" :data-perm="pg.id + '-' + lv"></td></template>
+                </tr>
+              </template>
+            </table>
+          </div>
+          <div class="flex gap-2"><button @click="savePermEdit()" class="flex-1 btn btn-p" data-perm-save>حفظ الصلاحيات</button><button @click="permEdit.perms = Object.assign({}, SchoolEngine.ROLE_PERMS[permEdit.role] || {})" class="btn btn-s text-xs">صلاحيات الدور</button><button @click="permEdit.username = ''" class="btn btn-s">إلغاء</button></div>
         </div>
         <div x-show="resetForm.username" class="card p-4 space-y-2">
           <p class="font-black text-sm" x-text="'كلمة مرور جديدة للمستخدم: ' + resetForm.username"></p>
@@ -1616,13 +1689,14 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         </div>
         <div class="card p-4 text-[11px] font-bold text-slate-500 space-y-1">
           <p><b class="text-slate-700">المدير:</b> كل الصلاحيات.</p>
-          <p><b class="text-slate-700">الموظف:</b> الطلاب، الحضور، الدرجات، تحصيل المصروفات وتسجيل المصروفات.</p>
-          <p><b class="text-slate-700">المعلم:</b> تسجيل حضور الطلاب ورصد الدرجات، ويرى جدوله في الرئيسية.</p>
+          <p><b class="text-slate-700">الموظف والمعلم:</b> حسب الصلاحيات المختارة لكل صفحة (عرض / إضافة وتعديل / حذف). اختيار الدور يضع صلاحياته المعتادة ويمكن تعديلها.</p>
+          <p><b class="text-slate-700">المعلم:</b> يرى جدوله في الرئيسية لأنه مرتبط باسمه في قائمة المعلمين.</p>
+          <p>الصلاحيات تُفرض في قاعدة البيانات نفسها (وليس إخفاء الأزرار فقط)، والتعديل يُطبق على جهاز المستخدم عند المزامنة.</p>
         </div>
       </div>
 
       <!-- الإعدادات -->
-      <div x-show="!isAdmin || admView === 'settings'" class="space-y-3">
+      <div x-show="admView === 'settings' || (!isAdmin && !can('data'))" class="space-y-3">
         <div x-show="isAdmin" class="card p-4 space-y-3">
           <p class="font-black text-sm">بيانات المدرسة</p>
           <div><label class="lbl">اسم المدرسة</label><input type="text" x-model="settingsForm.School_Name" class="inp"></div>
@@ -1681,7 +1755,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
           <div class="rounded-2xl bg-indigo-50 p-2 space-y-1" data-quota-priority>
             <div class="flex items-center gap-2"><p class="text-xs font-black text-indigo-900 flex-1">الأولوية عند توزيع الحصص</p>
-              <div class="seg text-xs"><button :class="!quotaFirst && 'on'" :disabled="!isAdmin" @click="setQuotaPriority('plan')">الخطة</button><button :class="quotaFirst && 'on'" :disabled="!isAdmin" @click="setQuotaPriority('quota')">النصاب</button></div></div>
+              <div class="seg text-xs"><button :class="!quotaFirst && 'on'" :disabled="!can('plan', 'e')" @click="setQuotaPriority('plan')">الخطة</button><button :class="quotaFirst && 'on'" :disabled="!can('plan', 'e')" @click="setQuotaPriority('quota')">النصاب</button></div></div>
             <p class="text-[10px] font-bold text-indigo-700" x-text="quotaFirst ? 'النصاب أولاً: لا يُسند لمعلم أكثر من نصابه، والحصص الزائدة تبقى «بدون معلم» حتى تحددها.' : 'الخطة أولاً: تكتمل حصص كل فصل، مع اختيار من عنده مكان في نصابه أولاً وتنبيه عند التجاوز.'"></p>
           </div>
           <div class="grid grid-cols-2 gap-2">
@@ -1771,7 +1845,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div><label class="lbl">هاتف ولي الأمر</label><input type="tel" x-model="stuForm.Guardian_Phone" class="inp" dir="ltr"></div>
       </div>
       <div><label class="lbl">العنوان</label><input type="text" x-model="stuForm.Address" class="inp"></div>
-      <div x-show="isAdmin"><label class="lbl">خصم على الرسوم (ج)</label><input type="number" step="any" x-model="stuForm.Discount" class="inp"></div>
+      <div x-show="can('finance', 'e')"><label class="lbl">خصم على الرسوم (ج)</label><input type="number" step="any" x-model="stuForm.Discount" class="inp"></div>
       <div><label class="lbl">ملاحظات</label><textarea x-model="stuForm.Notes" rows="2" class="inp"></textarea></div>
       <button @click="saveStudent()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">حفظ</button>
     </div>
@@ -1920,7 +1994,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
         </div>
 
-        <div x-show="isStaff && isGovFees" class="bg-slate-50 rounded-2xl p-3 space-y-2">
+        <div x-show="can('finance') && isGovFees" class="bg-slate-50 rounded-2xl p-3 space-y-2">
           <div class="flex items-center justify-between"><p class="font-black text-sm">المصروفات الدراسية</p><span class="chip" :class="feeChip(feeStatus(profileStudent))" x-text="feeStatus(profileStudent)"></span></div>
           <p x-show="feeNote(profileStudent)" class="text-xs font-bold text-slate-500" x-text="'سبب الإعفاء: ' + feeNote(profileStudent)"></p>
           <div class="grid grid-cols-3 gap-1">
@@ -1929,7 +2003,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             </template>
           </div>
         </div>
-        <div x-show="isStaff && !isGovFees" class="bg-slate-50 rounded-2xl p-3">
+        <div x-show="can('finance') && !isGovFees" class="bg-slate-50 rounded-2xl p-3">
           <div class="grid grid-cols-3 text-center">
             <div><p class="text-[10px] font-black text-slate-400">المطلوب</p><p class="font-black" x-text="fmt(studentDue(profileStudent))"></p></div>
             <div><p class="text-[10px] font-black text-slate-400">المدفوع</p><p class="font-black text-emerald-600" x-text="fmt(studentPaid(profileStudent))"></p></div>
@@ -1945,15 +2019,15 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <p x-show="profileStudent.Notes" class="text-xs font-bold text-slate-600 bg-slate-50 p-3 rounded-2xl" x-text="profileStudent.Notes"></p>
 
         <div class="grid grid-cols-2 gap-2">
-          <button x-show="isStaff && !isGovFees" @click="openPayModal(profileStudent)" class="btn bg-emerald-600 text-white text-xs"><i class="fa-solid fa-money-bill-wave ml-1"></i> تحصيل</button>
+          <button x-show="can('finance', 'e') && !isGovFees" @click="openPayModal(profileStudent)" class="btn bg-emerald-600 text-white text-xs"><i class="fa-solid fa-money-bill-wave ml-1"></i> تحصيل</button>
           <button @click="printIdCards([profileStudent])" class="btn btn-s text-xs"><i class="fa-solid fa-id-card ml-1"></i> بطاقة الطالب</button><button @click="toXlsx(() => printIdCards([profileStudent]))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printIdCards"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
-          <button x-show="isStaff" @click="openEnroll()" class="btn btn-s text-xs"><i class="fa-solid fa-file-signature ml-1"></i> إفادة قيد</button>
-          <button x-show="isStaff && profileStudent.Status !== 'منقول'" @click="openTransfer()" class="btn btn-s text-xs"><i class="fa-solid fa-right-from-bracket ml-1"></i> نقل الطالب</button>
-          <button x-show="isStaff && profileStudent.Status === 'منقول'" @click="undoTransfer()" class="btn btn-s text-xs"><i class="fa-solid fa-rotate-left ml-1"></i> إلغاء النقل</button>
-          <button x-show="isStaff" @click="printTransferFile(profileStudent)" class="btn btn-s text-xs"><i class="fa-solid fa-folder-open ml-1"></i> بيان حالة طالب</button><button x-show="isStaff"  class="btn btn-s text-xs" @click="toXlsx(() => printTransferFile(profileStudent))" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printTransferFile"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
+          <button x-show="can('students', 'e')" @click="openEnroll()" class="btn btn-s text-xs"><i class="fa-solid fa-file-signature ml-1"></i> إفادة قيد</button>
+          <button x-show="can('students', 'e') && profileStudent.Status !== 'منقول'" @click="openTransfer()" class="btn btn-s text-xs"><i class="fa-solid fa-right-from-bracket ml-1"></i> نقل الطالب</button>
+          <button x-show="can('students', 'e') && profileStudent.Status === 'منقول'" @click="undoTransfer()" class="btn btn-s text-xs"><i class="fa-solid fa-rotate-left ml-1"></i> إلغاء النقل</button>
+          <button x-show="can('students', 'e')" @click="printTransferFile(profileStudent)" class="btn btn-s text-xs"><i class="fa-solid fa-folder-open ml-1"></i> بيان حالة طالب</button><button x-show="can('students', 'e')" class="btn btn-s text-xs" @click="toXlsx(() => printTransferFile(profileStudent))" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printTransferFile"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           <button @click="printCards([profileStudent], '')" class="btn btn-s text-xs"><i class="fa-solid fa-award ml-1"></i> طباعة الشهادة</button><button @click="toXlsx(() => printCards([profileStudent], ''))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printCards"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
-          <button x-show="isStaff" @click="openStudentModal(profileStudent)" class="btn btn-s text-xs"><i class="fa-solid fa-pen ml-1"></i> تعديل</button>
-          <button x-show="isAdmin" @click="deleteStudent(profileStudent)" class="btn bg-rose-50 text-rose-600 text-xs"><i class="fa-solid fa-trash ml-1"></i> حذف</button>
+          <button x-show="can('students', 'e')" @click="openStudentModal(profileStudent)" class="btn btn-s text-xs"><i class="fa-solid fa-pen ml-1"></i> تعديل</button>
+          <button x-show="can('students', 'd')" @click="deleteStudent(profileStudent)" class="btn bg-rose-50 text-rose-600 text-xs"><i class="fa-solid fa-trash ml-1"></i> حذف</button>
         </div>
       </div>
     </template>
@@ -2108,7 +2182,30 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   </div>
 </div>
 
-<!-- ===================== إعدادات الخطة ===================== -->
+  <!-- عدد الحصص اليومية للفصل (للوضع المعروض) -->
+  <div x-show="cpEdit.show" x-cloak class="fixed inset-0 z-[600] bg-black/40 flex items-end sm:items-center justify-center" @click.self="cpEdit.show = false" id="cpModal">
+    <div class="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 space-y-3 max-h-[90vh] overflow-y-auto custom-scrollbar">
+      <div class="flex items-center justify-between"><h3 class="font-black text-lg" x-text="'عدد الحصص اليومية — ' + (cpEdit.custom ? 'الوضع المخصص' : 'الوضع الافتراضي')"></h3><button @click="cpEdit.show = false" class="p-2 text-slate-400"><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="lbl">حصص اليوم (لكل المدرسة)</label><input type="number" min="1" max="12" x-model="cpEdit.periods" class="inp" data-cp-periods></div>
+        <div x-show="cpEdit.custom"><label class="lbl">النصاب الافتراضي للمعلم</label><input type="number" min="0" max="60" x-model="cpEdit.quota" class="inp" placeholder="0" data-cp-quota></div>
+      </div>
+      <p class="text-[11px] font-bold text-slate-500">لكل فصل: اتركه فارغاً = نفس حصص اليوم. أقل منه = الحصص الأخيرة مغلقة لهذا الفصل في الجدول والتوليد.</p>
+      <template x-for="g in cpGrades()" :key="g">
+        <div class="rounded-2xl border p-2 space-y-1">
+          <div class="flex items-center justify-between gap-2"><p class="font-black text-xs" x-text="g || 'بدون صف'"></p>
+            <input type="number" min="1" max="12" placeholder="للصف كله" class="inp inp-sm w-24 text-center" @change="cpSetGrade(g, $event.target.value); $event.target.value = ''"></div>
+          <div class="grid grid-cols-3 sm:grid-cols-4 gap-1">
+            <template x-for="c in classes.filter(x => (x.Grade || '') === g)" :key="c.ID">
+              <label class="flex items-center gap-1 text-[11px] font-bold bg-slate-50 rounded-xl px-2 py-1"><span class="flex-1 truncate" x-text="c.Name"></span><input type="number" min="1" max="12" x-model="cpEdit.values[c.ID]" :placeholder="cpEdit.periods" class="w-10 bg-white border rounded-lg text-center" :data-cp-class="c.ID"></label>
+            </template>
+          </div>
+        </div>
+      </template>
+      <div class="flex gap-2"><button @click="saveClassPeriods()" class="flex-1 btn btn-p" data-cp-save><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ</button><button @click="cpEdit.show = false" class="btn btn-s">إلغاء</button></div>
+    </div>
+  </div>
+
 <div x-show="ps.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4" id="psModal">
   <div class="bg-white w-full max-w-5xl rounded-t-[2rem] sm:rounded-[2rem] p-4 sm:p-5 max-h-[94vh] flex flex-col gap-3 min-w-0">
     <div class="flex justify-between items-start gap-2">
@@ -2143,7 +2240,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <tr data-ps-row>
               <th class="sticky right-0 z-10 bg-white border-b p-2 text-right whitespace-nowrap">
                 <span class="block font-black" x-text="c.Name"></span>
-                <span class="block text-[10px] font-bold" :class="psClassTotal(c.ID) > totalSlots ? 'text-rose-600' : 'text-slate-400'" x-text="psClassTotal(c.ID) + '/' + totalSlots" data-ps-class-total></span>
+                <span class="block text-[10px] font-bold" :class="psClassTotal(c.ID) > classSlots(c.ID) ? 'text-rose-600' : 'text-slate-400'" x-text="psClassTotal(c.ID) + '/' + classSlots(c.ID)" data-ps-class-total></span>
               </th>
               <template x-for="sid in ps.subs" :key="sid">
                 <td class="border-b border-l p-0.5">
@@ -2173,7 +2270,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
     </details>
     <div class="flex flex-wrap gap-2">
-      <button @click="psSave()" :disabled="ps.busy || !psChanged.length" class="flex-1 btn btn-p disabled:opacity-50" id="psSave"><i class="fa-solid fa-floppy-disk ml-1"></i> <span x-text="psChanged.length ? 'حفظ ' + psChanged.length + ' تعديل' : 'لا توجد تعديلات'"></span></button>
+      <button x-show="can('plan', 'e')" @click="psSave()" :disabled="ps.busy || !psChanged.length" class="flex-1 btn btn-p disabled:opacity-50" id="psSave"><i class="fa-solid fa-floppy-disk ml-1"></i> <span x-text="psChanged.length ? 'حفظ ' + psChanged.length + ' تعديل' : 'لا توجد تعديلات'"></span></button>
       <button @click="psOpenFix()" class="btn bg-indigo-600 text-white" data-ps-fix><i class="fa-solid fa-scale-balanced ml-1"></i> اقتراح تحسين</button>
       <button x-show="psChanged.length" @click="psReset()" class="btn btn-s">تراجع</button>
     </div>

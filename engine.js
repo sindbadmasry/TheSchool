@@ -13,10 +13,14 @@ const SHEETS = {
   /** Gender_Mode: مشترك / بنين / بنات (يحدده توزيع الطلاب التلقائي) */
   Classes:     ['ID', 'Name', 'Grade', 'Section', 'Room', 'Homeroom_Teacher_ID', 'Notes', 'Created_At', 'Gender_Mode'],
   Subjects:    ['ID', 'Name', 'Color', 'Notes', 'Created_At'],
-  Teachers:    ['ID', 'Name', 'Phone', 'Specialty', 'Max_Per_Day', 'Unavailable', 'Notes', 'Created_At', 'Quota'],
+  /** Quota_X = النصاب في الوضع المخصص */
+  Teachers:    ['ID', 'Name', 'Phone', 'Specialty', 'Max_Per_Day', 'Unavailable', 'Notes', 'Created_At', 'Quota', 'Quota_X'],
   Students:    ['ID', 'Code', 'Name', 'Class_ID', 'Gender', 'Birth_Date', 'Guardian_Name', 'Guardian_Phone', 'Address', 'Discount', 'Status', 'Notes', 'Created_At', 'Fee_Status', 'Fee_Note', 'Fee_Year', 'Transfer_To', 'Transfer_Date', 'Transfer_Reason', 'National_ID', 'Grade'],
   Assignments: ['ID', 'Class_ID', 'Subject_ID', 'Teacher_ID', 'Periods', 'Max_Per_Day', 'Notes'],
   Timetable:   ['Class_ID', 'Day', 'Period', 'Subject_ID', 'Teacher_ID', 'Assignment_ID', 'Locked'],
+  /** الوضع المخصص لعدد الحصص (للمدير): نسخة منفصلة من الخطة والجدول لا تمس الوضع الافتراضي */
+  Assignments_X: ['ID', 'Class_ID', 'Subject_ID', 'Teacher_ID', 'Periods', 'Max_Per_Day', 'Notes'],
+  Timetable_X: ['Class_ID', 'Day', 'Period', 'Subject_ID', 'Teacher_ID', 'Assignment_ID', 'Locked'],
   Attendance:  ['ID', 'Date', 'Kind', 'Class_ID', 'Records', 'Present', 'Absent', 'Late', 'Excused', 'User', 'Updated_At', 'Escaped', 'Permitted'],
   Exams:       ['ID', 'Name', 'Term', 'Class_ID', 'Subject_ID', 'Date', 'Max_Score', 'Pass_Score', 'Scores', 'User', 'Created_At', 'Category'],
   FeePlans:    ['ID', 'Name', 'Grade', 'Amount', 'Notes', 'Created_At'],
@@ -51,10 +55,112 @@ const PERMS = {
   teacher: ['saveAttendance', 'saveExam', 'bulkImport', 'changePassword']
 };
 
+/**
+ * الصلاحيات المخصصة لكل صفحة (لغير المدير): v عرض، e إضافة وتعديل، d حذف.
+ * user.perms = { students: 'ved', attendance: 've', ... } — لو غير موجودة تُطبق صلاحيات الدور القديمة (PERMS).
+ */
+const PAGES = [
+  { id: 'students', name: 'الطلاب', lv: 'ved' },
+  { id: 'attendance', name: 'حضور الطلاب وتقاريره', lv: 've' },
+  { id: 'tattendance', name: 'حضور المعلمين', lv: 've' },
+  { id: 'subs', name: 'الاحتياط', lv: 've' },
+  { id: 'warn', name: 'إنذارات الغياب', lv: 've' },
+  { id: 'timetable', name: 'الجدول الدراسي', lv: 've' },
+  { id: 'plan', name: 'خطة الحصص والنصاب', lv: 've' },
+  { id: 'duties', name: 'الإشراف اليومي', lv: 've' },
+  { id: 'exams', name: 'الدرجات والتقييمات', lv: 'ved' },
+  { id: 'control', name: 'الكنترول', lv: 've' },
+  { id: 'finance', name: 'المالية والمصروفات', lv: 'ved' },
+  { id: 'data', name: 'الفصول والمواد والمعلمين', lv: 'ved' }
+];
+const LEVEL_NAMES = { v: 'عرض', e: 'إضافة وتعديل', d: 'حذف' };
+/** القيم المبدئية في شاشة المستخدم = ما كان مسموحاً لكل دور */
+const ROLE_PERMS = {
+  staff: { students: 've', attendance: 've', tattendance: 've', subs: 've', warn: 've', timetable: 'v', plan: 'v', duties: 've', exams: 've', control: 've', finance: 've', data: 'v' },
+  teacher: { students: 'v', attendance: 've', timetable: 'v', duties: 'v', exams: 've', control: 'v' }
+};
+/** تنظيف الصلاحيات: صفحات وحروف معروفة فقط، والتعديل أو الحذف يتضمن العرض */
+function cleanPerms_(p) {
+  if (!p || typeof p !== 'object') return null;
+  const out = {};
+  PAGES.forEach(pg => {
+    let v = String(p[pg.id] || '').split('').filter((c, i, a) => pg.lv.indexOf(c) >= 0 && a.indexOf(c) === i).join('');
+    if (v && v.indexOf('v') < 0) v = 'v' + v;
+    if (v) out[pg.id] = 'ved'.split('').filter(c => v.indexOf(c) >= 0).join('');
+  });
+  return out;
+}
+/** صلاحيات المستخدم الفعلية (المخصصة أو صلاحيات دوره) */
+function userPerms_(user) {
+  if (!user || user.role === 'admin') return null;
+  return user.perms && typeof user.perms === 'object' ? user.perms : (ROLE_PERMS[user.role] || {});
+}
+function can_(user, page, lv) {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  const p = userPerms_(user);
+  return String(p[page] || '').indexOf(lv || 'v') >= 0;
+}
+/** العملية ← [الصفحة، المستوى] (لا يوجد = للمدير فقط) */
+const ACTION_PERM_ = {
+  saveClass: ['data', 'e'], saveSubject: ['data', 'e'], saveTeacher: ['data', 'e'], importTeachers: ['data', 'e'], distributeStudents: ['data', 'e'],
+  deleteClass: ['data', 'd'], deleteSubject: ['data', 'd'], deleteTeacher: ['data', 'd'],
+  savePlanGrid: ['plan', 'e'], saveAssignment: ['plan', 'e'], deleteAssignment: ['plan', 'e'], enforceQuota: ['plan', 'e'], applyPlanFix: ['plan', 'e'], applyPlanTemplate: ['plan', 'e'],
+  saveTimetable: ['timetable', 'e'],
+  saveStudent: ['students', 'e'], importStudents: ['students', 'e'], transferStudent: ['students', 'e'], deleteStudent: ['students', 'd'],
+  saveAttendance: d => [d && d.Kind === 'معلمين' ? 'tattendance' : 'attendance', 'e'],
+  saveExam: ['exams', 'e'], deleteExam: ['exams', 'd'],
+  saveFeePlan: ['finance', 'e'], saveFeePayment: ['finance', 'e'], saveExpense: ['finance', 'e'], setFeeStatus: ['finance', 'e'],
+  deleteFeePlan: ['finance', 'd'], deleteFeePayment: ['finance', 'd'], deleteExpense: ['finance', 'd'],
+  saveSubstitutes: ['subs', 'e'], issueWarnings: ['warn', 'e'], saveDuties: ['duties', 'e'],
+  saveControl: ['control', 'e'], saveControlScores: ['control', 'e'],
+  changePassword: ['', ''], bulkImport: ['', '']
+};
+/** أقسام الاستيراد الجماعي ← الصفحة المطلوب لها صلاحية التعديل */
+const IMPORT_PAGE_ = { students: 'students', exams: 'exams', attendance: 'attendance', payments: 'finance', expenses: 'finance', feePlans: 'finance', subjects: 'data', teachers: 'data', classes: 'data', assignments: 'plan' };
+/** الجداول التي يكتب فيها المستخدم بصلاحياته (لقواعد الأمان في Firestore): AttendanceT = حضور المعلمين */
+const PAGE_SHEETS_ = {
+  students: ['Students'], attendance: ['Attendance'], tattendance: ['AttendanceT'], subs: ['Substitutes'], warn: ['Warnings'], duties: ['Duties'],
+  timetable: ['Timetable'], plan: ['Assignments', 'Timetable', 'Teachers', 'Subjects'], exams: ['Exams'], control: ['Control', 'Exams'],
+  finance: ['FeePlans', 'FeePayments', 'Expenses', 'Students'], data: ['Classes', 'Subjects', 'Teachers', 'Assignments', 'Timetable', 'Students']
+};
+function permSheets_(perms) {
+  const out = {};
+  Object.keys(perms || {}).forEach(k => { if (/[ed]/.test(perms[k])) (PAGE_SHEETS_[k] || []).forEach(n => { out[n] = 1; }); });
+  return Object.keys(out).sort();
+}
+function canTeacherAtt_(user) { return user.perms && typeof user.perms === 'object' ? can_(user, 'tattendance', 'e') : user.role !== 'teacher'; }
+function allowed_(action, data, user) {
+  if (user.role === 'admin') return true;
+  if (!(user.perms && typeof user.perms === 'object')) return (PERMS[user.role] || []).indexOf(action) >= 0;
+  let a = ACTION_PERM_[action];
+  if (typeof a === 'function') a = a(data);
+  if (!a) return false;
+  return !a[0] || can_(user, a[0], a[1]);
+}
+
 /** حالات الحضور (الحاضر بدون رمز): هروب = خرج دون إذن أثناء اليوم، إ = خروج بإذن */
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
 const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name',
-  'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section', 'Default_Plan', 'Quota_Priority'];
+  'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section', 'Default_Plan', 'Quota_Priority',
+  'Class_Periods', 'Custom_Home'];
+/**
+ * الوضع المخصص: نفس العمليات (الخطة، الجدول، النصاب، عدد الحصص) تعمل على نسخة منفصلة عند إرسال _mode = 'custom' (للمدير فقط).
+ * الجداول البديلة، وحقل النصاب البديل، ومفاتيح الإعدادات البديلة (Periods_Per_Day_X ...).
+ */
+const ALT_SHEETS_ = { Assignments: 'Assignments_X', Timetable: 'Timetable_X' };
+const MODE_SETTINGS_ = { Periods_Per_Day: 1, Class_Periods: 1, Default_Quota: 1 };
+let CUSTOM_ = false;
+const sn_ = n => (CUSTOM_ && ALT_SHEETS_[n]) || n;
+const sk_ = k => (CUSTOM_ && MODE_SETTINGS_[k] ? k + '_X' : k);
+/** في الوضع المخصص: Quota في الكود = Quota_X في البيانات */
+function quotaIn_(name, r) { return CUSTOM_ && name === 'Teachers' ? Object.assign({}, r, { Quota: r.Quota_X === undefined ? '' : r.Quota_X }) : r; }
+function quotaOut_(name, obj) {
+  if (!(CUSTOM_ && name === 'Teachers') || !('Quota' in obj)) return obj;
+  const o = Object.assign({}, obj, { Quota_X: obj.Quota });
+  delete o.Quota;
+  return o;
+}
 /** أنواع التقييم (لكشف أعمال السنة بالأوزان) */
 const EXAM_CATEGORIES = ['امتحان', 'شهري', 'أعمال سنة', 'شفوي', 'واجبات', 'مواظبة وسلوك'];
 /** حالات الطالب غير النشط */
@@ -74,7 +180,7 @@ function fmtDate_(d, tz, fmt) {
 /* ---- ما تغيّر في العملية الحالية: { جدول: { ids: {}, deleted: {}, full: bool } } ---- */
 let TOUCH_ = {};
 const KEY_COLS = { Users: 'Username', Settings: 'Key' };
-const FULL_SHEETS = { Timetable: 1, Users: 1, Duties: 1 };
+const FULL_SHEETS = { Timetable: 1, Timetable_X: 1, Users: 1, Duties: 1 };
 /** جداول بتاريخ: الجهاز يحمّل منها العام الحالي فقط (من تاريخ since)، والأقدم عند الطلب */
 const DATED_SHEETS = { Attendance: 1, Exams: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1 };
 
@@ -109,25 +215,30 @@ function fbBegin_(cache) {
     MEM_[n].forEach(r => { BASE_[n][String(r[key])] = Object.assign({}, r); });
   });
 }
-function readSheet_(name) { return MEM_[name].map((r, i) => Object.assign({ _row: i + 2 }, r)); }
+function readSheet_(name) { const n = sn_(name); return MEM_[n].map((r, i) => Object.assign({ _row: i + 2 }, quotaIn_(n, r))); }
 function appendObj_(name, obj) { appendRows_(name, [obj]); }
 function appendRows_(name, objs) {
   if (!objs.length) return;
+  name = sn_(name);
+  objs = objs.map(o => quotaOut_(name, o));
   const key = fbKey_(name);
   objs.forEach(o => MEM_[name].push(fbNorm_(name, o)));
   touch_(name, objs.map(o => o[key]));
 }
 function updateRow_(name, rowNum, obj) {
+  name = sn_(name); obj = quotaOut_(name, obj);
   const r = MEM_[name][rowNum - 2];
   if (!r) throw new Error('السجل غير موجود');
   Object.keys(obj).forEach(k => { if (SHEETS[name].indexOf(k) >= 0) r[k] = fbVal_(k, obj[k]); });
   touch_(name, [r[fbKey_(name)]]);
 }
 function writeAll_(name, objs) {
-  MEM_[name] = objs.map(o => fbNorm_(name, o));
+  name = sn_(name);
+  MEM_[name] = objs.map(o => fbNorm_(name, quotaOut_(name, o)));
   touch_(name);
 }
 function deleteRow_(name, row) {
+  name = sn_(name);
   const key = fbKey_(name), id = String(row[key]);
   const i = MEM_[name].findIndex(r => String(r[key]) === id);
   if (i >= 0) { (DEL_[name] = DEL_[name] || {})[id] = MEM_[name][i]; MEM_[name].splice(i, 1); }
@@ -154,16 +265,44 @@ const FB_ACTIONS_ = {
   transferStudent: d => transferStudent_(d), promoteStudents: d => promoteStudents_(d),
   distributeStudents: d => distributeStudents_(d),
   saveControl: (d, u) => saveControl_(d, u), saveControlScores: (d, u) => saveControlScores_(d, u),
-  saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_()
+  saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_(), customMode: d => customMode_(d)
 };
 function fbRun_(action, data, user, cache) {
   const fn = FB_ACTIONS_[action];
   if (!fn) throw new Error('إجراء غير معروف: ' + action);
-  if (user.role !== 'admin' && (PERMS[user.role] || []).indexOf(action) < 0) throw new Error('ليس لديك صلاحية لهذه العملية');
+  if (!allowed_(action, data || {}, user)) throw new Error('ليس لديك صلاحية لهذه العملية');
   fbBegin_(cache || {});
-  const result = fn(data || {}, user);
-  if (action !== 'saveTimetable' && (TOUCH_.Assignments || TOUCH_.Classes || TOUCH_.Settings)) autoSyncTimetable_();
-  return { result: result, touched: TOUCH_, mem: MEM_, base: BASE_, del: DEL_ };
+  CUSTOM_ = false;
+  if (data && data._mode === 'custom') {
+    if (user.role !== 'admin') throw new Error('الوضع المخصص للمدير فقط');
+    CUSTOM_ = true;
+  }
+  try {
+    const result = fn(data || {}, user);
+    if (action !== 'saveTimetable' && (TOUCH_[sn_('Assignments')] || TOUCH_.Classes || TOUCH_.Settings)) autoSyncTimetable_();
+    // حذف فصل/معلم/مادة: تنظيف الوضع الآخر أيضاً (خطة بلا فصل أو معلم)
+    if (user.role === 'admin' && (TOUCH_.Classes || TOUCH_.Teachers || TOUCH_.Subjects)) cleanOtherMode_();
+    return { result: result, touched: TOUCH_, mem: MEM_, base: BASE_, del: DEL_ };
+  } finally { CUSTOM_ = false; }
+}
+/** خطة الوضع الآخر: حذف بنود لفصول أو مواد محذوفة، وتفريغ معلم محذوف (يحتاج مدرس)، ثم مطابقة جدوله */
+function cleanOtherMode_() {
+  const was = CUSTOM_;
+  CUSTOM_ = !was;
+  try {
+    const cls = {}, sub = {}, tch = {};
+    readSheet_('Classes').forEach(r => { cls[String(r.ID)] = 1; });
+    readSheet_('Subjects').forEach(r => { sub[String(r.ID)] = 1; });
+    readSheet_('Teachers').forEach(r => { tch[String(r.ID)] = 1; });
+    const rows = readSheet_('Assignments');
+    if (!rows.length) return;
+    let changed = false;
+    rows.slice().reverse().forEach(a => {
+      if (!cls[String(a.Class_ID)] || !sub[String(a.Subject_ID)]) { deleteRow_('Assignments', a); changed = true; }
+      else if (!isVacant_(a) && !tch[String(a.Teacher_ID)]) { updateRow_('Assignments', a._row, { Teacher_ID: '', Notes: VACANT_NOTE_ }); changed = true; }
+    });
+    if (changed) autoSyncTimetable_();
+  } finally { CUSTOM_ = was; }
 }
 
 /* ====================== أدوات عامة ====================== */
@@ -993,7 +1132,10 @@ function applyPlanTemplate_(data) {
 
 /** حدود الجدول الحالية من الإعدادات (نفس منطق الواجهة) */
 function ttLimits_() {
-  return { days: schoolDays_().length, periods: Math.max(1, Math.min(12, Math.floor(num_(setting_('Periods_Per_Day'))) || 7)) };
+  const periods = Math.max(1, Math.min(12, Math.floor(num_(setting_('Periods_Per_Day'))) || 7));
+  const cp = parseJson_(setting_('Class_Periods'), {}), classPeriods = {};
+  Object.keys(cp || {}).forEach(k => { const n = Math.floor(num_(cp[k])); if (n >= 1 && n < periods) classPeriods[k] = n; });
+  return { days: schoolDays_().length, periods, classPeriods };
 }
 /**
  * مطابقة خانات الجدول مع خطة الحصص الحالية (مصدر الحقيقة = الخطة):
@@ -1002,7 +1144,7 @@ function ttLimits_() {
  *  - لا تسمح بخانتين لنفس الفصل في نفس الوقت، ولا بخانات أكثر من حصص البند (المثبتة والأقدم تبقى).
  */
 function syncTimetableRows_(rows) {
-  const { days, periods } = ttLimits_();
+  const { days, periods, classPeriods } = ttLimits_();
   const classes = {}; readSheet_('Classes').forEach(c => { classes[String(c.ID)] = 1; });
   const asg = {}, byCS = {};
   readSheet_('Assignments').forEach(a => {
@@ -1021,7 +1163,7 @@ function syncTimetableRows_(rows) {
     let a = asg[clean_(x.r.Assignment_ID)];
     if (!a && !clean_(x.r.Assignment_ID)) a = (byCS[cls + '|' + clean_(x.r.Subject_ID)] || [])[0];
     const slot = cls + '|' + x.d + '|' + x.p;
-    if (x.d < 0 || x.d >= days || x.p < 0 || x.p >= periods || !classes[cls] || !a || String(a.Class_ID) !== cls ||
+    if (x.d < 0 || x.d >= days || x.p < 0 || x.p >= (classPeriods[cls] || periods) || !classes[cls] || !a || String(a.Class_ID) !== cls ||
       seen[slot] || (used[a.ID] || 0) >= num_(a.Periods)) { dropped++; return; }
     seen[slot] = 1; used[a.ID] = (used[a.ID] || 0) + 1;
     if (clean_(x.r.Teacher_ID) !== clean_(a.Teacher_ID) || clean_(x.r.Subject_ID) !== clean_(a.Subject_ID) || clean_(x.r.Assignment_ID) !== clean_(a.ID)) remapped++;
@@ -1071,7 +1213,8 @@ function saveTimetable_(data) {
 function saveAttendance_(data, user) {
   const date = dateKey_(data.Date);
   const kind = data.Kind === 'معلمين' ? 'معلمين' : 'طلاب';
-  if (kind === 'معلمين' && user.role === 'teacher') throw new Error('تسجيل حضور المعلمين متاح للإدارة فقط');
+  if (kind === 'معلمين' && !canTeacherAtt_(user)) throw new Error('ليس لديك صلاحية تسجيل حضور المعلمين');
+  if (kind === 'طلاب' && user.perms && !can_(user, 'attendance', 'e')) throw new Error('ليس لديك صلاحية تسجيل حضور الطلاب');
   const classId = kind === 'طلاب' ? requireField_(data.Class_ID, 'اختر الفصل') : '';
   const input = parseJson_(data.Records, {});
   const records = {};
@@ -1241,10 +1384,11 @@ function bulkImport_(data, user) {
   const preview = !!data.preview;
   const lists = {};
   IMPORT_SECTIONS_.forEach(k => { lists[k] = Array.isArray(data[k]) ? data[k] : []; });
-  const allowed = user.role === 'admin' ? IMPORT_SECTIONS_ : (IMPORT_ROLES_[user.role] || []);
+  const allowed = user.role === 'admin' ? IMPORT_SECTIONS_ : user.perms && typeof user.perms === 'object'
+    ? IMPORT_SECTIONS_.filter(k => can_(user, IMPORT_PAGE_[k], 'e')) : (IMPORT_ROLES_[user.role] || []);
   const denied = IMPORT_SECTIONS_.filter(k => lists[k].length && allowed.indexOf(k) < 0);
   if (denied.length) {
-    const adminOnly = denied.every(k => !IMPORT_ROLES_.staff.includes(k));
+    const adminOnly = !user.perms && denied.every(k => !IMPORT_ROLES_.staff.includes(k));
     throw new Error('ليس لديك صلاحية استيراد ' + denied.map(k => IMPORT_NAMES_[k]).join('، ') + (adminOnly ? ' — متاح للمدير فقط' : ''));
   }
   if (IMPORT_SECTIONS_.every(k => !lists[k].length)) throw new Error('الملف لا يحتوي على بيانات للاستيراد');
@@ -1524,7 +1668,7 @@ function bulkImport_(data, user) {
     valid('attendance', it => {
       if (!isDate_(it.Date)) return clean_(it.Date) ? 'التاريخ يجب أن يكون بالشكل 2026-10-30' : 'التاريخ مطلوب';
       const teachers = !!TEACHERS_CLASS_[clean_(it.Class)];
-      if (teachers && user.role === 'teacher') return 'تسجيل حضور المعلمين متاح للإدارة فقط';
+      if (teachers && !canTeacherAtt_(user)) return 'ليس لديك صلاحية تسجيل حضور المعلمين';
       const c = teachers ? '' : classByName[nameKey_(it.Class)];
       if (!teachers && !c) return clean_(it.Class) ? 'الفصل "' + clean_(it.Class) + '" غير موجود (أو اكتب: المعلمين)' : 'الفصل مطلوب';
       const st = clean_(it.Status);
@@ -1682,11 +1826,13 @@ function setFeeStatus_(data) {
 /* ====================== الإعدادات ====================== */
 
 function setting_(key) {
+  key = sk_(key);
   const s = readSheet_('Settings').find(r => r.Key === key);
   return s ? s.Value : '';
 }
 
 function saveSetting_(key, value) {
+  key = sk_(key);
   const row = readSheet_('Settings').find(s => s.Key === key);
   if (row) updateRow_('Settings', row._row, { Value: String(value) });
   else appendObj_('Settings', { Key: key, Value: String(value) });
@@ -1723,6 +1869,19 @@ function saveSettings_(data) {
     }
     if (k === 'Quota_Priority') v = v === 'quota' ? 'quota' : 'plan';
     if (k === 'Default_Quota') { const n = Math.floor(num_(v)); if (n < 0 || n > 60) throw new Error('النصاب يجب أن يكون من 0 إلى 60'); v = n ? String(n) : ''; }
+    if (k === 'Class_Periods') {
+      // عدد حصص كل فصل في اليوم (لو أقل من العام): {classId: n}
+      const m = typeof v === 'object' && v ? v : parseJson_(v, {}), out = {};
+      const ids = {}; readSheet_('Classes').forEach(c => { ids[String(c.ID)] = 1; });
+      Object.keys(m || {}).forEach(id => {
+        const raw = clean_(m[id]); if (raw === '') return;
+        const n = Math.floor(num_(raw));
+        if (!(n >= 1 && n <= 12)) throw new Error('عدد حصص الفصل في اليوم يجب أن يكون من 1 إلى 12');
+        if (ids[String(id)]) out[id] = n;
+      });
+      v = Object.keys(out).length ? JSON.stringify(out) : '';
+    }
+    if (k === 'Custom_Home') v = v === true || v === '1' || v === 1 ? '1' : '';
     if (k === 'Periods_Per_Day') {
       const n = Math.floor(num_(v));
       if (n < 1 || n > 12) throw new Error('عدد الحصص اليومية يجب أن يكون من 1 إلى 12');
@@ -1731,6 +1890,44 @@ function saveSettings_(data) {
     saveSetting_(k, clean_(v));
   });
   return { success: true };
+}
+
+/* ====================== الوضع المخصص لعدد الحصص ====================== */
+/**
+ * op: enable (تفعيل؛ أول مرة نسخة من الوضع الافتراضي) / copy (نسخ الافتراضي من جديد) / clear (تفريغ حسابات المدرسين: الخطة والنصاب والجدول)
+ *     / disable (إيقاف مع الاحتفاظ بالبيانات). تعمل دائماً من الوضع الافتراضي إلى المخصص.
+ */
+function customMode_(data) {
+  const op = clean_(data.op);
+  if (!{ enable: 1, copy: 1, clear: 1, disable: 1 }[op]) throw new Error('عملية غير معروفة');
+  CUSTOM_ = false;
+  if (op === 'disable') { saveSetting_('Custom_On', ''); return { success: true }; }
+  const fresh = op === 'enable' && setting_('Custom_Init') !== '1';
+  const doCopy = op === 'copy' || fresh, doClear = op === 'clear';
+  if (doCopy || doClear) {
+    const asg = doCopy ? readSheet_('Assignments').map(strip1_) : [];
+    const tt = doCopy ? readSheet_('Timetable').map(strip1_) : [];
+    const sets = {}; Object.keys(MODE_SETTINGS_).forEach(k => { sets[k] = setting_(k); });
+    const teachers = readSheet_('Teachers');
+    CUSTOM_ = true;
+    writeAllRows_('Assignments', asg);
+    writeAll_('Timetable', tt);
+    teachers.forEach(t => updateRow_('Teachers', t._row, { Quota: doCopy ? t.Quota : '' }));
+    Object.keys(sets).forEach(k => {
+      const v = doCopy ? sets[k] : (k === 'Periods_Per_Day' ? setting_('Periods_Per_Day') || sets[k] : (k === 'Default_Quota' ? '0' : ''));
+      saveSetting_(k, v);
+    });
+    CUSTOM_ = false;
+  }
+  saveSetting_('Custom_Init', '1');
+  if (op === 'enable' || op === 'copy' || op === 'clear') saveSetting_('Custom_On', '1');
+  return { success: true, copied: doCopy, cleared: doClear };
+}
+const strip1_ = r => { const o = Object.assign({}, r); delete o._row; return o; };
+/** استبدال كل صفوف جدول غير كامل (حذف القديم وإضافة الجديد) */
+function writeAllRows_(name, rows) {
+  readSheet_(name).slice().reverse().forEach(r => deleteRow_(name, r));
+  appendRows_(name, rows);
 }
 
 /* ====================== الاحتياط ====================== */
@@ -2050,7 +2247,7 @@ function loadDemoData_() {
   return { success: true };
 }
 
-const api = { CTL_SESSIONS: CTL_SESSIONS_, EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_, gradeName: gradeName_, gradeNo: gradeNo_, nidInfo: nidInfo_ };
+const api = { PAGES, LEVEL_NAMES, ROLE_PERMS, cleanPerms: cleanPerms_, can: can_, userPerms: userPerms_, permSheets: permSheets_, IMPORT_PAGE: IMPORT_PAGE_, CTL_SESSIONS: CTL_SESSIONS_, EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_, gradeName: gradeName_, gradeNo: gradeNo_, nidInfo: nidInfo_ };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else root.SchoolEngine = api;
 })(typeof self !== 'undefined' ? self : this);

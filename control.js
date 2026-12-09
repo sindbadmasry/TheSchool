@@ -65,7 +65,7 @@ function controlTools() {
       const main = [['dash', 'لوحة الكنترول', 'fa-gauge-high'], ['setup', 'المواد والدرجات', 'fa-sliders'], ['seats', 'اللجان والجلوس', 'fa-chair'], ['entry', 'الرصد', 'fa-pen-to-square'],
         ['result', 'النتيجة', 'fa-table-cells'], ['top', 'الأوائل', 'fa-trophy'], ['fail', 'الراسبون', 'fa-rotate'], ['certs', 'الشهادات', 'fa-award'], ['reports', 'الكشوف', 'fa-file-export']];
       const gen = [['exams', 'التقييمات', 'fa-clipboard-list'], ['analysis', 'أعمال السنة', 'fa-chart-column'], ['cards', 'شهادات الفترات', 'fa-id-card']];
-      return (this.isStaff ? main.concat(gen) : gen).map((x, i) => ({ id: x[0], name: x[1], icon: x[2], gen: gen.some(g => g[0] === x[0]), sep: this.isStaff && x[0] === gen[0][0] }));
+      return (this.ctlStaff ? main.concat(gen) : gen).map((x, i) => ({ id: x[0], name: x[1], icon: x[2], gen: gen.some(g => g[0] === x[0]), sep: this.ctlStaff && x[0] === gen[0][0] }));
     },
     get ctlIsGeneral() { return ['exams', 'analysis', 'cards'].includes(this.ctl.view); },
     /** الصف المختار (أول صف لو لم يُختر) */
@@ -75,7 +75,7 @@ function controlTools() {
     ctlReset() { this.ctlSetup = { empty: true, grade: '', session: '', list: [], combine: false }; this.entry = { key: '', map: {}, base: {} }; this.ctl.upload = null; this.ctl.limit = 120; this.ctl.subject = ''; this.ctlSeatDefaults(); if (this.ctl.view === 'entry') this.ctlEntryOpen(); if (this.ctl.view === 'setup') this.ctlSetupOpen(); },
     openCtl(view) {
       if (this.currentTab !== 'grades') this.goTab('grades');
-      this.ctlGo(view || (this.isStaff ? 'dash' : 'exams'));
+      this.ctlGo(view || (this.ctlStaff ? 'dash' : 'exams'));
     },
     ctlGo(view) {
       this.ctl.view = view; this.ctl.limit = 120;
@@ -83,7 +83,7 @@ function controlTools() {
       if (view === 'setup') this.ctlSetupOpen();
       if (view === 'seats') { this.ctlSeatDefaults(); this.ctlRoomsOpen(); }
       if (view === 'analysis' && !this.cwForm.classId && this.classes[0]) this.cwForm.classId = this.classes[0].ID;
-      if (!this.isStaff && !['exams', 'analysis', 'cards'].includes(view)) this.ctl.view = 'exams';
+      if (!this.ctlStaff && !['exams', 'analysis', 'cards'].includes(view)) this.ctl.view = 'exams';
     },
     get ctlTitle() { return this.ctlSessionName() + ' — ' + this.cg + ' — العام الدراسي ' + this.ctlYear; },
 

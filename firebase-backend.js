@@ -19,7 +19,7 @@
   const MAX_DOCS = 450;
   const FINANCE = { FeePlans: 1, FeePayments: 1, Expenses: 1 };
   /** الجداول التي يمكن للمدير تفريغها (الإعدادات والمستخدمون مستبعدون دائماً) */
-  const WIPEABLE = { Classes: 1, Subjects: 1, Teachers: 1, Students: 1, Assignments: 1, Timetable: 1, Attendance: 1, Exams: 1, FeePlans: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1, Duties: 1, Control: 1 };
+  const WIPEABLE = { Classes: 1, Subjects: 1, Teachers: 1, Students: 1, Assignments: 1, Timetable: 1, Assignments_X: 1, Timetable_X: 1, Attendance: 1, Exams: 1, FeePlans: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1, Duties: 1, Control: 1 };
   const NETWORK_CODES = { unavailable: 1, 'deadline-exceeded': 1, 'auth/network-request-failed': 1 };
   const AUTH_ERRORS = { 'auth/wrong-password': 1, 'auth/invalid-credential': 1, 'auth/user-not-found': 1, 'auth/invalid-login-credentials': 1, 'auth/invalid-email': 1 };
   const DEFAULT_SETTINGS = [
@@ -115,6 +115,7 @@
       if (!s.exists || s.data().active !== true) return null;
       const d = s.data();
       me = { username: d.username, role: core.ROLES.indexOf(d.role) >= 0 ? d.role : 'staff', teacherId: String(d.teacherId || '') };
+      if (me.role !== 'admin' && d.perms && typeof d.perms === 'object') me.perms = core.cleanPerms(d.perms);
       return me;
     }
 
@@ -149,10 +150,10 @@
         if (n === 'Users') {
           if (user.role !== 'admin') { data.Users = []; return; }
           const s = await db.collection('users').get();
-          data.Users = s.docs.map(d => ({ Username: d.id, Role: d.data().Role, Teacher_ID: String(d.data().Teacher_ID || '') }));
+          data.Users = s.docs.map(userRow);
           return;
         }
-        if (user.role === 'teacher' && FINANCE[n]) { data[n] = []; return; }
+        if (FINANCE[n] && !core.can(user, 'finance', 'v')) { data[n] = []; return; }
         const prev = cache && cache[n];
         const full = force || !known || known[n] === undefined || !Array.isArray(prev);
         let rows;
@@ -291,6 +292,42 @@
     }
 
     /* ================= المستخدمين ================= */
+    const userRow = d => ({ Username: d.id, Role: d.data().Role, Teacher_ID: String(d.data().Teacher_ID || ''), Perms: d.data().Perms || '' });
+    /** حقول الصلاحيات في مستند الدخول (تقرؤها قواعد الأمان): perms + w الجداول المسموح الكتابة فيها + rf قراءة المالية */
+    function loginPerms(role, perms) {
+      if (role === 'admin' || !perms) return {};
+      return { perms, w: core.permSheets(perms), rf: core.can({ role, perms }, 'finance', 'v') };
+    }
+    function parsePerms(v) {
+      if (v === null || v === undefined || v === '') return null;
+      if (typeof v === 'string') { try { v = JSON.parse(v); } catch (e) { return null; } }
+      return core.cleanPerms(v);
+    }
+    /** تعديل صلاحيات مستخدم (أو الرجوع لصلاحيات دوره بـ perms = null) */
+    async function setUserPerms(data) {
+      const username = core.clean(data.username);
+      const ref = db.collection('users').doc(username);
+      const counter = await db.runTransaction(async tx => {
+        const metaSnap = await tx.get(metaRef);
+        const s = await tx.get(ref);
+        if (!s.exists) throw new Error('المستخدم غير موجود');
+        const u = s.data();
+        if (u.Role === 'admin') throw new Error('المدير له كل الصلاحيات دائماً');
+        const perms = parsePerms(data.perms);
+        const uids = u.uids || [];
+        const logins = await Promise.all(uids.map(uid => tx.get(db.collection('logins').doc(uid))));
+        logins.forEach((l, i) => {
+          if (!l.exists) return;
+          const doc = Object.assign({}, l.data());
+          delete doc.perms; delete doc.w; delete doc.rf;
+          tx.set(db.collection('logins').doc(uids[i]), Object.assign(doc, loginPerms(u.Role, perms)));
+        });
+        tx.update(ref, { Perms: perms ? JSON.stringify(perms) : '' });
+        return bumpUsers(tx, metaSnap);
+      });
+      return usersResult(counter);
+    }
+
     async function bumpUsers(tx, metaSnap) {
       const meta = metaSnap.data();
       const counter = (Number(meta.counter) || 0) + 1;
@@ -301,7 +338,7 @@
     /** بعد تعديل المستخدمين: نرجع القائمة كاملة (عددها صغير) */
     async function usersResult(counter) {
       const s = await db.collection('users').get();
-      const full = s.docs.map(d => ({ Username: d.id, Role: d.data().Role, Teacher_ID: String(d.data().Teacher_ID || '') }));
+      const full = s.docs.map(userRow);
       return { success: true, changes: { Users: { full } }, versions: { Users: counter } };
     }
 
@@ -352,14 +389,15 @@
       const teacherId = role === 'teacher' ? core.clean(data.teacherId) : '';
       if (role === 'teacher' && !teacherId) return { success: false, error: 'اختر المعلم المرتبط بهذا الحساب' };
       if ((await db.collection('names').doc(username).get()).exists) return { success: false, error: 'اسم المستخدم موجود بالفعل' };
+      const perms = role === 'admin' ? null : parsePerms(data.perms);
       const login = await createLogin(password);
       const counter = await db.runTransaction(async tx => {
         const metaSnap = await tx.get(metaRef);
         const nameSnap = await tx.get(db.collection('names').doc(username));
         if (nameSnap.exists) throw new Error('اسم المستخدم موجود بالفعل');
-        tx.set(db.collection('users').doc(username), { Role: role, Teacher_ID: teacherId, Created_At: new Date().toISOString(), uids: [login.uid] });
+        tx.set(db.collection('users').doc(username), { Role: role, Teacher_ID: teacherId, Created_At: new Date().toISOString(), uids: [login.uid], Perms: perms ? JSON.stringify(perms) : '' });
         tx.set(db.collection('names').doc(username), { email: login.email });
-        tx.set(db.collection('logins').doc(login.uid), { username, role, teacherId, active: true });
+        tx.set(db.collection('logins').doc(login.uid), Object.assign({ username, role, teacherId, active: true }, loginPerms(role, perms)));
         return bumpUsers(tx, metaSnap);
       });
       return usersResult(counter);
@@ -396,7 +434,7 @@
         if (!cur.exists) throw new Error('المستخدم غير موجود');
         const u = cur.data();
         (u.uids || []).forEach(uid => tx.delete(db.collection('logins').doc(uid)));
-        tx.set(db.collection('logins').doc(login.uid), { username, role: u.Role, teacherId: String(u.Teacher_ID || ''), active: true });
+        tx.set(db.collection('logins').doc(login.uid), Object.assign({ username, role: u.Role, teacherId: String(u.Teacher_ID || ''), active: true }, loginPerms(u.Role, parsePerms(u.Perms))));
         tx.set(db.collection('names').doc(username), { email: login.email });
         tx.update(ref, { uids: [login.uid] });
         return bumpUsers(tx, metaSnap);
@@ -477,7 +515,7 @@
         }
         const user = me || await loadMe();
         if (!user) return { success: false, authError: true, error: 'انتهت الجلسة، سجّل الدخول مرة أخرى' };
-        const adminOnly = { addUser: addUser, deleteUser: deleteUser, resetPassword: resetPassword, exportAll: exportAll, wipeData: wipeData };
+        const adminOnly = { addUser: addUser, deleteUser: deleteUser, resetPassword: resetPassword, setUserPerms: setUserPerms, exportAll: exportAll, wipeData: wipeData };
         if (adminOnly[action]) {
           if (user.role !== 'admin') return { success: false, error: 'ليس لديك صلاحية لهذه العملية' };
           return await adminOnly[action](data || {});

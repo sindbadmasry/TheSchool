@@ -16,11 +16,23 @@ service cloud.firestore {
         && !exists(/databases/$(db)/documents/meta/state)
         && getAfter(/databases/$(db)/documents/meta/state).data.setupBy == request.auth.uid;
     }
+    // صلاحيات مخصصة لكل صفحة: مستند الدخول فيه w = الجداول المسموح الكتابة فيها (AttendanceT = حضور المعلمين) و rf = قراءة المالية
+    function login() { return get(loginPath()).data; }
+    function custom() { return 'w' in login(); }
+    function isTeacherAtt(sheet, bucket) { return sheet == 'Attendance' && bucket.matches('.*_T$'); }
+    function customWrite(sheet, bucket) {
+      return (isTeacherAtt(sheet, bucket) && 'AttendanceT' in login().w)
+        || (!isTeacherAtt(sheet, bucket) && sheet in login().w);
+    }
     function canWrite(sheet, bucket) {
       return isAdmin()
-        || (isStaff() && sheet in ['Students', 'Attendance', 'Exams', 'FeePayments', 'Expenses', 'Substitutes', 'Warnings', 'Duties', 'Control'])
+        || (active() && role() != 'admin' && custom() && customWrite(sheet, bucket))
+        || (active() && !custom() && role() == 'staff' && sheet in ['Students', 'Attendance', 'Exams', 'FeePayments', 'Expenses', 'Substitutes', 'Warnings', 'Duties', 'Control'])
         // المعلم: الحضور (بدون حضور المعلمين) والدرجات فقط
-        || (active() && role() == 'teacher' && ((sheet == 'Attendance' && !bucket.matches('.*_T$')) || sheet == 'Exams'));
+        || (active() && !custom() && role() == 'teacher' && ((sheet == 'Attendance' && !bucket.matches('.*_T$')) || sheet == 'Exams'));
+    }
+    function canReadFinance() {
+      return isAdmin() || (active() && custom() && login().rf == true) || (active() && !custom() && isStaff());
     }
 
     // حالة قاعدة البيانات: عداد الكتابات وأرقام الإصدارات (يقرأها الجميع لمعرفة هل تمت التهيئة)
@@ -49,7 +61,7 @@ service cloud.firestore {
       allow get, create: if active() && id.matches(request.auth.uid + '_.+');
     }
     match /data/{sheet}/buckets/{bucket} {
-      allow read: if active() && (!isFinance(sheet) || isStaff());
+      allow read: if active() && (!isFinance(sheet) || canReadFinance());
       allow write: if canWrite(sheet, bucket) || (sheet == 'Settings' && setupBatch());
     }
   }

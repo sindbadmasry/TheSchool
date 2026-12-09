@@ -40,7 +40,14 @@
     const D = Math.max(1, input.days | 0), P = Math.max(1, input.periods | 0), S = D * P;
     const errors = [], warnings = [];
     const classIdx = {}, teacherIdx = {};
-    const classes = (input.classes || []).map((c, i) => { classIdx[c.id] = i; return { id: c.id, name: c.name || c.id, load: 0 }; });
+    // periods (اختياري): عدد حصص الفصل في اليوم لو أقل من حصص اليوم العامة — الحصص بعده مغلقة للفصل
+    const classes = (input.classes || []).map((c, i) => {
+      classIdx[c.id] = i;
+      const pc = c.periods > 0 ? Math.min(P, c.periods | 0) : P;
+      const avail = new Uint8Array(S);
+      for (let s = 0; s < S; s++) avail[s] = s % P < pc ? 1 : 0;
+      return { id: c.id, name: c.name || c.id, load: 0, periods: pc, avail, slots: D * pc };
+    });
     const teachers = (input.teachers || []).map((t, i) => {
       teacherIdx[t.id] = i;
       const avail = new Uint8Array(S).fill(1);
@@ -67,7 +74,7 @@
       classes[c].load += n; teachers[t].load += n;
     });
 
-    classes.forEach(c => { if (c.load > S) errors.push({ type: 'classOverload', name: c.name, load: c.load, slots: S }); });
+    classes.forEach(c => { if (c.load > c.slots) errors.push({ type: 'classOverload', name: c.name, load: c.load, slots: c.slots, periods: c.periods }); });
     teachers.forEach(t => {
       if (t.load > t.availCount) errors.push({ type: 'teacherOverload', name: t.name, load: t.load, slots: t.availCount });
       else if (t.maxPerDay && t.load > t.maxPerDay * D) errors.push({ type: 'teacherDayLimit', name: t.name, load: t.load, slots: t.maxPerDay * D });
@@ -169,7 +176,7 @@
     function canPlace(st, u, s) {
       const t = unitT[u], a = assignments[unitA[u]], d = (s / P) | 0;
       if (st.classOcc[unitC[u] * S + s] >= 0 || st.teachOcc[t * S + s] >= 0) return false;
-      if (!teachers[t].avail[s] && !unitLocked[u]) return false;
+      if (!unitLocked[u] && (!teachers[t].avail[s] || !classes[unitC[u]].avail[s])) return false;
       if (st.dayA[unitA[u] * D + d] >= a.maxPerDay) return false;
       const tm = teachers[t].maxPerDay;
       if (tm && st.dayT[t * D + d] >= tm) return false;
@@ -193,7 +200,7 @@
       const difficulty = new Float64Array(U);
       for (let u = 0; u < U; u++) {
         const t = teachers[unitT[u]], a = assignments[unitA[u]];
-        difficulty[u] = t.load / Math.max(1, t.availCount) * 10 + a.n / a.maxPerDay / D + classes[unitC[u]].load / S + rand() * 0.5;
+        difficulty[u] = t.load / Math.max(1, t.availCount) * 10 + a.n / a.maxPerDay / D + classes[unitC[u]].load / classes[unitC[u]].slots + rand() * 0.5;
       }
       const queue = [];
       for (let u = 0; u < U; u++) if (!locked[u] && st.unitSlot[u] < 0 && !unitLocked[u]) queue.push(u);
@@ -212,7 +219,7 @@
         let bestS = -1, bestCost = Infinity, bestConf = null;
         for (let pass = 0; pass < 2 && bestS < 0; pass++) {
           for (let s = 0; s < S; s++) {
-            if (!teachers[t].avail[s]) continue;
+            if (!teachers[t].avail[s] || !classes[c].avail[s]) continue;
             if (pass === 0 && tabu[u * S + s] > iter) continue;
             const d = (s / P) | 0;
             conf.length = 0;

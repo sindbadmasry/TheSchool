@@ -35,7 +35,7 @@ function del(url) {
   const base = 'http://127.0.0.1:' + server.address().port + '/';
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
-  const errors = [];
+  const errors = global.__errs = [];
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
   page.on('console', m => {
@@ -1468,6 +1468,137 @@ function del(url) {
     await app(() => { const a = document.body._x_dataStack[0]; a.genModal.show = false; a.loadTT(); });
   });
 
+  await step('تقرير الغياب بالأسماء من الرئيسية: الفترة وعدد أيام الغياب والطباعة وExcel', async () => {
+    const pre = await app(async () => {
+      const a = document.body._x_dataStack[0], c = a.classes[0], st = a.classStudents(c.ID).slice(0, 2);
+      await a.run('saveAttendance', { Date: '2026-11-02', Kind: 'طلاب', Class_ID: c.ID, Records: { [st[0].ID]: 'غ', [st[1].ID]: 'غ' } });
+      await a.run('saveAttendance', { Date: '2026-11-03', Kind: 'طلاب', Class_ID: c.ID, Records: { [st[0].ID]: 'غ' } });
+      a.currentTab = 'home';
+      return { s0: st[0].Name, s1: st[1].ID };
+    });
+    await idle();
+    await page.click('[data-home-absrep]');
+    await page.waitForSelector('#absNames', { state: 'visible' });
+    await D(() => { const a = document.body._x_dataStack[0]; a.rep.from = '2026-11-01'; a.rep.to = '2026-11-30'; a.rep.classId = ''; a.rep.minAbs = 1; });
+    const r = await app(n => { const a = document.body._x_dataStack[0], l = a.repAbsentList; const x = l.find(y => y.s.Name === n); return { view: a.attView, tab: a.currentTab, n: l.length, mine: x && x.n, dates: x && x.dates.join() }; }, pre.s0);
+    assert(r.view === 'report' && r.tab === 'attendance' && r.n >= 2 && r.mine === 2 && r.dates === '2026-11-02,2026-11-03', JSON.stringify(r));
+    await D(() => { document.body._x_dataStack[0].rep.minAbs = 2; });
+    const r2 = await app(id => document.body._x_dataStack[0].repAbsentList.some(x => x.s.ID === id), pre.s1);
+    assert(!r2, 'minAbs filter');
+    await shot('f50-abs-names');
+    const html = await printed(() => page.click('[data-abs-print]'), 'f51-abs-print');
+    assert(html.includes('تقرير الغياب بالأسماء') && html.includes(pre.s0) && html.includes('أيام الغياب'), 'print');
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.click('[data-abs-xls]')]);
+    const ExcelJS = require(path.join(LIBS || '', 'node_modules/exceljs'));
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(await dl.path());
+    const cells = []; wb.worksheets[0].eachRow(r => r.eachCell(c => cells.push(String(c.value && c.value.richText ? c.value.richText.map(t => t.text).join('') : c.value))));
+    const toast = await D(() => document.body._x_dataStack[0].toast.message);
+    assert(/تقرير الغياب بالأسماء.*\.xlsx/.test(toast) && cells.includes(pre.s0) && cells.includes('أيام الغياب'), toast + ' ' + cells.slice(0, 12).join('|'));
+    await D(() => { document.body._x_dataStack[0].rep.minAbs = 1; });
+  });
+
+  await step('صلاحيات مخصصة لكل صفحة: إضافة مستخدم بصلاحياته، الدخول به، وتعديلها', async () => {
+    await tab('الإدارة');
+    await page.locator('button.chip', { hasText: 'المستخدمين' }).click();
+    await page.fill('input[placeholder="اسم المستخدم"] >> visible=true', 'perm1');
+    await page.locator('input[placeholder^="كلمة المرور (6"]').fill('perm123');
+    await page.selectOption('[data-user-role]', 'staff');
+    await page.waitForSelector('[data-perm-grid]', { state: 'visible' });
+    await page.uncheck('[data-perm-grid] [data-perm="finance-v"]');
+    await page.check('[data-perm-grid] [data-perm="students-d"]');
+    await shot('f52-perm-grid');
+    await page.click('button:has-text("إضافة") >> visible=true');
+    await idle();
+    await page.waitForFunction(() => document.body._x_dataStack[0].data.Users.some(u => u.Username === 'perm1'), null, { timeout: 15000 });
+    const pu = await app(() => JSON.parse(document.body._x_dataStack[0].data.Users.find(u => u.Username === 'perm1').Perms));
+    assert(!pu.finance && pu.students === 'ved' && pu.attendance === 've', JSON.stringify(pu));
+    await page.click('header button[title="خروج"]');
+    await page.waitForSelector('input[placeholder="اسم المستخدم"]');
+    await login('perm1', 'perm123');
+    await page.waitForSelector('header', { timeout: 20000 });
+    await page.addStyleTag({ content: '.firebase-emulator-warning{display:none!important}' });
+    await synced();
+    const s = await app(() => { const a = document.body._x_dataStack[0]; return { tabs: a.tabs.map(t => t.id), pay: a.data.FeePayments.length, del: a.can('students', 'd'), fin: a.can('finance'), plan: a.can('plan', 'e') }; });
+    assert(!s.tabs.includes('finance') && s.tabs.includes('students') && s.pay === 0 && s.del && !s.fin && !s.plan, JSON.stringify(s));
+    const blocked = await app(() => document.body._x_dataStack[0].callApi('saveExpense', { Date: '2026-12-01', Description: 'x', Amount: 5 }));
+    assert(!blocked.success && /صلاحية/.test(blocked.error), JSON.stringify(blocked));
+    await page.click('header button[title="خروج"]');
+    await page.waitForSelector('input[placeholder="اسم المستخدم"]');
+    await login('admin', 'secret1');
+    await page.waitForSelector('header', { timeout: 20000 });
+    await page.addStyleTag({ content: '.firebase-emulator-warning{display:none!important}' });
+    await synced();
+    await tab('الإدارة');
+    await page.locator('button.chip', { hasText: 'المستخدمين' }).click();
+    await page.locator('[data-perm-edit]').nth(await app(() => document.body._x_dataStack[0].data.Users.findIndex(u => u.Username === 'perm1'))).click();
+    await page.waitForSelector('#permEdit', { state: 'visible' });
+    await page.check('#permEdit [data-perm="finance-e"]');
+    await page.click('[data-perm-save]');
+    await idle();
+    const pu2 = await app(() => JSON.parse(document.body._x_dataStack[0].data.Users.find(u => u.Username === 'perm1').Perms));
+    assert(pu2.finance === 've', JSON.stringify(pu2));
+  });
+
+  await step('الوضع المخصص لعدد الحصص: نسخة منفصلة للمدير، حصص لكل فصل، توليد وحفظ، تفريغ، وجدول الرئيسية', async () => {
+    await D(() => { const a = document.body._x_dataStack[0]; a.currentTab = 'timetable'; a.ttView = 'grid'; if (a.ttDirty) a.loadTT(); });
+    await page.waitForSelector('#modeCard', { state: 'visible' });
+    const before = await app(() => { const a = document.body._x_dataStack[0]; return { A: JSON.stringify(a.data.Assignments), T: JSON.stringify(a.data.Timetable), Q: JSON.stringify(a.data.Teachers.map(t => t.Quota)) }; });
+    await page.click('[data-custom-toggle]');
+    await page.click('button:has-text("تأكيد")');
+    await idle();
+    await page.waitForSelector('[data-custom-note]', { state: 'visible' });
+    const c1 = await app(() => { const a = document.body._x_dataStack[0]; return { on: a.customOn, custom: a.custom, ax: a.data.Assignments_X.length, a: a.data.Assignments.length, tx: a.data.Timetable_X.length, tt: a.tt.length, px: a.periodsOf(true) }; });
+    assert(c1.on && c1.custom && c1.ax === c1.a && c1.tx > 0 && c1.tt === c1.tx && c1.px === 7, JSON.stringify(c1));
+    await shot('f53-custom-mode');
+    // عدد الحصص المخصص 8، وأول فصل 6 حصص فقط
+    const cid = await app(() => document.body._x_dataStack[0].classes[0].ID);
+    await page.click('[data-class-periods]');
+    await page.waitForSelector('#cpModal', { state: 'visible' });
+    await page.fill('[data-cp-periods]', '8');
+    await page.fill(`[data-cp-class="${cid}"]`, '6');
+    await shot('f54-class-periods');
+    await page.click('[data-cp-save]');
+    await page.waitForTimeout(300);
+    if (await page.locator('button:has-text("تأكيد")').isVisible()) await page.click('button:has-text("تأكيد")');
+    await page.waitForFunction(() => !document.body._x_dataStack[0].cpEdit.show, null, { timeout: 15000 }).catch(async () => { throw new Error('cp not saved: ' + await D(() => document.body._x_dataStack[0].toast.message)); });
+    await idle();
+    const c2 = await app(id => { const a = document.body._x_dataStack[0]; return { p: a.periodsPerDay, base: a.basePeriods, cp: a.classPeriods(id), def: a.setting('Periods_Per_Day'), over: a.data.Timetable_X.filter(r => r.Class_ID === id && +r.Period >= 6).length }; }, cid);
+    assert(c2.p === 8 && c2.base === 7 && c2.cp === 6 && c2.def === '7' && c2.over === 0, JSON.stringify(c2));
+    // توليد وحفظ في الوضع المخصص
+    await page.click('button:has-text("توليد تلقائي")');
+    await page.click('button:has-text("ابدأ التوليد")');
+    await page.waitForFunction(() => !!document.body._x_dataStack[0].genModal.result, null, { timeout: 30000 });
+    const g = await app(id => { const a = document.body._x_dataStack[0]; return { un: a.genModal.result.unplaced.length, conf: a.ttConflicts, over: a.tt.filter(e => e.classId === id && e.period >= 6).length, p8: a.tt.filter(e => e.period === 7).length }; }, cid);
+    assert(g.conf === 0 && g.over === 0, JSON.stringify(g));
+    await page.locator('.fixed:visible button:has(.fa-floppy-disk)').click();
+    await idle();
+    const c3 = await app(b => { const a = document.body._x_dataStack[0]; return { dirty: a.ttDirty, tx: a.data.Timetable_X.length, same: JSON.stringify(a.data.Timetable) === b.T && JSON.stringify(a.data.Assignments) === b.A && JSON.stringify(a.data.Teachers.map(t => t.Quota)) === b.Q }; }, before);
+    assert(!c3.dirty && c3.tx > 0 && c3.same, JSON.stringify(c3));
+    await shot('f55-custom-grid');
+    // تفريغ حسابات المدرسين
+    await page.click('[data-custom-clear]');
+    await page.click('button:has-text("تأكيد")');
+    await idle();
+    const c4 = await app(b => { const a = document.body._x_dataStack[0]; return { ax: a.data.Assignments_X.length, tx: a.data.Timetable_X.length, q: a.teachers.every(t => a.teacherQuota(t) === 0), same: JSON.stringify(a.data.Assignments) === b.A }; }, before);
+    assert(c4.ax === 0 && c4.tx === 0 && c4.q && c4.same, JSON.stringify(c4));
+    // نسخ من جديد + جدول الرئيسية من المخصص
+    await page.click('button:has-text("نسخ من الافتراضي من جديد")');
+    await page.click('button:has-text("تأكيد")');
+    await idle();
+    await page.click('[data-home-custom]');
+    await idle();
+    const c5 = await app(() => { const a = document.body._x_dataStack[0]; return { home: a.homeCustom, ax: a.data.Assignments_X.length, a: a.data.Assignments.length }; });
+    assert(c5.home && c5.ax === c5.a, JSON.stringify(c5));
+    // الرجوع للافتراضي ثم إيقاف الوضع المخصص
+    await page.click('[data-mode-default]');
+    const c6 = await app(() => { const a = document.body._x_dataStack[0]; return { custom: a.custom, p: a.periodsPerDay, tt: a.tt.length, t: a.data.Timetable.length }; });
+    assert(!c6.custom && c6.p === 7 && c6.tt === c6.t, JSON.stringify(c6));
+    await page.click('[data-custom-toggle]');
+    await page.click('button:has-text("تأكيد")');
+    await idle();
+    assert(!(await app(() => document.body._x_dataStack[0].customOn)), 'disabled');
+  });
+
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
     await page.setViewportSize({ width: 360, height: 780 });
     const states = [['home'], ['students'], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }],
@@ -1501,4 +1632,4 @@ function del(url) {
   else console.log('no JS errors');
   await browser.close();
   server.close();
-})().catch(e => { console.error(e); process.exit(1); });
+})().catch(e => { console.error(e); if (global.__errs) console.log('JS errors so far:\n' + global.__errs.join('\n')); process.exit(1); });

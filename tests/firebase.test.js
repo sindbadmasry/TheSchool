@@ -218,7 +218,7 @@ async function main() {
     await denied(teacher.app.firestore().collection('users').get());
     // المعلم يسجل الحضور والدرجات فقط
     ok(await teacher.run('saveAttendance', { Date: '2026-12-05', Kind: 'طلاب', Class_ID: cls, Records: {} }));
-    fail(await teacher.call('saveAttendance', { Date: '2026-12-05', Kind: 'معلمين', Records: {} }), /للإدارة فقط/);
+    fail(await teacher.call('saveAttendance', { Date: '2026-12-05', Kind: 'معلمين', Records: {} }), /حضور المعلمين/);
     fail(await teacher.call('saveStudent', { Name: 'x', Class_ID: cls }), /صلاحية/);
     // المعلم يستورد الدرجات والحضور من Excel (قواعد الأمان تسمح بالامتحانات وحضور الطلاب فقط)
     const cName = A.data.Classes.find(c => c.ID === cls).Name, sName = A.data.Subjects[0].Name;
@@ -265,6 +265,39 @@ async function main() {
     await denied(stranger.firestore().collection('data').doc('Students').collection('buckets').get());
     await denied(stranger.firestore().collection('logins').doc(stranger.auth().currentUser.uid).set({ username: 'h', role: 'admin', active: true }));
     await denied(stranger.firestore().collection('meta').doc('state').update({ counter: 1 }));
+  });
+
+  await step('صلاحيات مخصصة لكل صفحة', async () => {
+    // مستخدم بصلاحية حضور الطلاب وعرض الطلاب فقط، بدون المالية
+    ok(await A.run('addUser', { username: 'att', password: 'pass123', role: 'staff', perms: { attendance: 've', students: 'v' } }));
+    await A.sync();
+    assert.strictEqual(A.data.Users.find(u => u.Username === 'att').Perms, JSON.stringify({ students: 'v', attendance: 've' }));
+    const U = client(); const l = ok(await U.call('login', { username: 'att', password: 'pass123' })); await U.sync();
+    assert.deepStrictEqual(l.user.perms, { students: 'v', attendance: 've' });
+    assert.strictEqual(U.data.FeePayments.length, 0);
+    const udb = U.app.firestore();
+    await denied(udb.collection('data').doc('FeePayments').collection('buckets').get());
+    ok(await U.run('saveAttendance', { Date: '2026-12-07', Kind: 'طلاب', Class_ID: cls, Records: {} }));
+    fail(await U.call('saveAttendance', { Date: '2026-12-07', Kind: 'معلمين', Records: {} }), /صلاحية/);
+    fail(await U.call('saveStudent', { Name: 'x', Class_ID: cls }), /صلاحية/);
+    fail(await U.call('saveFeePayment', { Date: '2026-12-06', Student_ID: st.ID, Amount: 5 }), /صلاحية/);
+    await denied(udb.collection('data').doc('Students').collection('buckets').doc('h0').set({ v: 1, rows: {} }));
+    await denied(udb.collection('data').doc('Attendance').collection('buckets').doc('2026-12_T').set({ v: 1, rows: {} }));
+    await denied(udb.collection('logins').doc(U.app.auth().currentUser.uid).update({ w: ['Students'] }));
+    // المدير يعدّل الصلاحيات: إضافة الطلاب والمالية بالعرض والحذف
+    fail(await U.call('setUserPerms', { username: 'att', perms: {} }), /صلاحية/);
+    ok(await A.run('setUserPerms', { username: 'att', perms: { attendance: 've', students: 've', finance: 'vd' } }));
+    assert.deepStrictEqual((await U.call('getData', { force: true })).me.perms, { students: 've', attendance: 've', finance: 'vd' });
+    ok(await U.run('saveStudent', { Name: 'طالب الصلاحيات', Class_ID: cls }));
+    assert.ok((await U.call('getData', { force: true })).data.FeePayments.length > 0);
+    fail(await U.call('saveFeePayment', { Date: '2026-12-06', Student_ID: st.ID, Amount: 5 }), /صلاحية/);
+    // الرجوع لصلاحيات الدور (موظف)
+    ok(await A.run('setUserPerms', { username: 'att', perms: null }));
+    await A.sync();
+    assert.strictEqual(A.data.Users.find(u => u.Username === 'att').Perms, '');
+    await U.sync();
+    ok(await U.run('saveFeePayment', { Date: '2026-12-06', Student_ID: st.ID, Amount: 5 }));
+    ok(await A.run('deleteUser', { username: 'att' }));
   });
 
   await step('تغيير كلمات المرور وحذف المستخدم', async () => {

@@ -82,7 +82,7 @@ fail(A('deleteClass', { id: cls }), /طلاب/);
 // الصلاحيات
 const T = (action, data) => run({ username: 't1', role: 'teacher', teacherId: db.Teachers[0].ID }, action, data);
 ok(T('saveAttendance', { Date: '2026-11-30', Kind: 'طلاب', Class_ID: cls, Records: {} }));
-fail(T('saveAttendance', { Date: '2026-11-30', Kind: 'معلمين', Records: {} }), /للإدارة/);
+fail(T('saveAttendance', { Date: '2026-11-30', Kind: 'معلمين', Records: {} }), /حضور المعلمين/);
 fail(T('saveStudent', { Name: 'x', Class_ID: cls }), /صلاحية/);
 fail(T('saveTimetable', { rows: [] }), /صلاحية/);
 ok(S('saveFeePayment', { Student_ID: st.ID, Amount: 50 }));
@@ -215,7 +215,7 @@ assert.strictEqual(db.Subjects.length, nSub);
   assert.deepStrictEqual(JSON.parse(db.Attendance.find(x => x.ID === at.ID).Records), { [s2.ID]: 'ه' });
   // الصلاحيات: المعلم الدرجات والحضور فقط (بدون حضور المعلمين)، والموظف بدون خطة الحصص وبنود الرسوم
   ok(T('bulkImport', { exams: [{ _row: 2, Exam: 'شهر نوفمبر', Class: 'رابع أ', Subject: 'فلسفة', Term: 'الترم الأول', Code: s1.Code, Score: 19 }] }));
-  fail(T('bulkImport', { attendance: [{ _row: 2, Date: '2026-11-26', Class: 'المعلمين', Name: 'معلم جديد', Status: 'غائب' }] }), /للإدارة/);
+  fail(T('bulkImport', { attendance: [{ _row: 2, Date: '2026-11-26', Class: 'المعلمين', Name: 'معلم جديد', Status: 'غائب' }] }), /حضور المعلمين/);
   fail(T('bulkImport', { payments: payload.payments }), /صلاحية استيراد المدفوعات/);
   fail(S('bulkImport', { assignments: good.assignments, feePlans: good.feePlans }), /متاح للمدير فقط/);
   ok(S('bulkImport', { expenses: [{ _row: 2, Date: '2026-11-05', Description: 'أدوات', Amount: 90 }] }));
@@ -810,5 +810,89 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   fail(A('savePlanGrid', { Cells: [{ Class_ID: k2, Subject_ID: ns, Items: [{ Teacher_ID: ta, Periods: 3 }] }] }), /أكثر من نصابه/);
   assert.strictEqual(JSON.stringify(db.Assignments), snap, 'atomic');
   ok(A('saveSettings', { values: { Quota_Priority: 'plan' } }));
+}
+
+// ===== الوضع المخصص لعدد الحصص: نسخة منفصلة (الخطة، النصاب، الجدول، عدد الحصص) لا تمس الوضع الافتراضي =====
+{
+  const A1 = db.Assignments.find(a => a.Teacher_ID), C1 = A1.Class_ID;
+  const A2 = db.Assignments.find(a => a.Teacher_ID && a.Class_ID !== C1 && a.Teacher_ID !== A1.Teacher_ID);
+  assert(A1 && A2, 'need two assignments');
+  const X = (action, data) => A(action, Object.assign({}, data, { _mode: 'custom' }));
+  const snapA = JSON.stringify(db.Assignments), snapT = JSON.stringify(db.Timetable || []);
+  const quotas = JSON.stringify(db.Teachers.map(t => t.Quota));
+  fail(run(STAFF, 'saveStudent', { Name: 'x', Class_ID: C1, _mode: 'custom' }), /للمدير فقط/);
+  fail(S('customMode', { op: 'enable' }), /صلاحية/);
+  ok(A('customMode', { op: 'enable' }));
+  // أول تفعيل = نسخة من الافتراضي
+  assert.strictEqual(JSON.stringify(db.Assignments_X), snapA);
+  assert.strictEqual(JSON.stringify(db.Teachers.map(t => t.Quota_X)), quotas);
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Custom_On').Value, '1');
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Periods_Per_Day_X').Value, '7');
+  // عدد الحصص في الوضع المخصص + حصص فصل معين، والافتراضي لا يتغير
+  ok(X('saveSettings', { values: { Periods_Per_Day: 8, Class_Periods: { [C1]: 6 } } }));
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Periods_Per_Day').Value, '7');
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Periods_Per_Day_X').Value, '8');
+  assert.deepStrictEqual(JSON.parse(db.Settings.find(r => r.Key === 'Class_Periods_X').Value), { [C1]: 6 });
+  fail(X('saveSettings', { values: { Class_Periods: { [C1]: 20 } } }), /من 1 إلى 12/);
+  // تعديل نصاب معلم وخطة في المخصص فقط
+  const t0 = db.Teachers[0];
+  ok(X('saveTeacher', Object.assign({}, t0, { Quota: 17 })));
+  assert.strictEqual(String(db.Teachers[0].Quota_X), '17');
+  assert.strictEqual(JSON.stringify(db.Teachers.map(t => t.Quota)), quotas);
+  const xa = db.Assignments_X.find(a => a.Teacher_ID && a.ID !== A1.ID && a.ID !== A2.ID);
+  ok(X('saveAssignment', Object.assign({}, xa, { Periods: 1 })));
+  assert.strictEqual(Number(db.Assignments_X.find(a => a.ID === xa.ID).Periods), 1);
+  assert.strictEqual(JSON.stringify(db.Assignments), snapA, 'default plan untouched');
+  // الجدول المخصص: حصة بعد حد الفصل (6) تُحذف عند المطابقة، والحصة 8 مسموحة لفصل آخر
+  const other = A2.Class_ID, a1 = A1, a2 = A2;
+  ok(X('saveTimetable', { rows: [{ Class_ID: C1, Day: 0, Period: 6, Assignment_ID: a1.ID }, { Class_ID: other, Day: 0, Period: 7, Assignment_ID: a2.ID }] }));
+  assert(!db.Timetable_X.some(r => r.Class_ID === C1 && Number(r.Period) >= 6), 'class limit');
+  assert(db.Timetable_X.some(r => r.Class_ID === other && Number(r.Period) === 7), 'custom 8th period');
+  assert.strictEqual(JSON.stringify(db.Timetable || []), snapT, 'default timetable untouched');
+  // تفريغ حسابات المدرسين: الخطة والنصاب والجدول في المخصص فقط
+  ok(A('customMode', { op: 'clear' }));
+  assert.strictEqual(db.Assignments_X.length, 0); assert.strictEqual(db.Timetable_X.length, 0);
+  assert(db.Teachers.every(t => t.Quota_X === ''), 'quota cleared');
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Default_Quota_X').Value, '0');
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Periods_Per_Day_X').Value, '8', 'custom periods kept');
+  assert.strictEqual(JSON.stringify(db.Assignments), snapA);
+  assert.strictEqual(JSON.stringify(db.Teachers.map(t => t.Quota)), quotas);
+  // إيقاف ثم تفعيل: البيانات المخصصة تبقى (لا نسخ جديد)
+  ok(X('saveAssignment', { Class_ID: C1, Subject_ID: db.Subjects[0].ID, Teacher_ID: t0.ID, Periods: 2 }));
+  ok(A('customMode', { op: 'disable' }));
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Custom_On').Value, '');
+  ok(A('customMode', { op: 'enable' }));
+  assert.strictEqual(db.Assignments_X.length, 1);
+  // حذف معلم من الوضع الافتراضي يفرّغ حصصه في المخصص أيضاً
+  ok(A('saveTeacher', { Name: 'معلم مؤقت' }));
+  const nt = db.Teachers.find(t => t.Name === 'معلم مؤقت').ID;
+  ok(X('saveAssignment', { Class_ID: other, Subject_ID: db.Subjects[1].ID, Teacher_ID: nt, Periods: 2 }));
+  ok(A('deleteTeacher', { id: nt }));
+  assert(db.Assignments_X.filter(a => a.Class_ID === other).every(a => a.Teacher_ID !== nt), 'other mode cleaned');
+  ok(A('customMode', { op: 'copy' }));
+  assert.strictEqual(JSON.stringify(db.Assignments_X), JSON.stringify(db.Assignments));
+  ok(A('saveSettings', { values: { Custom_Home: '1' } }));
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Custom_Home').Value, '1');
+}
+
+// ===== الصلاحيات المخصصة لكل صفحة =====
+{
+  const C1 = db.Classes[0].ID;
+  const P = perms => (action, data) => run({ username: 'p', role: 'staff', teacherId: '', perms }, action, data);
+  const U = P(E.cleanPerms({ attendance: 've', students: 'v', exams: 'e' }));
+  assert.deepStrictEqual(E.cleanPerms({ attendance: 've', students: 'v', exams: 'e', bogus: 'ved', finance: 'x' }), { students: 'v', attendance: 've', exams: 've' });
+  ok(U('saveAttendance', { Date: '2026-12-01', Kind: 'طلاب', Class_ID: C1, Records: {} }));
+  fail(U('saveAttendance', { Date: '2026-12-01', Kind: 'معلمين', Records: {} }), /صلاحية/);
+  fail(U('saveStudent', { Name: 'x', Class_ID: C1 }), /صلاحية/);
+  fail(U('deleteExam', { id: 'x' }), /صلاحية/);
+  fail(U('saveSettings', { values: {} }), /صلاحية/);
+  fail(U('bulkImport', { students: [{ _row: 2, Name: 'x', Class: 'y' }] }), /صلاحية استيراد الطلاب/);
+  const D = P({ data: 've', plan: 've' });
+  ok(D('saveClass', { Name: 'فصل الصلاحيات', Grade: 'الصف الأول' }));
+  const nc = db.Classes.find(c => c.Name === 'فصل الصلاحيات').ID;
+  fail(D('deleteClass', { id: nc }), /صلاحية/);
+  ok(P({ data: 'vd' })('deleteClass', { id: nc }));
+  assert.deepStrictEqual(E.permSheets({ attendance: 've', tattendance: 'v', finance: 'vd' }), ['Attendance', 'Expenses', 'FeePayments', 'FeePlans', 'Students']);
+  assert(E.can({ role: 'staff' }, 'finance', 'e') && !E.can({ role: 'staff' }, 'finance', 'd') && E.can({ role: 'admin' }, 'x', 'd'));
 }
 console.log('all engine tests passed');

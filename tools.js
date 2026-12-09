@@ -134,7 +134,7 @@ function schoolTools() {
       const absent = new Set(this.subState.absent);
       if (d >= 0) {
         this.subState.absent.forEach(tid => {
-          this.periodList.forEach(p => {
+          this.basePeriodList.forEach(p => {
             this.savedCells(tid, d, p).forEach(r => {
               const k = r.Class_ID + '|' + p;
               if (seen[k]) return;
@@ -164,7 +164,7 @@ function schoolTools() {
       this.subState.items.forEach(r => { if (r.Sub_Teacher_ID) c[r.Sub_Teacher_ID] = (c[r.Sub_Teacher_ID] || 0) + 1; });
       return c;
     },
-    dayLoad(tid, d) { return this.periodList.filter(p => this.savedCells(tid, d, p).length).length; },
+    dayLoad(tid, d) { return this.basePeriodList.filter(p => this.savedCells(tid, d, p).length).length; },
     setSub(it, v) { it.Sub_Teacher_ID = v; this.subState.items = this.subState.items.slice(); this.subState.dirty = true; },
     /** المعلمون المتاحون لحصة: ليس غائباً، ولا يدرّس، ولا غير متاح، ولا محجوز احتياطاً في نفس الحصة — الأقل احتياطاً أولاً */
     subCandidates(it) {
@@ -383,7 +383,7 @@ function schoolTools() {
       const term = this.anaTerm, res = this.subjectResults(term);
       if (!res.length) return null;
       const teacherOf = {};
-      this.data.Assignments.forEach(a => { if (!this.isVacant(a)) teacherOf[a.Class_ID + '|' + a.Subject_ID] = a.Teacher_ID; });
+      this.planA.forEach(a => { if (!this.isVacant(a)) teacherOf[a.Class_ID + '|' + a.Subject_ID] = a.Teacher_ID; });
       // الفصل: نسبة الطالب الكلية، والناجح من نجح في كل المواد
       const perStudent = {};
       res.forEach(x => { const p = perStudent[x.s.ID] = perStudent[x.s.ID] || { s: x.s, sum: 0, n: 0, fail: 0 }; p.sum += x.pct; p.n++; if (!x.passed) p.fail++; });
@@ -780,7 +780,7 @@ function schoolTools() {
     /** خانات الخطة من خطة الحصص الحالية (= أعمدة المعلمين): { فصل|مادة: { items:[{t, p}], vac, md } } */
     psFromData() {
       const cells = {};
-      this.data.Assignments.forEach(a => {
+      this.planA.forEach(a => {
         const k = a.Class_ID + '|' + a.Subject_ID, c = cells[k] = cells[k] || { items: [], vac: 0, md: 0 };
         if (this.isVacant(a)) c.vac += this.num(a.Periods);
         else { const x = c.items.find(i => i.t === String(a.Teacher_ID)); if (x) x.p += this.num(a.Periods); else c.items.push({ t: String(a.Teacher_ID), p: this.num(a.Periods) }); }
@@ -908,7 +908,7 @@ function schoolTools() {
     /** بنود المعلم في خطة الحصص مجمعة: مادة + حصص لكل فصل + الفصول */
     teachingOf(tid) {
       const byCS = {};
-      this.data.Assignments.filter(a => !this.isVacant(a) && String(a.Teacher_ID) === String(tid)).forEach(a => {
+      this.planA.filter(a => !this.isVacant(a) && String(a.Teacher_ID) === String(tid)).forEach(a => {
         const k = a.Class_ID + '|' + a.Subject_ID;
         byCS[k] = (byCS[k] || 0) + this.num(a.Periods);
       });
@@ -934,13 +934,13 @@ function schoolTools() {
     },
     /** من يدرّس المادة في الفصل غير هذا المعلم */
     tchHolder(cid, sid) {
-      const a = this.data.Assignments.find(x => !this.isVacant(x) && x.Class_ID === cid && x.Subject_ID === sid && String(x.Teacher_ID) !== String(this.tchForm.ID || ''));
+      const a = this.planA.find(x => !this.isVacant(x) && x.Class_ID === cid && x.Subject_ID === sid && String(x.Teacher_ID) !== String(this.tchForm.ID || ''));
       return a ? this.teacherName(a.Teacher_ID) : '';
     },
     get tchTeachingTotal() { return (this.tchForm.Teaching || []).reduce((n, e) => n + this.num(e.Periods) * e.Classes.length, 0); },
     /** الخانات الجديدة على المعلم وهي مع معلم آخر (ستُنقل منه) */
     tchMoves() {
-      const mine = new Set(this.data.Assignments.filter(a => !this.isVacant(a) && String(a.Teacher_ID) === String(this.tchForm.ID || '')).map(a => a.Class_ID + '|' + a.Subject_ID));
+      const mine = new Set(this.planA.filter(a => !this.isVacant(a) && String(a.Teacher_ID) === String(this.tchForm.ID || '')).map(a => a.Class_ID + '|' + a.Subject_ID));
       const out = [];
       (this.tchForm.Teaching || []).forEach(e => e.Classes.forEach(c => {
         if (mine.has(c + '|' + e.Subject_ID)) return;
@@ -968,7 +968,7 @@ function schoolTools() {
       const head = TCH_XLS_COLS.map(c => c[1] + (c[2] ? ' *' : ''));
       const rows = [];
       if (withData) this.teachers.forEach(t => {
-        const base = [t.Name, t.Specialty || '', t.Phone || '', t.Quota === '' || t.Quota === undefined || t.Quota === null ? '' : this.num(t.Quota), this.num(t.Max_Per_Day) || ''];
+        const base = [t.Name, t.Specialty || '', t.Phone || '', this.quotaOf(t) === '' || this.quotaOf(t) === undefined || this.quotaOf(t) === null ? '' : this.num(this.quotaOf(t)), this.num(t.Max_Per_Day) || ''];
         const lines = this.teachingOf(t.ID);
         if (!lines.length) rows.push(base.concat(['', '', '', t.Notes || '']));
         lines.forEach((g, i) => rows.push((i ? [t.Name, '', '', '', ''] : base).concat([this.subjectName(g.Subject_ID), g.Periods, g.Classes.map(c => this.className(c)).join('، '), i ? '' : (t.Notes || '')])));
@@ -1076,7 +1076,7 @@ function schoolTools() {
         t.Teaching.forEach(e => {
           const sb = subByKey[subjectKey(e.Subject_Name)];
           if (!sb) { newSubs.add(e.Subject_Name); return; }
-          e.Classes.forEach(c => this.data.Assignments.filter(a => !this.isVacant(a) && a.Class_ID === c && a.Subject_ID === sb.ID).forEach(a => {
+          e.Classes.forEach(c => this.planA.filter(a => !this.isVacant(a) && a.Class_ID === c && a.Subject_ID === sb.ID).forEach(a => {
             const h = this.teacherById(a.Teacher_ID);
             if (h && !inFile.has(nameKey(h.Name))) moves.push(this.className(c) + ' — ' + sb.Name + ': ' + h.Name + ' ← ' + t.Name);
           }));
@@ -1114,7 +1114,7 @@ function schoolTools() {
       const D = this.days.length, P = this.periodsPerDay, slots = D * P;
       const target = Math.max(1, Math.min(slots, Math.floor(this.num(this.planFix.target)) || slots));
       this.planFix.target = target;
-      const A = this.data.Assignments.map(a => ({ id: String(a.ID), c: String(a.Class_ID), s: String(a.Subject_ID), t: String(a.Teacher_ID == null ? '' : a.Teacher_ID).trim(), p: this.num(a.Periods), md: this.num(a.Max_Per_Day) }))
+      const A = this.planA.map(a => ({ id: String(a.ID), c: String(a.Class_ID), s: String(a.Subject_ID), t: String(a.Teacher_ID == null ? '' : a.Teacher_ID).trim(), p: this.num(a.Periods), md: this.num(a.Max_Per_Day) }))
         .map(a => Object.assign(a, { p0: a.p, t0: a.t, md0: a.md, vac: 0, sp: [] }));
       const T = {};
       this.teachers.forEach(t => {
@@ -1247,7 +1247,7 @@ function schoolTools() {
     },
 
     /* ================= 11) النصاب ================= */
-    get defaultQuota() { return Math.floor(this.num(this.setting('Default_Quota', ''))) || 0; },
+    get defaultQuota() { return Math.floor(this.num(this.modeSetting('Default_Quota', ''))) || 0; },
     /** أولوية النصاب: لا يُسند لمعلم أكثر من نصابه؛ وإلا (الافتراضي) الخطة أولاً مع تنبيه */
     get quotaFirst() { return this.setting('Quota_Priority', '') === 'quota'; },
     async setQuotaPriority(v) {
@@ -1261,13 +1261,13 @@ function schoolTools() {
     /** المعلمون الذين خاناتهم في الجدول المحفوظ أكثر من نصابهم (مثلاً خانات قديمة لم يُعد توليدها) */
     get ttOverQuota() {
       const n = {};
-      this.data.Timetable.forEach(e => { n[e.Teacher_ID] = (n[e.Teacher_ID] || 0) + 1; });
+      this.planT.forEach(e => { n[e.Teacher_ID] = (n[e.Teacher_ID] || 0) + 1; });
       return this.teachers.map(t => ({ t, q: this.teacherQuota(t), cells: n[t.ID] || 0 })).filter(x => x.q && x.cells > x.q);
     },
     /** حصص «يحتاج مدرس» مجمعة بالمادة: { name, total, classes: [{ name, n }] } */
     get vacantSummary() {
       const by = {};
-      this.data.Assignments.filter(a => this.isVacant(a)).forEach(a => {
+      this.planA.filter(a => this.isVacant(a)).forEach(a => {
         const k = String(a.Subject_ID), g = by[k] = by[k] || { id: k, name: this.subjectName(a.Subject_ID), total: 0, classes: [] };
         g.total += this.num(a.Periods); g.classes.push({ id: a.Class_ID, name: this.className(a.Class_ID), n: this.num(a.Periods) });
       });
@@ -1289,7 +1289,7 @@ function schoolTools() {
         this.notify('تم: نُقلت ' + r.moved + ' حصة إلى «يحتاج مدرس»' + (r.cells ? ' وأُفرغت ' + r.cells + ' خانة في الجدول' : '') + ' — عيّن لها مدرسين من خطة الحصص', 'error');
       });
     },
-    editQuota(t) { this.quotaEdit = { id: t.ID, v: t.Quota === '' || t.Quota === null || t.Quota === undefined ? '' : String(t.Quota) }; },
+    editQuota(t) { const q = this.quotaOf(t); this.quotaEdit = { id: t.ID, v: q === '' || q === null || q === undefined ? '' : String(q) }; },
     /** حفظ نصاب المعلم من صفحة النصاب (فارغ = النصاب الافتراضي) */
     async saveQuota(t) {
       const v = String(this.quotaEdit.v === null || this.quotaEdit.v === undefined ? '' : this.quotaEdit.v).trim();
@@ -1299,7 +1299,7 @@ function schoolTools() {
     },
     /** نص الحمل للمعلم في القوائم: 18/24 */
     loadText(t) { const q = this.teacherQuota(t), l = this.teacherLoad(t.ID); return q ? l + '/' + q : String(l); },
-    teacherQuota(t) { return t && t.Quota !== '' && t.Quota !== undefined && t.Quota !== null ? this.num(t.Quota) : this.defaultQuota; },
+    teacherQuota(t) { const q = this.quotaOf(t); return t && q !== '' && q !== undefined && q !== null ? this.num(q) : this.defaultQuota; },
     get quotaRows() {
       return this.teachers.map(t => {
         const load = this.teacherLoad(t.ID), q = this.teacherQuota(t), diff = q ? load - q : 0;
