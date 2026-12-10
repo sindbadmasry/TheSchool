@@ -333,7 +333,7 @@ function del(url) {
   });
 
   await step('إضافة طالب', async () => {
-    await tab('الإدارة'); await page.locator('button.chip', { hasText: 'الطلاب' }).click();
+    await tab('الطلاب');
     await page.locator('button:has(.fa-plus)').first().click();
     await page.locator('.fixed:visible input[type=text]').first().fill('يوسف محمد أحمد');
     await page.locator('.fixed:visible input[type=tel]').fill('01098765432');
@@ -803,7 +803,7 @@ function del(url) {
   });
 
   await step('بطاقة الطالب بالباركود والتسجيل بالمسح', async () => {
-    await tab('الإدارة'); await page.locator('button.chip', { hasText: 'الطلاب' }).click();
+    await tab('الطلاب');
     await page.locator('select[x-model="stuClass"]').selectOption({ index: 1 });
     const n = await D(() => document.body._x_dataStack[0].filteredStudents.length);
     await page.click('[data-stu-out-btn]');
@@ -1183,7 +1183,7 @@ function del(url) {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'الطلاب');
     const file = path.join(require('os').tmpdir(), 'school-grade1.xlsx');
     XLSX.writeFile(wb, file);
-    await tab('الإدارة'); await page.locator('button.chip', { hasText: 'الطلاب' }).click();
+    await tab('الطلاب');
     await page.click('button.chip:has-text("Excel") >> visible=true');
     await page.setInputFiles('.fixed:visible input[type=file]', file);
     await page.waitForSelector('text=راجع ثم استورد');
@@ -1230,7 +1230,7 @@ function del(url) {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa, { cellDates: true }), 'Sheet1');
     const file = path.join(require('os').tmpdir(), 'school-custom.xlsx');
     XLSX.writeFile(wb, file);
-    await tab('الإدارة'); await page.locator('button.chip', { hasText: 'الطلاب' }).click();
+    await tab('الطلاب');
     await page.click('button.chip:has-text("Excel") >> visible=true');
     await page.setInputFiles('.fixed:visible input[type=file]', file);
     await page.waitForSelector('text=راجع ثم استورد');
@@ -1323,7 +1323,7 @@ function del(url) {
     const tt = await grab(() => { const a = document.body._x_dataStack[0]; return a.toXlsx(() => a.printTT('allClasses')); });
     assert(tt.cells.length > 10 && tt.cells.some(c => c.f) && tt.cells.some(c => c.v.includes('\n')), 'timetable sheet ' + tt.cells.length);
     // الزر في الواجهة نفسه (قائمة الطلاب) وبدون فتح نافذة طباعة
-    await D(() => { document.body._x_dataStack[0].goTab('students'); });
+    await D(() => { document.body._x_dataStack[0].currentTab = 'students'; });
     await D(() => { document.body._x_dataStack[0].stuOut = true; });
     const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.locator('[data-xlsx="printStudentList"]:visible').first().click()]);
     assert(!!(await dl.path()) && popups === 0, 'ui button ' + popups);
@@ -1525,8 +1525,8 @@ function del(url) {
     await page.waitForSelector('header', { timeout: 20000 });
     await page.addStyleTag({ content: '.firebase-emulator-warning{display:none!important}' });
     await synced();
-    const s = await app(() => { const a = document.body._x_dataStack[0]; return { tabs: a.tabs.map(t => t.id), adm: a.admViews.map(v => v[0]), pay: a.data.FeePayments.length, del: a.can('students', 'd'), fin: a.can('finance'), plan: a.can('plan', 'e') }; });
-    assert(!s.tabs.includes('finance') && s.adm.includes('students') && s.pay === 0 && s.del && !s.fin && !s.plan, JSON.stringify(s));
+    const s = await app(() => { const a = document.body._x_dataStack[0]; return { tabs: a.tabs.map(t => t.id), pay: a.data.FeePayments.length, del: a.can('students', 'd'), fin: a.can('finance'), plan: a.can('plan', 'e') }; });
+    assert(!s.tabs.includes('finance') && s.tabs.includes('students') && s.pay === 0 && s.del && !s.fin && !s.plan, JSON.stringify(s));
     const blocked = await app(() => document.body._x_dataStack[0].callApi('saveExpense', { Date: '2026-12-01', Description: 'x', Amount: 5 }));
     assert(!blocked.success && /صلاحية/.test(blocked.error), JSON.stringify(blocked));
     await page.click('header button[title="خروج"]');
@@ -1625,7 +1625,7 @@ function del(url) {
 
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
     await page.setViewportSize({ width: 360, height: 780 });
-    const states = [['home'], ['admin', { admView: 'students' }], ['admin', { admView: 'students', stuOut: true }], ['admin', { admView: 'users', userAddOpen: true }], ['admin', { admView: 'classes', distOpen: true }], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }],
+    const states = [['home'], ['students'], ['students', { stuOut: true }], ['admin', { admView: 'users', userAddOpen: true }], ['admin', { admView: 'classes', distOpen: true }], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }],
       ['finance', { finView: 'collect' }], ['finance', { finView: 'plans' }], ['finance', { finView: 'expenses' }], ['grades'], ['admin'], ['admin', { admView: 'settings', setSec: 'school' }], ['admin', { admView: 'settings', setSec: 'sync' }]];
     const ctlViews = ['dash', 'exams', 'seats', 'entry', 'result', 'fail', 'certs', 'reports', 'analysis', 'cards'];
     const bad = [];

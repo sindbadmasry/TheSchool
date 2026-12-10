@@ -752,18 +752,19 @@ function schoolApp() {
     get tabs() {
       const t = [
         { id: 'home', name: 'الرئيسية', icon: 'fa-solid fa-house' },
+        { id: 'students', name: 'الطلاب', icon: 'fa-solid fa-user-graduate', on: this.can('students') },
         { id: 'attendance', name: 'الحضور', icon: 'fa-solid fa-clipboard-check', on: ['attendance', 'tattendance', 'subs', 'warn'].some(p => this.can(p)) },
         { id: 'timetable', name: 'الجدول', icon: 'fa-solid fa-calendar-days', on: ['timetable', 'plan', 'duties'].some(p => this.can(p)) },
         { id: 'grades', name: 'الكنترول', icon: 'fa-solid fa-building-columns', on: this.can('exams') || this.can('control') }
       ].filter(x => x.on !== false);
       if (this.can('finance')) t.push({ id: 'finance', name: this.isGovFees ? 'المصروفات' : 'المالية', icon: 'fa-solid fa-wallet' });
-      t.push({ id: 'admin', name: this.admViews.length > 1 ? 'الإدارة' : 'الإعدادات', icon: 'fa-solid fa-gear' });
+      t.push({ id: 'admin', name: this.isAdmin ? 'الإدارة' : 'الإعدادات', icon: 'fa-solid fa-gear' });
       return t;
     },
     // عنوان الصفحة الحالية ووصف قصير لمحتواها (الرئيسية والكنترول لهما رأس خاص)
     get pageHead() {
       const HINTS = { students: 'بيانات الطلاب والبحث والإضافة', attendance: 'تسجيل الحضور والتقارير والاحتياط والإنذارات', timetable: 'الجدول وخطة الحصص والإشراف والنصاب',
-        finance: this.isGovFees ? 'حالة سداد المصروفات لكل طالب' : 'التحصيل والمصروفات وبنود الرسوم', admin: this.admViews.length > 1 ? this.admViews.map(v => v[1]).join('، ') : 'كلمة المرور والاتصال' };
+        finance: this.isGovFees ? 'حالة سداد المصروفات لكل طالب' : 'التحصيل والمصروفات وبنود الرسوم', admin: this.isAdmin || this.can('data') ? 'الفصول والمواد والمعلمين والمستخدمين والإعدادات' : 'كلمة المرور والاتصال' };
       if (!HINTS[this.currentTab]) return null;
       const t = this.tabs.find(x => x.id === this.currentTab);
       return t && { name: t.name, icon: t.icon, hint: HINTS[this.currentTab] };
@@ -772,15 +773,7 @@ function schoolApp() {
       return [['classes', 'حسب الفصل', 'fa-table'], ['day', 'يوم محدد', 'fa-calendar-day'], ['names', 'بالأسماء', 'fa-list-ol'], ['top', 'الأكثر غياباً', 'fa-arrow-up-wide-short']]
         .concat(this.can('tattendance') ? [['teachers', 'المعلمين', 'fa-chalkboard-user']] : []);
     },
-    // أقسام صفحة الإدارة المتاحة للمستخدم (الطلاب أولاً)
-    get admViews() {
-      return [['students', 'الطلاب', 'fa-user-graduate', this.can('students')], ['classes', 'الفصول', 'fa-door-open', this.can('data')], ['subjects', 'المواد', 'fa-book', this.can('data')],
-        ['teachers', 'المعلمين', 'fa-chalkboard-user', this.can('data')], ['users', 'المستخدمين', 'fa-users', this.isAdmin], ['settings', 'الإعدادات', 'fa-sliders', true]].filter(v => v[3]);
-    },
     goTab(id) {
-      // قسم الطلاب أصبح داخل الإدارة
-      if (id === 'students') { id = 'admin'; this.admView = 'students'; }
-      else if (id === 'admin' && this.admView !== 'yearEnd' && !this.admViews.some(v => v[0] === this.admView)) this.admView = this.admViews[0][0];
       this.currentTab = id;
       window.scrollTo(0, 0);
     },
