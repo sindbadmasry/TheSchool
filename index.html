@@ -142,14 +142,13 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 <p class="text-[11px] font-bold opacity-90" x-text="myNow.none ? '' : myDay.current ? 'الآن — الحصة ' + (myDay.current.p + 1) : 'الحصة القادمة — ' + (myDay.next.p + 1) + (myDay.next.time ? ' الساعة ' + myDay.next.time : '')"></p>
                 <p class="font-black text-lg" x-text="subjectName(myNow.e.subjectId) + ' — ' + className(myNow.e.classId)"></p>
               </div>
-              <button @click="openAttFor(myNow.e.classId)" class="chip bg-white/20 text-white">الحضور</button>
             </div>
           </template>
         </div>
         <p x-show="myDay && !myDay.count" class="text-xs text-slate-400 font-bold">لا توجد حصص <span x-text="myDay?.label"></span> 🎉</p>
         <div x-show="myDay?.count" class="rounded-2xl border overflow-hidden" data-my-table>
           <table class="w-full text-sm">
-            <thead><tr class="bg-indigo-600 text-white text-[11px]"><th class="py-2 px-1 w-10">الحصة</th><th class="py-2 px-1">المادة</th><th class="py-2 px-1">الفصل</th><th class="py-2 px-1 w-24"></th></tr></thead>
+            <thead><tr class="bg-indigo-600 text-white text-[11px]"><th class="py-2 px-1 w-10">الحصة</th><th class="py-2 px-1">المادة</th><th class="py-2 px-1">الفصل</th><th class="py-2 px-1 w-14"></th></tr></thead>
             <tbody>
               <template x-for="x in (myDay?.rows || [])" :key="x.p">
                 <tr data-my-row class="border-t text-center" :class="x.state === 'now' && x.e ? 'bg-emerald-50' : x.state === 'next' ? 'bg-indigo-50' : !x.e ? 'bg-slate-50/60' : ''" :style="x.state === 'done' ? 'opacity:.5' : ''">
@@ -159,7 +158,6 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                   <td class="py-2 px-1">
                     <span x-show="x.state === 'now' && x.e" class="chip bg-emerald-600 text-white">الآن</span>
                     <span x-show="x.state === 'done' && x.e" class="text-emerald-600"><i class="fa-solid fa-check"></i></span>
-                    <button x-show="x.e && myDay?.isToday && x.state !== 'done'" @click="openAttFor(x.e.classId)" class="chip bg-emerald-50 text-emerald-700" :class="x.state === 'now' && 'mt-1'">الحضور</button>
                   </td>
                 </tr>
               </template>
