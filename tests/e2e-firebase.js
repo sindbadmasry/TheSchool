@@ -1623,7 +1623,7 @@ function del(url) {
     assert(!(await app(() => document.body._x_dataStack[0].customOn)), 'disabled');
   });
 
-  await step('أولوية التوزيع من الحصة الأولى: نجمة على المادة وتفعيل من الخطة والتوليد يضعها أول اليوم', async () => {
+  await step('أولوية التوزيع (قاعدة إلزامية): النجمة لا تأتي أبداً بعد مادة عادية — التوليد، التعليم بالأحمر، ومنع التعديل اليدوي', async () => {
     await D(() => { const a = document.body._x_dataStack[0]; a.currentTab = 'timetable'; a.ttView = 'plan'; if (a.ttDirty) a.loadTT(); });
     await page.waitForSelector('#priorityCard', { state: 'visible' });
     await page.check('[data-priority-toggle]');
@@ -1633,34 +1633,74 @@ function del(url) {
     const subs = await app(() => { const a = document.body._x_dataStack[0], n = {}; a.planA.forEach(r => { n[r.Subject_ID] = (n[r.Subject_ID] || 0) + Number(r.Periods); });
       return Object.keys(n).sort((x, y) => n[y] - n[x]).slice(0, 2); });
     for (const id of subs) { await page.click(`[data-priority-sub="${id}"]`); await idle(); }
-    const st = await app(() => { const a = document.body._x_dataStack[0]; return { on: a.priorityOn, subs: a.prioritySubs, stars: document.querySelectorAll('#priorityCard .fa-solid.fa-star.text-amber-500').length }; });
-    assert(st.on && st.subs.length === 2 && subs.every(x => st.subs.includes(x)) && st.stars === 2, JSON.stringify(st));
+    const st = await app(() => { const a = document.body._x_dataStack[0]; return { on: a.priorityOn, active: a.priorityActive, subs: a.prioritySubs, stars: document.querySelectorAll('#priorityCard .fa-solid.fa-star.text-amber-500').length }; });
+    assert(st.on && st.active && st.subs.length === 2 && subs.every(x => st.subs.includes(x)) && st.stars === 2, JSON.stringify(st));
     await shot('f57-priority-plan');
+    // مقياس القاعدة: inv = (حصة نجمة، حصة عادية قبلها) في يوم الفصل — يجب أن تكون صفراً دائماً؛ lateStart = أيام فيها فراغ قبل النجمة
+    const measure = `(ids, rows) => { const by = {}; let inv = 0, lateStart = 0, days = 0;
+      rows.forEach(e => { (by[e.classId + '|' + e.day] = by[e.classId + '|' + e.day] || []).push(e); });
+      Object.values(by).forEach(l => { const pr = l.filter(e => ids.includes(String(e.subjectId))); if (!pr.length) return; days++;
+        pr.forEach(e => { inv += l.filter(x => x.period < e.period && !ids.includes(String(x.subjectId))).length; });
+        const occ = new Set(l.map(x => x.period)); // «يوم متأخر»: حصة نجمة قبلها حصة فارغة
+        if (pr.some(e => { for (let q = 0; q < e.period; q++) if (!occ.has(q)) return true; return false; })) lateStart++; });
+      return { inv, lateStart, days }; }`;
+    // الجدول المحفوظ (اتولد قبل تفعيل القاعدة) يظهر بالأحمر مع زر إعادة التوليد
     await D(() => { document.body._x_dataStack[0].ttView = 'grid'; });
-    await page.click('button:has-text("توليد تلقائي")');
+    const old = await app(([ids, m]) => { const a = document.body._x_dataStack[0]; return Object.assign(eval(m)(ids, a.tt), { flagged: a.ttIssueCounts.prio || 0, conf: a.ttConflicts, fixable: a.ttConflictsFixable }); }, [subs, measure]);
+    assert(old.inv > 0 && old.flagged > 0 && old.conf > 0 && old.fixable === 0, 'old timetable flagged: ' + JSON.stringify(old));
+    await page.waitForSelector('[data-tt-prio-regen]', { state: 'visible' });
+    assert(!(await page.isVisible('[data-tt-fix]')), 'auto-fix hidden for priority-only issues');
+    // «إكمال الناقص» لا يبني فوق جدول مخالف للقاعدة، ويوجّه إلى التوليد الكامل
+    const fillMsg = await app(() => { const a = document.body._x_dataStack[0]; a.openGenerate('fill'); a.runGenerate(); const m = a.toast.message; a.genModal.show = false; return m; });
+    assert(/قاعدة الأولوية/.test(fillMsg) && /توليد كامل/.test(fillMsg), 'fill blocked: ' + fillMsg);
+    await page.click('[data-tt-prio-regen]');
     await page.waitForSelector('[data-gen-priority]', { state: 'visible' });
     await page.click('button:has-text("ابدأ التوليد")');
-    await page.waitForFunction(() => !!document.body._x_dataStack[0].genModal.result, null, { timeout: 30000 });
-    // نفس المقياس على الجدول المحفوظ (اتولد بدون أولوية) وعلى الجدول الجديد
-    const g = await app(ids => { const a = document.body._x_dataStack[0];
-      const measure = rows => { const by = {}; let late = 0, firstOk = 0, days = 0;
-        rows.forEach(e => { (by[e.classId + '|' + e.day] = by[e.classId + '|' + e.day] || []).push(e); });
-        Object.values(by).forEach(l => { const pr = l.filter(e => ids.includes(String(e.subjectId))); if (!pr.length) return; days++;
-          pr.forEach(e => { for (let p = 0; p < e.period; p++) { const x = l.find(y => y.period === p); if (!x || !ids.includes(String(x.subjectId))) late++; } });
-          if (pr.some(e => e.period === 0)) firstOk++; });
-        return { late, firstOk, days }; };
-      const saved = measure(a.data.Timetable.map(r => ({ classId: r.Class_ID, day: Number(r.Day), period: Number(r.Period), subjectId: r.Subject_ID })));
-      return Object.assign(measure(a.tt), { before: saved.late, beforeFirst: saved.firstOk, stat: a.genModal.result.stats.priorityLate, un: a.genModal.result.unplaced.length, conf: a.ttConflicts });
-    }, subs);
-    console.log('   أولوية: ' + JSON.stringify(g));
-    assert(g.late === g.stat && g.conf === 0 && g.late * 3 < g.before && g.firstOk > g.beforeFirst, JSON.stringify(g));
-    await page.waitForSelector('[data-gen-priority-late], [data-gen-priority-ok]', { state: 'visible' });
+    await page.waitForFunction(() => !!document.body._x_dataStack[0].genModal.result, null, { timeout: 60000 });
+    const g = await app(([ids, m]) => { const a = document.body._x_dataStack[0], r = a.genModal.result;
+      return Object.assign(eval(m)(ids, a.tt), { stat: r.stats.priorityLate, statStart: r.stats.priorityLateStart, un: r.unplaced.length, conf: a.ttConflicts, ms: r.stats.ms, gaps: r.stats.classGaps }); }, [subs, measure]);
+    console.log('   أولوية (قبل): ' + JSON.stringify(old) + ' — (بعد): ' + JSON.stringify(g));
+    assert(g.inv === 0 && g.stat === 0 && g.conf === 0 && g.un === 0 && g.statStart === g.lateStart && g.ms >= 7000, JSON.stringify(g));
+    // الرسالة الخضراء لو القاعدة محققة بالكامل، وإلا رسالة «لم تُكسر» مع السبب والنصائح
+    await page.waitForSelector(g.statStart || g.un ? '[data-gen-priority-partial]' : '[data-gen-priority-ok]', { state: 'visible' });
     await shot('f58-priority-gen');
     await page.locator('.fixed:visible button:has(.fa-xmark)').first().click();
-    await D(() => { const a = document.body._x_dataStack[0]; a.genModal.show = false; a.loadTT(); a.ttView = 'plan'; });
+    await D(() => { document.body._x_dataStack[0].genModal.show = false; });
+    assert(await page.locator('[data-prio-cell]').count() > 0, 'star on priority cells');
+    await shot('f59-priority-grid');
+    // منع التعديل اليدوي المخالف: تبديل يضع العادية قبل النجمة، واختيار نجمة بعد مادة عادية
+    const man = await app(ids => { const a = document.body._x_dataStack[0];
+      // فصل فيه مادة نجمة ومادة عادية، ويوم المعلمان متاحان فيه في الحصتين 1 و2
+      const free = (x, d) => { const t = a.teacherById(x.Teacher_ID); return !(t && t._unav && (t._unav.includes(d + '-0') || t._unav.includes(d + '-1'))); };
+      let c, P, N, d = -1;
+      for (const k of a.classes) {
+        const asg = a.planA.filter(x => String(x.Class_ID) === String(k.ID) && !a.isVacant(x));
+        P = asg.find(x => ids.includes(String(x.Subject_ID))); N = asg.find(x => !ids.includes(String(x.Subject_ID)) && (!P || String(x.Teacher_ID) !== String(P.Teacher_ID)));
+        if (!P || !N || a.classPeriods(k.ID) < 2) continue;
+        d = a.days.findIndex((_, i) => free(P, i) && free(N, i));
+        if (d >= 0) { c = String(k.ID); break; }
+      }
+      if (!c) return { err: 'no class/day' };
+      const cell = (x, p) => ({ classId: c, day: d, period: p, subjectId: String(x.Subject_ID), teacherId: String(x.Teacher_ID), assignmentId: String(x.ID), locked: false });
+      a.tt = [cell(P, 0), cell(N, 1)]; a.reindexTT();
+      const okBefore = a.ttConflicts;
+      a.swapCells(c, d, 0, d, 1);
+      const swapMsg = a.toast.message, stayed = !!(a.cellAt(c, d, 0) && a.cellAt(c, d, 0).assignmentId === String(P.ID));
+      a.tt = [cell(N, 0)]; a.reindexTT();
+      a.cellModal = { show: false, classId: c, day: d, period: 1 };
+      const block = a.cellOptionState(P).block;
+      a.tt = [cell(P, 1)]; a.reindexTT();
+      a.cellModal = { show: false, classId: c, day: d, period: 0 };
+      const block2 = a.cellOptionState(N).block;
+      a.loadTT();
+      return { okBefore, swapMsg, stayed, block, block2 };
+    }, subs);
+    assert(man.okBefore === 0 && /قاعدة الأولوية/.test(man.swapMsg) && man.stayed && /قاعدة الأولوية.*لا توضع بعد/.test(man.block) && /قاعدة الأولوية.*لا توضع قبل/.test(man.block2), JSON.stringify(man));
+    await D(() => { document.body._x_dataStack[0].ttView = 'plan'; });
     await page.uncheck('[data-priority-toggle]');
     await idle();
     assert(!(await app(() => document.body._x_dataStack[0].priorityOn)), 'priority off');
+    assert(!(await app(() => document.body._x_dataStack[0].ttIssueCounts.prio)), 'no priority flags when off');
   });
 
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {

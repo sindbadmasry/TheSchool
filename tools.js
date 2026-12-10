@@ -19,6 +19,8 @@ const WIPE_GROUPS = [
   { k: 'tt', label: 'الجدول وخطة الحصص والإشراف', sheets: ['Timetable', 'Assignments', 'Duties'] },
   { k: 'base', label: 'الفصول والمواد والمعلمين', sheets: ['Classes', 'Subjects', 'Teachers'], needs: ['att', 'exams', 'fin', 'students', 'tt'] }
 ];
+/** نسخة محللة من إعداد مواد النجمة (تُعاد فقط لو تغيّر النص) — خارج Alpine حتى لا تُكتب حالة أثناء العرض */
+const PRIO_CACHE_ = { raw: null, list: [] };
 const scriptOnce = {};
 function loadScriptOnce(src, global) {
   if (window[global]) return Promise.resolve(window[global]);
@@ -1259,8 +1261,27 @@ function schoolTools() {
     },
     /* ---- أولوية التوزيع من الحصة الأولى (مواد النجمة) ---- */
     get priorityOn() { return this.setting('Priority_First', '') === '1'; },
-    get prioritySubs() { try { const a = JSON.parse(this.setting('Priority_Subjects', '[]')); return Array.isArray(a) ? a.map(String) : []; } catch (e) { return []; } },
+    get prioritySubs() {
+      const raw = this.setting('Priority_Subjects', '');
+      if (raw !== PRIO_CACHE_.raw) { let a = []; try { a = JSON.parse(raw || '[]'); } catch (e) { a = []; } PRIO_CACHE_.list = Array.isArray(a) ? a.map(String) : []; PRIO_CACHE_.raw = raw; }
+      return PRIO_CACHE_.list;
+    },
+    /** القاعدة فعالة: مفعلة وعليها مادة واحدة على الأقل */
+    get priorityActive() { return this.priorityOn && this.prioritySubs.length > 0; },
     isPriority(id) { return this.prioritySubs.indexOf(String(id)) >= 0; },
+    /** معلمو مواد النجمة لأكثر من فصل (لا يكون المعلم في فصلين في نفس الحصة — سبب شائع لبدء يوم فصل بحصة فارغة) */
+    get priorityTeachers() {
+      const m = {};
+      this.planA.forEach(a => { if (this.isVacant(a) || !this.isPriority(a.Subject_ID)) return; (m[a.Teacher_ID] = m[a.Teacher_ID] || new Set()).add(String(a.Class_ID)); });
+      return Object.keys(m).map(id => ({ id, name: this.teacherName(id), n: m[id].size })).filter(x => x.n > 1).sort((x, y) => y.n - x.n);
+    },
+    /** ملخص قاعدة الأولوية لنتيجة التوليد (null لو القاعدة غير فعالة أو لا توجد نتيجة) — آمن لو مُسحت النتيجة أثناء العرض */
+    get genPrio() {
+      const r = this.genModal.result;
+      if (!r || !r.stats || r.stats.priorityLate === undefined || !this.priorityActive) return null;
+      const late = r.stats.priorityLate || 0, days = r.stats.priorityLateStart || 0, un = (r.unplaced || []).reduce((n, x) => n + x.count, 0);
+      return { late, days, un, ok: !late && !days && !un, partial: !late && (days > 0 || un > 0) };
+    },
     async setPriorityOn(on) {
       if (!!on === this.priorityOn) return;
       await this.run('saveSettings', { values: { Priority_First: on ? '1' : '' } }, on ? 'تم تفعيل أولوية المواد ★ — أعد توليد الجدول' : 'تم إيقاف أولوية المواد');

@@ -205,9 +205,10 @@ const AR_COLLATOR_ = new Intl.Collator('ar');
 const TT_ISSUE_TEXT_ = {
   teacher: 'المعلم عنده حصة أخرى في نفس الوقت', unav: 'المعلم غير متاح في هذا الوقت', class: 'أكثر من حصة للفصل في نفس الخانة',
   orphan: 'البند لم يعد في خطة الحصص', vacant: 'بند «يحتاج مدرس» لا يوضع في الجدول', extra: 'زيادة عن عدد حصص المادة في الخطة',
-  range: 'خارج أيام/حصص الجدول الحالية (لا تظهر)', tday: 'تجاوز الحد اليومي للمعلم', aday: 'تجاوز الحد اليومي للمادة'
+  range: 'خارج أيام/حصص الجدول الحالية (لا تظهر)', tday: 'تجاوز الحد اليومي للمعلم', aday: 'تجاوز الحد اليومي للمادة',
+  prio: 'قاعدة الأولوية ★: مادة نجمة بعد مادة عادية في نفس اليوم'
 };
-const TT_HARD_ = { teacher: 1, unav: 1, class: 1, orphan: 1, vacant: 1, extra: 1, range: 1 };
+const TT_HARD_ = { teacher: 1, unav: 1, class: 1, orphan: 1, vacant: 1, extra: 1, range: 1, prio: 1 };
 /** مخالفات يحلها «إصلاح» بالحذف مباشرة */
 const TT_FIX_ = { class: 1, orphan: 1, vacant: 1, extra: 1, range: 1 };
 
@@ -1265,6 +1266,16 @@ function schoolApp() {
         }
       });
       Object.keys(t).forEach(k => { if (t[k].length > 1) t[k].forEach(e => add(e, 'teacher')); });
+      // قاعدة الأولوية ★ (إلزامية): في يوم الفصل لا تأتي مادة نجمة بعد مادة عادية — تُعلَّم الخانتان
+      if (this.priorityActive) {
+        const byCD = {};
+        list.forEach(e => { (byCD[e.classId + '|' + e.day] = byCD[e.classId + '|' + e.day] || []).push(e); });
+        Object.values(byCD).forEach(l => {
+          let minNormal = Infinity, maxPr = -1;
+          l.forEach(e => { if (this.isPriority(e.subjectId)) maxPr = Math.max(maxPr, e.period); else minNormal = Math.min(minNormal, e.period); });
+          if (maxPr > minNormal) l.forEach(e => { const pr = this.isPriority(e.subjectId); if (pr ? e.period > minNormal : e.period < maxPr) add(e, 'prio'); });
+        });
+      }
       this.ttIndex = { c, t, iss, v: (this.ttIndex.v || 0) + 1 };
     },
     cellAt(classId, d, p) { return this.ttIndex.c[classId + '|' + d + '|' + p]; },
@@ -1289,6 +1300,8 @@ function schoolApp() {
       return n;
     },
     get ttConflicts() { return this.tt.filter(e => this.isConflict(e)).length; },
+    /** تعارضات يعالجها «إصلاح تلقائي» (كل الأحمر عدا قاعدة الأولوية ★ التي تُحل بإعادة التوليد) */
+    get ttConflictsFixable() { return this.tt.filter(e => this.cellIssues(e).some(k => TT_HARD_[k] && k !== 'prio')).length; },
     get ttWarnings() { return this.tt.filter(e => this.isTTWarn(e)).length; },
     get ttIssueList() { const n = this.ttIssueCounts; return Object.keys(TT_ISSUE_TEXT_).filter(k => n[k]).map(k => ({ k, n: n[k], text: TT_ISSUE_TEXT_[k], hard: !!TT_HARD_[k] })); },
     placedCount(asgId) {
@@ -1339,9 +1352,16 @@ function schoolApp() {
       const aDay = this.tt.filter(e => e.assignmentId === String(a.ID) && e.day === day && !(e.classId === classId && e.period === period)).length;
       const dayFull = (this.num(t && t.Max_Per_Day) && tDay >= this.num(t.Max_Per_Day)) || (this.num(a.Max_Per_Day) && aDay >= this.num(a.Max_Per_Day));
       const busyName = busy.length ? this.className(busy[0].classId) : '';
+      // قاعدة الأولوية ★: النجمة لا توضع بعد مادة عادية، والعادية لا توضع قبل مادة نجمة (في يوم الفصل)
+      let prBlock = '';
+      if (!same && this.priorityActive) {
+        const pr = this.isPriority(a.Subject_ID), dayCells = this.tt.filter(e => e.classId === classId && e.day === day && e.period !== period);
+        const bad = pr ? dayCells.find(e => e.period < period && !this.isPriority(e.subjectId)) : dayCells.find(e => e.period > period && this.isPriority(e.subjectId));
+        if (bad) prBlock = 'قاعدة الأولوية ★: ' + this.subjectName(a.Subject_ID) + (pr ? ' لا توضع بعد ' : ' لا توضع قبل ') + this.subjectName(bad.subjectId) + ' (الحصة ' + (bad.period + 1) + ')';
+      }
       const block = same ? '' : busyName ? 'المعلم ' + this.teacherName(a.Teacher_ID) + ' عنده حصة في ' + busyName + ' في نفس الوقت'
         : unav ? 'المعلم ' + this.teacherName(a.Teacher_ID) + ' غير متاح في هذا الوقت'
-        : remaining <= 0 ? 'المادة استوفت حصصها في الخطة (' + a.Periods + '). فرّغ خانة أخرى لها أو استخدم التبديل.' : '';
+        : remaining <= 0 ? 'المادة استوفت حصصها في الخطة (' + a.Periods + '). فرّغ خانة أخرى لها أو استخدم التبديل.' : prBlock;
       return { vacant: false, busy: busyName, unav, remaining, full: remaining <= 0, dayFull: !!dayFull, block };
     },
     setCell(a) {
@@ -1404,7 +1424,7 @@ function schoolApp() {
       if (!drop.size) return this.notify('لا توجد خانات تحتاج إصلاحاً تلقائياً');
       this.tt = this.tt.filter(e => !drop.has(rawOf_(e)));
       this.ttDirty = true; this.swapFrom = null; this.reindexTT();
-      const left = this.ttConflicts;
+      const left = this.ttConflictsFixable;
       this.notify('تم تفريغ ' + drop.size + ' خانة مخالفة' + (this.ttMissingTotal ? ' — استخدم «إكمال الناقص» لتوزيع ' + this.ttMissingTotal + ' حصة' : '') + (left ? ' — بقي ' + left + ' تعارض في حصص مثبتة' : ''), left ? 'error' : 'ok');
     },
     /** فحص مسبق قبل التوليد: فصول حصصها أكبر من خانات الأسبوع */
@@ -1436,7 +1456,8 @@ function schoolApp() {
       if (!window.SchoolScheduler) return this.notify('تعذر تحميل محرك الجدول', 'error');
       if (!this.ttRequired) return this.notify('أضف خطة الحصص أولاً (المواد والمعلمين وعدد الحصص لكل فصل)', 'error');
       const fill = this.genModal.mode === 'fill';
-      if (fill && this.ttConflicts) return this.notify('أصلح التعارضات أولاً (زر «إصلاح») ثم أكمل الناقص', 'error');
+      if (fill && this.ttConflictsFixable) return this.notify('أصلح التعارضات أولاً (زر «إصلاح») ثم أكمل الناقص', 'error');
+      if (fill && this.ttConflicts) return this.notify('الجدول الحالي يخالف قاعدة الأولوية ★ — استخدم «توليد كامل» بدل إكمال الناقص', 'error');
       this.loading = true;
       setTimeout(async () => {
         try {
@@ -1451,9 +1472,10 @@ function schoolApp() {
             // حصص «يحتاج مدرس» لا تدخل التوزيع: تبقى خاناتها فارغة
             assignments: this.planA.filter(a => !this.isVacant(a)).map(a => ({ id: String(a.ID), classId: String(a.Class_ID), teacherId: String(a.Teacher_ID), subjectId: String(a.Subject_ID), periods: this.num(a.Periods), maxPerDay: this.num(a.Max_Per_Day), label: this.subjectName(a.Subject_ID), priority: this.isPriority(a.Subject_ID) })),
             locked: keep.filter(e => !this.cellIssues(e).some(k => TT_FIX_[k])).map(e => ({ classId: e.classId, day: e.day, period: e.period, assignmentId: e.assignmentId })),
-            priorityFirst: this.priorityOn && this.prioritySubs.length > 0,
+            priorityFirst: this.priorityActive,
             seed: Math.floor(Math.random() * 1e9),
-            timeLimitMs: this.genModal.thorough ? 15000 : 4000
+            // قاعدة الأولوية ★ تحتاج بحثاً أطول (أقصى جهد)
+            timeLimitMs: this.priorityActive ? (this.genModal.thorough ? 25000 : 8000) : (this.genModal.thorough ? 15000 : 4000)
           };
           const res = await this.runScheduler_(JSON.parse(JSON.stringify(input)));
           this.tt = res.placements.map(p => ({ classId: p.classId, day: p.day, period: p.period, subjectId: p.subjectId, teacherId: p.teacherId, assignmentId: p.assignmentId, locked: p.locked && wasLocked.has(p.classId + '|' + p.day + '|' + p.period) }));

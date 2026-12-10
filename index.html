@@ -692,7 +692,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </template>
           <p x-show="ttMissingTotal && tt.length"><i class="fa-solid fa-circle-exclamation ml-1 text-amber-600"></i>حصص في الخطة لم توزع: <b x-text="ttMissingTotal"></b></p>
           <div x-show="can('timetable', 'e')" class="flex flex-wrap gap-2">
-            <button x-show="ttConflicts" @click="fixTT()" class="btn bg-rose-600 text-white text-xs" data-tt-fix><i class="fa-solid fa-screwdriver-wrench ml-1"></i> إصلاح تلقائي</button>
+            <button x-show="ttIssueCounts.prio" @click="openGenerate()" class="btn bg-amber-500 text-white text-xs" data-tt-prio-regen><i class="fa-solid fa-star ml-1"></i> إعادة التوليد بقاعدة الأولوية</button>
+            <button x-show="ttConflictsFixable" @click="fixTT()" class="btn bg-rose-600 text-white text-xs" data-tt-fix><i class="fa-solid fa-screwdriver-wrench ml-1"></i> إصلاح تلقائي</button>
             <button x-show="ttMissingTotal && !ttConflicts" @click="openGenerate('fill')" class="btn bg-amber-500 text-white text-xs" data-tt-fill><i class="fa-solid fa-puzzle-piece ml-1"></i> إكمال الناقص دون تغيير الموجود</button>
           </div>
         </div>
@@ -740,6 +741,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                         </template>
                         <span x-show="!cellAt(ttClass, d, p) && can('timetable', 'e') && p < classPeriods(ttClass)">+</span><span x-show="p >= classPeriods(ttClass)" class="text-[9px]">—</span>
                         <i x-show="cellAt(ttClass, d, p) && cellAt(ttClass, d, p).locked" class="fa-solid fa-lock absolute top-1 left-1 text-[8px]"></i>
+                        <i x-show="priorityActive && cellAt(ttClass, d, p) && isPriority(cellAt(ttClass, d, p).subjectId)" class="fa-solid fa-star absolute top-1 right-1 text-[8px] text-amber-200" data-prio-cell></i>
                       </button>
                     </template>
                     <template x-if="ttMode === 'teacher'">
@@ -803,7 +805,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <p class="font-black text-sm"><i class="fa-solid fa-star text-amber-400 ml-1"></i> أولوية التوزيع من الحصة الأولى</p>
             <label class="flex items-center gap-2 text-xs font-black cursor-pointer"><input type="checkbox" :checked="priorityOn" :disabled="!isAdmin" @change="setPriorityOn($event.target.checked)" class="w-5 h-5 accent-amber-500" data-priority-toggle> تفعيل</label>
           </div>
-          <p class="text-[11px] font-bold text-slate-500">المواد المميزة بنجمة ★ تُوزَّع في أول حصص اليوم لكل فصل، ولا تأتي قبلها أي مادة أخرى. اضغط على المادة لإضافة النجمة أو إزالتها، ثم أعد توليد الجدول.</p>
+          <p class="text-[11px] font-bold text-slate-500"><b class="text-amber-700">قاعدة إلزامية:</b> مادة النجمة ★ لا تأتي أبداً بعد مادة عادية في يوم الفصل، وتبدأ من الحصة الأولى. التوليد يبذل أقصى جهد (بحث أطول) للحفاظ عليها، وأي خانة تخالفها تظهر باللون الأحمر ويُمنع وضعها يدوياً. اضغط على المادة لإضافة النجمة أو إزالتها، ثم أعد توليد الجدول.</p>
           <div x-show="priorityOn" class="flex flex-wrap gap-1.5" data-priority-subs>
             <template x-for="s in subjects" :key="s.ID">
               <button @click="isAdmin && togglePriority(s.ID)" :disabled="!isAdmin" class="chip border flex items-center gap-1" :class="isPriority(s.ID) ? 'bg-amber-100 border-amber-300 text-amber-900' : 'bg-white text-slate-500'" :data-priority-sub="s.ID"><i class="fa-star" :class="isPriority(s.ID) ? 'fa-solid text-amber-500' : 'fa-regular'"></i><span x-text="s.Name"></span></button>
@@ -2210,7 +2212,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <p>✓ لا يدرّس المعلم فصلين في نفس الوقت، ويحترم أوقات عدم تواجده وحده اليومي.</p>
         <p>✓ توزيع المادة على أيام الأسبوع، وحصص المادة في نفس اليوم متتالية دائماً (فترة) وليست متفرقة.</p>
         <p>✓ عدم ترك حصص فراغ في منتصف يوم الطالب، وتقليل فراغات المعلمين.</p>
-        <p x-show="priorityOn && prioritySubs.length" class="text-amber-700" data-gen-priority>★ المواد ذات الأولوية (<span x-text="prioritySubs.map(id => subjectName(id)).join('، ')"></span>) في أول حصص اليوم قبل باقي المواد.</p>
+        <p x-show="priorityActive" class="text-amber-700" data-gen-priority>★ قاعدة إلزامية: المواد ذات الأولوية (<span x-text="prioritySubs.map(id => subjectName(id)).join('، ')"></span>) لا تأتي أبداً بعد مادة عادية، وتبدأ من الحصة الأولى قدر الإمكان (بحث أطول: <span x-text="genModal.thorough ? '25' : '8'"></span> ثانية).</p>
       </div>
       <button @click="runGenerate()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black"><i class="fa-solid fa-play ml-1"></i> <span x-text="genModal.result ? 'توليد مرة أخرى' : 'ابدأ التوليد'"></span></button>
 
@@ -2220,8 +2222,17 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <p x-text="'تم توزيع ' + genModal.result.stats.placed + ' من ' + genModal.result.stats.total + ' حصة'"></p>
             <p class="text-[11px] font-bold" x-text="'فراغات الطلاب: ' + genModal.result.stats.classGaps + ' — مادة متفرقة في يوم: ' + genModal.result.stats.splits + ' — ' + 'تكرار مادة في يوم: ' + genModal.result.stats.repeats + ' — فراغات المعلمين: ' + genModal.result.stats.teacherGaps + ' — ' + (genModal.result.stats.ms / 1000).toFixed(1) + ' ث'"></p>
           </div>
-          <p x-show="priorityOn && prioritySubs.length && genModal.result.stats.priorityLate" class="text-xs font-bold text-amber-800 bg-amber-50 p-2 rounded-xl" data-gen-priority-late x-text="'★ تعذّر وضع بعض مواد الأولوية في أول اليوم (' + genModal.result.stats.priorityLate + ' مرة) بسبب تعارض المعلمين أو أوقات عدم تواجدهم. جرّب «بحث أعمق» أو وزّع حصص مادة الأولوية على أكثر من معلم.'"></p>
-          <p x-show="priorityOn && prioritySubs.length && !genModal.result.stats.priorityLate" class="text-xs font-bold text-emerald-800 bg-emerald-50 p-2 rounded-xl" data-gen-priority-ok>★ كل مواد الأولوية في أول حصص اليوم ✓</p>
+          <div x-show="genPrio" class="space-y-1.5">
+            <p x-show="genPrio?.late" class="text-xs font-bold text-rose-800 bg-rose-50 p-2 rounded-xl" data-gen-priority-late x-text="'★ ' + (genPrio?.late || 0) + ' مخالفة سببها حصص مثبتة يدوياً (مادة نجمة بعد مادة عادية). فك تثبيتها ثم أعد التوليد.'"></p>
+            <p x-show="genPrio?.ok" class="text-xs font-bold text-emerald-800 bg-emerald-50 p-2 rounded-xl" data-gen-priority-ok>★ قاعدة الأولوية محققة بالكامل: مواد النجمة في أول اليوم لكل الفصول، ولا تأتي بعد أي مادة عادية ✓</p>
+            <div x-show="genPrio?.partial" class="text-xs font-bold text-amber-900 bg-amber-50 p-2 rounded-xl space-y-1" data-gen-priority-partial>
+              <p>★ القاعدة لم تُكسر: لا توجد مادة نجمة بعد مادة عادية.</p>
+              <p x-show="genPrio?.days" x-text="'لكن ' + (genPrio?.days || 0) + ' يوم (فصل/يوم) فيه حصة فارغة قبل مادة النجمة: لا يمكن أن تسبقها مادة عادية، والمعلم لا يكون في فصلين في نفس الحصة.'"></p>
+              <p x-show="genPrio?.un" x-text="'وتعذّر توزيع ' + (genPrio?.un || 0) + ' حصة دون كسر القاعدة (القائمة بالأسفل).'"></p>
+              <p x-show="priorityTeachers.length" x-text="'معلمو مواد النجمة لأكثر من فصل: ' + priorityTeachers.slice(0, 5).map(x => x.name + ' (' + x.n + ' فصول)').join('، ')"></p>
+              <p class="text-amber-700">للتحسين: «بحث أعمق»، أو ضع النجمة على مادة ثانية يدرّسها معلم آخر لنفس الفصول، أو وزّع مادة النجمة على أكثر من معلم.</p>
+            </div>
+          </div>
           <p x-show="genModal.result.lockedDropped" class="text-xs font-bold text-amber-800 bg-amber-50 p-2 rounded-xl" x-text="genModal.result.lockedDropped + ' حصة مثبتة لم تعد صالحة (بندها حُذف أو قلّت حصصه أو خارج الأيام/الحصص) فلم تُحفظ'"></p>
           <template x-for="(e, i) in genModal.result.errors" :key="i"><p class="text-xs font-bold text-rose-700 bg-rose-50 p-2 rounded-xl" x-text="genErrorText(e)"></p></template>
           <div x-show="genModal.result.unplaced.length" class="text-xs font-bold bg-slate-50 rounded-2xl p-3">

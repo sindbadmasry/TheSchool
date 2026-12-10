@@ -134,5 +134,47 @@ assert(S.generate(bad).errors.some(e => e.type === 'classOverload'));
   console.log(`OK  priority first: late=${late(res)} (without option: ${late(off)}), classGaps=${res.stats.classGaps}, teacherGaps=${res.stats.teacherGaps}, ${res.stats.ms}ms`);
   assert(late(off) > 0, 'option changes the result');
 }
+// القاعدة الإلزامية في حالة مستحيلة جزئياً: معلم عربي واحد لثلاثة فصول — قد تبقى حصص أو فراغات أول اليوم، لكن لا نجمة بعد مادة عادية أبداً
+{
+  const G = [['ar', 8], ['ma', 6], ['en', 5], ['sc', 4], ['so', 3], ['re', 3], ['art', 2], ['pe', 2]];
+  const classes = [], teachers = [], assignments = [];
+  for (let k = 0; k < 3; k++) classes.push({ id: 'C' + k, name: 'C' + k });
+  G.forEach(([sb, n]) => { for (let k = 0; k < 3; k++) { const t = sb + '-T' + (sb === 'ar' ? 0 : k); if (!teachers.find(x => x.id === t)) teachers.push({ id: t, name: t, unavailable: [] }); assignments.push({ id: 'C' + k + sb, classId: 'C' + k, subjectId: sb, teacherId: t, periods: n, priority: sb === 'ar' }); } });
+  const inp = { days: 5, periods: 7, classes, teachers, assignments, seed: 3, timeLimitMs: 2000, priorityFirst: true };
+  const res = S.generate(inp);
+  check(inp, res);
+  let inv = 0; const g = {};
+  res.placements.forEach(p => { (g[p.classId + '|' + p.day] = g[p.classId + '|' + p.day] || []).push(p); });
+  Object.values(g).forEach(l => l.filter(p => p.subjectId === 'ar').forEach(p => { inv += l.filter(o => o.subjectId !== 'ar' && o.period < p.period).length; }));
+  assert.strictEqual(inv, 0, 'hard rule: no star lesson after a normal lesson');
+  assert.strictEqual(res.stats.priorityLate, 0);
+  console.log(`OK  priority hard rule (1 shared star teacher): inversions=0, unplaced=${res.unplaced.length}, lateStart=${res.stats.priorityLateStart}, ${res.stats.ms}ms`);
+}
+// أقصى جهد: معلم عربي ومعلم رياضيات لكل 3 فصول (معلمو النجمة مشتركون) — الحل الكامل ممكن ويجب أن يصل إليه:
+// لا مخالفات، ولا حصص متبقية، ولا يوم فيه حصة فارغة قبل مادة النجمة
+{
+  const subs = [['ar', 6], ['ma', 6], ['en', 5], ['sc', 4], ['so', 3], ['re', 2], ['ict', 2], ['art', 2], ['pe', 2]];
+  const classes = [], teachers = [], assignments = [];
+  for (let k = 0; k < 6; k++) classes.push({ id: 'C' + k, name: 'C' + k });
+  subs.forEach(([sb, n]) => classes.forEach((c, k) => {
+    const t = sb + '-T' + (['ar', 'ma', 'en'].includes(sb) ? Math.floor(k / 3) : 0);
+    if (!teachers.find(x => x.id === t)) teachers.push({ id: t, name: t, unavailable: [] });
+    assignments.push({ id: c.id + sb, classId: c.id, subjectId: sb, teacherId: t, periods: n, priority: sb === 'ar' || sb === 'ma' });
+  }));
+  const inp = { days: 5, periods: 7, classes, teachers, assignments, seed: 21, timeLimitMs: 4000, priorityFirst: true };
+  const res = S.generate(inp);
+  check(inp, res);
+  const by = {}; let inv = 0, late = 0;
+  const isPr = p => p.subjectId === 'ar' || p.subjectId === 'ma';
+  res.placements.forEach(p => { (by[p.classId + '|' + p.day] = by[p.classId + '|' + p.day] || []).push(p); });
+  Object.values(by).forEach(l => { const occ = new Set(l.map(p => p.period)), pr = l.filter(isPr);
+    pr.forEach(p => { inv += l.filter(o => o.period < p.period && !isPr(o)).length; });
+    if (pr.some(p => { for (let q = 0; q < p.period; q++) if (!occ.has(q)) return true; return false; })) late++; });
+  assert.strictEqual(res.unplaced.length, 0, 'all placed');
+  assert.strictEqual(inv, 0, 'hard rule');
+  assert.strictEqual(res.stats.priorityLateStart, late, 'stat = days with an empty period before a star lesson');
+  assert.strictEqual(late, 0, 'shared star teachers: every star lesson at the start of the day with no empty period before it');
+  console.log(`OK  priority max effort (shared star teachers): lateDays=0, rebuilds=${res.stats.rebuilds}, classGaps=${res.stats.classGaps}, repeats=${res.stats.repeats}, ${res.stats.ms}ms`);
+}
 console.log(failed ? `${failed} failed` : 'all scheduler tests passed');
 process.exit(failed ? 1 : 0);
