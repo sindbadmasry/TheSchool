@@ -147,16 +147,16 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         </div>
         <p x-show="myDay && !myDay.count" class="text-xs text-slate-400 font-bold">لا توجد حصص <span x-text="myDay?.label"></span> 🎉</p>
         <div x-show="myDay?.count" class="rounded-2xl border overflow-hidden" data-my-table>
-          <table class="w-full text-sm">
-            <thead><tr class="bg-indigo-600 text-white text-[11px]"><th class="py-2 px-1 w-10">الحصة</th><th class="py-2 px-1">المادة</th><th class="py-2 px-1">الفصل</th><th class="py-2 px-1 w-14"></th></tr></thead>
+          <table class="w-full text-xs">
+            <thead><tr class="bg-indigo-600 text-white text-[11px]"><th class="py-1 px-1 w-16">الحصة</th><th class="py-1 px-1">المادة</th><th class="py-1 px-1">الفصل</th><th class="py-1 px-1 w-14"></th></tr></thead>
             <tbody>
               <template x-for="x in (myDay?.rows || [])" :key="x.p">
                 <tr data-my-row class="border-t text-center" :class="x.state === 'now' && x.e ? 'bg-emerald-50' : x.state === 'next' ? 'bg-indigo-50' : !x.e ? 'bg-slate-50/60' : ''" :style="x.state === 'done' ? 'opacity:.5' : ''">
-                  <td class="py-2 px-1"><span class="inline-flex w-7 h-7 rounded-lg items-center justify-center font-black text-xs" :class="x.e ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-400'" x-text="x.p + 1"></span><span x-show="x.time" class="block text-[9px] text-slate-400 font-bold" x-text="x.time" dir="ltr"></span></td>
-                  <td class="py-2 px-1 font-black" :class="!x.e && 'text-slate-300'" x-text="x.e ? subjectName(x.e.subjectId) : 'فراغ'"></td>
-                  <td class="py-2 px-1 font-bold text-slate-600" x-text="x.e ? className(x.e.classId) : ''"></td>
-                  <td class="py-2 px-1">
-                    <span x-show="x.state === 'now' && x.e" class="chip bg-emerald-600 text-white">الآن</span>
+                  <td class="py-1 px-1"><span class="inline-flex w-5 h-5 rounded-md items-center justify-center font-black text-[10px] align-middle" :class="x.e ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-400'" x-text="x.p + 1"></span><span x-show="x.time" class="text-[9px] text-slate-400 font-bold mr-1 align-middle" x-text="x.time" dir="ltr"></span></td>
+                  <td class="py-1 px-1 font-black" :class="!x.e && 'text-slate-300'" x-text="x.e ? subjectName(x.e.subjectId) : 'فراغ'"></td>
+                  <td class="py-1 px-1 font-bold text-slate-600" x-text="x.e ? className(x.e.classId) : ''"></td>
+                  <td class="py-1 px-1">
+                    <span x-show="x.state === 'now' && x.e" class="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-black">الآن</span>
                     <span x-show="x.state === 'done' && x.e" class="text-emerald-600"><i class="fa-solid fa-check"></i></span>
                   </td>
                 </tr>
