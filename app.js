@@ -305,7 +305,7 @@ function schoolApp() {
     expModal: { show: false }, expForm: {},
 
     // الإدارة
-    admView: 'classes',
+    admView: 'classes', setSec: '', repPart: 'classes', modeOpen: false,
     planMode: 'default',
     cpEdit: { show: false, custom: false, values: {}, periods: 7, quota: '', grade: '' },
     clsModal: { show: false }, clsForm: {},
@@ -761,6 +761,18 @@ function schoolApp() {
       t.push({ id: 'admin', name: this.isAdmin ? 'الإدارة' : 'الإعدادات', icon: 'fa-solid fa-gear' });
       return t;
     },
+    // عنوان الصفحة الحالية ووصف قصير لمحتواها (الرئيسية والكنترول لهما رأس خاص)
+    get pageHead() {
+      const HINTS = { students: 'بيانات الطلاب والبحث والإضافة', attendance: 'تسجيل الحضور والتقارير والاحتياط والإنذارات', timetable: 'الجدول وخطة الحصص والإشراف والنصاب',
+        finance: this.isGovFees ? 'حالة سداد المصروفات لكل طالب' : 'التحصيل والمصروفات وبنود الرسوم', admin: this.isAdmin || this.can('data') ? 'الفصول والمواد والمعلمين والمستخدمين والإعدادات' : 'كلمة المرور والاتصال' };
+      if (!HINTS[this.currentTab]) return null;
+      const t = this.tabs.find(x => x.id === this.currentTab);
+      return t && { name: t.name, icon: t.icon, hint: HINTS[this.currentTab] };
+    },
+    get repParts() {
+      return [['classes', 'حسب الفصل', 'fa-table'], ['day', 'يوم محدد', 'fa-calendar-day'], ['names', 'بالأسماء', 'fa-list-ol'], ['top', 'الأكثر غياباً', 'fa-arrow-up-wide-short']]
+        .concat(this.can('tattendance') ? [['teachers', 'المعلمين', 'fa-chalkboard-user']] : []);
+    },
     goTab(id) {
       this.currentTab = id;
       window.scrollTo(0, 0);
@@ -796,7 +808,7 @@ function schoolApp() {
       if (on) {
         const first = this.setting('Custom_Init', '') !== '1';
         this.confirmAction(first ? 'تفعيل الوضع المخصص لعدد الحصص؟ يبدأ بنسخة من الوضع الافتراضي (الخطة والنصاب والجدول وعدد الحصص) وتعدّل عليها كما تريد دون أن يتأثر الافتراضي. المدرسين والعاملين يرون الافتراضي دائماً.' : 'إعادة تفعيل الوضع المخصص ببياناته المحفوظة؟',
-          async () => { if (await this.run('customMode', { op: 'enable' }, 'تم تفعيل الوضع المخصص')) this.setPlanMode('custom'); });
+          async () => { if (await this.run('customMode', { op: 'enable' }, 'تم تفعيل الوضع المخصص')) { this.modeOpen = true; this.setPlanMode('custom'); } });
       } else {
         this.confirmAction('إيقاف الوضع المخصص؟ بياناته تبقى محفوظة لو فعّلته مرة أخرى، والرئيسية تعرض الوضع الافتراضي.',
           async () => { if (await this.run('customMode', { op: 'disable' }, 'تم إيقاف الوضع المخصص')) this.setPlanMode('default'); });
@@ -2151,7 +2163,7 @@ function schoolApp() {
     },
     /** من الرئيسية: شاشة تقرير الغياب بالأسماء (الشهر الحالي افتراضياً) جاهزة للطباعة */
     openAbsReport() {
-      this.goTab('attendance'); this.attView = 'report';
+      this.goTab('attendance'); this.attView = 'report'; this.repPart = 'names';
       if (!this.rep.from && !this.rep.to) this.setRange(this.rep, 'month');
       setTimeout(() => { const el = document.getElementById('absNames'); if (el) el.scrollIntoView({ block: 'start' }); }, 150);
     },

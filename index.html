@@ -104,6 +104,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   </header>
 
   <main class="p-4 space-y-5">
+    <div x-show="pageHead" class="flex items-center gap-3 px-1" data-page-title>
+      <span class="w-11 h-11 shrink-0 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-lg shadow-indigo-200"><i :class="pageHead && pageHead.icon"></i></span>
+      <div class="min-w-0"><h2 class="font-black text-xl leading-tight" x-text="pageHead && pageHead.name"></h2><p class="text-[11px] font-bold text-slate-400 truncate" x-text="pageHead && pageHead.hint"></p></div>
+    </div>
 
     <!-- ===================== الرئيسية ===================== -->
     <template x-if="currentTab === 'home'"><div class="space-y-5">
@@ -471,7 +475,13 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button @click="printAttendanceReport()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة التقرير</button><button @click="toXlsx(() => printAttendanceReport())" class="w-full btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printAttendanceReport"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
         </div>
 
-        <div class="card p-4 overflow-x-auto">
+        <div class="flex flex-wrap gap-1" data-rep-parts>
+          <template x-for="r in repParts" :key="r[0]">
+            <button @click="repPart = r[0]" class="chip py-2 flex items-center gap-1" :class="repPart === r[0] ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'" :data-rep-part="r[0]"><i class="fa-solid" :class="r[2]"></i><span x-text="r[1]"></span></button>
+          </template>
+        </div>
+
+        <div x-show="repPart === 'classes'" class="card p-4 overflow-x-auto">
           <p class="font-black text-sm mb-2">الحضور حسب الفصل</p>
           <table class="tbl w-full">
             <tr><th>الفصل</th><th>أيام</th><th>غياب</th><th>تأخير</th><th>بعذر</th><th>هروب</th><th>إذن</th><th>الحضور</th></tr>
@@ -482,7 +492,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </table>
         </div>
 
-        <div class="card p-4">
+        <div x-show="repPart === 'day'" class="card p-4">
           <div class="flex justify-between items-center mb-2">
             <p class="font-black text-sm">غياب يوم محدد</p>
             <button @click="printAttendanceDay()" class="chip bg-slate-100 text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة</button><button @click="toXlsx(() => printAttendanceDay())" class="chip bg-slate-100 text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printAttendanceDay"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
@@ -502,7 +512,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
         </div>
 
-        <div class="card p-4" id="absNames">
+        <div x-show="repPart === 'names'" class="card p-4" id="absNames">
           <div class="flex flex-wrap gap-2 justify-between items-center mb-2">
             <p class="font-black text-sm">تقرير الغياب بالأسماء <span class="text-[10px] text-slate-400" x-text="'(' + repAbsentList.length + ' طالب)'"></span></p>
             <div class="flex gap-1">
@@ -522,7 +532,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
         </div>
 
-        <div class="card p-4">
+        <div x-show="repPart === 'top'" class="card p-4">
           <p class="font-black text-sm mb-2">الطلاب الأكثر غياباً في الفترة</p>
           <div class="divide-y">
             <template x-for="x in repStudents" :key="x.s.ID">
@@ -535,7 +545,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
         </div>
 
-        <div x-show="can('tattendance') && repTeachers.length" class="card p-4">
+        <div x-show="repPart === 'teachers' && can('tattendance')" class="card p-4">
           <p class="font-black text-sm mb-2">غياب المعلمين في الفترة</p>
           <template x-for="x in repTeachers" :key="x.t.ID">
             <div class="flex justify-between items-center py-2 border-b last:border-0 text-sm">
@@ -543,16 +553,23 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               <div class="flex gap-1"><span class="chip bg-rose-100 text-rose-700" x-text="'غ ' + x.absent"></span><span class="chip bg-amber-100 text-amber-700" x-text="'ت ' + x.late"></span><span class="chip bg-sky-100 text-sky-700" x-text="'ع ' + x.excused"></span><span x-show="x.permitted" class="chip bg-teal-100 text-teal-700" x-text="'إذن ' + x.permitted"></span></div>
             </div>
           </template>
+          <p x-show="!repTeachers.length" class="text-xs text-slate-400 font-bold py-2">لا يوجد غياب للمعلمين في هذه الفترة</p>
         </div>
       </div></template>
     </div></template>
 
     <!-- ===================== الجدول الدراسي ===================== -->
     <template x-if="currentTab === 'timetable'"><div class="space-y-4">
+      <div class="seg">
+        <button :class="ttView === 'grid' ? 'on' : ''" @click="ttView = 'grid'">الجدول</button>
+        <button x-show="can('plan')" :class="ttView === 'plan' ? 'on' : ''" @click="ttView = 'plan'">خطة الحصص</button>
+        <button :class="ttView === 'duty' ? 'on' : ''" @click="ttView = 'duty'; loadDuty()">الإشراف</button>
+        <button x-show="can('plan')" :class="ttView === 'quota' ? 'on' : ''" @click="ttView = 'quota'">النصاب</button>
+      </div>
       <!-- وضع عدد الحصص: الافتراضي (للجميع) والمخصص (للمدير فقط) -->
-      <div x-show="isAdmin" class="card p-3 space-y-2" :class="custom ? 'border-2 border-violet-300' : ''" id="modeCard">
+      <div x-show="isAdmin && ttView !== 'duty'" class="card p-3 space-y-2" :class="custom ? 'border-2 border-violet-300' : ''" id="modeCard">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <p class="font-black text-sm"><i class="fa-solid fa-layer-group text-violet-500 ml-1"></i> عدد الحصص اليومية</p>
+          <button @click="modeOpen = !modeOpen" class="font-black text-sm flex items-center gap-1" data-mode-open><i class="fa-solid fa-layer-group text-violet-500 ml-1"></i> عدد الحصص اليومية <i class="fa-solid text-[10px] text-slate-400" :class="modeOpen ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
           <label class="flex items-center gap-2 text-xs font-black cursor-pointer"><input type="checkbox" :checked="customOn" @change="toggleCustom($event.target.checked); $event.target.checked = customOn" class="w-4 h-4 accent-violet-600" data-custom-toggle> الوضع المخصص</label>
         </div>
         <div x-show="customOn" class="seg" data-mode-seg>
@@ -560,21 +577,15 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button :class="custom ? 'on' : ''" @click="setPlanMode('custom')" data-mode-custom>المخصص (<span x-text="periodsOf(true)"></span> حصص)</button>
         </div>
         <p x-show="custom" class="text-[11px] font-bold text-violet-800 bg-violet-50 p-2 rounded-xl" data-custom-note><i class="fa-solid fa-eye-slash ml-1"></i> أنت تعدّل الوضع المخصص: الخطة والنصاب والجدول هنا منفصلة عن الافتراضي، ولا يراها غيرك. المدرسين والعاملين يرون الوضع الافتراضي.</p>
-        <div class="grid gap-2" :class="custom ? 'grid-cols-2' : 'grid-cols-1'">
+        <div x-show="modeOpen" class="grid gap-2" :class="custom ? 'grid-cols-2' : 'grid-cols-1'">
           <button x-show="custom" @click="customClear()" class="btn bg-rose-50 text-rose-700 text-xs" data-custom-clear><i class="fa-solid fa-user-xmark ml-1"></i> تفريغ حسابات المدرسين</button>
           <button @click="openClassPeriods()" class="btn btn-s text-xs" data-class-periods><i class="fa-solid fa-list-ol ml-1"></i> عدد الحصص اليومية للفصل</button>
         </div>
-        <div x-show="customOn" class="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600 pt-1 border-t" data-custom-home>
+        <div x-show="customOn && modeOpen" class="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600 pt-1 border-t" data-custom-home>
           <span>جدول المدرس في الصفحة الرئيسية:</span>
           <div class="seg text-xs"><button :class="!homeCustom ? 'on' : ''" @click="homeCustom && setCustomHome(false)">الوضع الافتراضي</button><button :class="homeCustom ? 'on' : ''" @click="!homeCustom && setCustomHome(true)" data-home-custom>الوضع المخصص</button></div>
           <button x-show="custom" @click="customCopy()" class="mr-auto text-[11px] text-violet-700 underline">نسخ من الافتراضي من جديد</button>
         </div>
-      </div>
-      <div class="seg">
-        <button :class="ttView === 'grid' ? 'on' : ''" @click="ttView = 'grid'">الجدول</button>
-        <button x-show="can('plan')" :class="ttView === 'plan' ? 'on' : ''" @click="ttView = 'plan'">خطة الحصص</button>
-        <button :class="ttView === 'duty' ? 'on' : ''" @click="ttView = 'duty'; loadDuty()">الإشراف</button>
-        <button x-show="can('plan')" :class="ttView === 'quota' ? 'on' : ''" @click="ttView = 'quota'">النصاب</button>
       </div>
 
       <!-- الإشراف اليومي -->
@@ -1497,12 +1508,12 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
     <!-- ===================== الإدارة والإعدادات ===================== -->
     <template x-if="currentTab === 'admin'"><div class="space-y-4">
-      <div x-show="isAdmin || can('data')" class="flex gap-1 overflow-x-auto custom-scrollbar pb-1">
+      <div x-show="isAdmin || can('data')" class="grid grid-cols-3 gap-2" data-adm-nav>
         <template x-for="v in [['classes','الفصول','fa-door-open'],['subjects','المواد','fa-book'],['teachers','المعلمين','fa-chalkboard-user'],['users','المستخدمين','fa-users'],['settings','الإعدادات','fa-sliders']].filter(v => isAdmin || v[0] !== 'users')" :key="v[0]">
-          <button @click="admView = v[0]" class="chip flex items-center gap-1 py-2" :class="admView === v[0] ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid" :class="v[2]"></i><span x-text="v[1]"></span></button>
+          <button @click="admView = v[0]" class="chip flex flex-col items-center justify-center gap-1 py-3 text-xs" :class="admView === v[0] ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid" :class="v[2]"></i><span x-text="v[1]"></span></button>
         </template>
-        <button x-show="isAdmin" @click="openPromotion()" class="chip flex items-center gap-1 py-2" :class="admView === 'yearEnd' ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid fa-graduation-cap"></i><span>نهاية العام</span></button>
-        <button x-show="xlsDefs.length" @click="openXls()" class="chip flex items-center gap-1 py-2 bg-emerald-600 text-white"><i class="fa-solid fa-file-excel"></i><span>استيراد Excel</span></button>
+        <button x-show="isAdmin" @click="openPromotion()" class="chip flex flex-col items-center justify-center gap-1 py-3 text-xs" :class="admView === 'yearEnd' ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid fa-graduation-cap"></i><span>نهاية العام</span></button>
+        <button x-show="xlsDefs.length" @click="openXls()" class="chip flex flex-col items-center justify-center gap-1 py-3 text-xs bg-emerald-600 text-white"><i class="fa-solid fa-file-excel"></i><span>استيراد Excel</span></button>
       </div>
 
       <!-- ترحيل آخر العام -->
@@ -1702,110 +1713,122 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
       <!-- الإعدادات -->
       <div x-show="admView === 'settings' || (!isAdmin && !can('data'))" class="space-y-3">
-        <div x-show="isAdmin" class="card p-4 space-y-3">
-          <p class="font-black text-sm">بيانات المدرسة</p>
-          <div><label class="lbl">اسم المدرسة</label><input type="text" x-model="settingsForm.School_Name" class="inp"></div>
-          <div class="grid grid-cols-2 gap-2">
-            <div><label class="lbl">المحافظة</label><input type="text" x-model="settingsForm.Governorate" placeholder="مثال: القاهرة" class="inp"></div>
-            <div><label class="lbl">الإدارة التعليمية</label><input type="text" x-model="settingsForm.Edu_Admin" placeholder="مثال: شرق مدينة نصر" class="inp"></div>
+        <div x-show="isAdmin" class="card p-0 overflow-hidden" data-sec="school">
+          <button @click="setSec = setSec === 'school' ? '' : 'school'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="school"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-indigo-50 text-indigo-600"><i class="fa-solid fa-school"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">بيانات المدرسة</span><span class="block text-[10px] font-bold text-slate-400 truncate">الاسم والمرحلة وأيام الدراسة والحصص والترمات</span></span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'school' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
+          <div x-show="setSec === 'school'" class="px-4 pb-4 space-y-3">
+            <div><label class="lbl">اسم المدرسة</label><input type="text" x-model="settingsForm.School_Name" class="inp"></div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="lbl">المحافظة</label><input type="text" x-model="settingsForm.Governorate" placeholder="مثال: القاهرة" class="inp"></div>
+              <div><label class="lbl">الإدارة التعليمية</label><input type="text" x-model="settingsForm.Edu_Admin" placeholder="مثال: شرق مدينة نصر" class="inp"></div>
+            </div>
+            <div><label class="lbl">اسم مدير المدرسة</label><input type="text" x-model="settingsForm.Principal_Name" class="inp"></div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="lbl">التبعية</label><input type="text" x-model="settingsForm.Affiliation" placeholder="رسمى" list="affList" class="inp"><datalist id="affList"><option value="رسمى"></option><option value="رسمى لغات"></option><option value="خاص"></option><option value="أزهرى"></option></datalist></div>
+              <div><label class="lbl">المرحلة</label><input type="text" x-model="settingsForm.Stage" placeholder="ابتدائى" list="stageList" class="inp"><datalist id="stageList"><option value="رياض أطفال"></option><option value="ابتدائى"></option><option value="إعدادى"></option><option value="ثانوى"></option></datalist></div>
+            </div>
+            <p class="text-[10px] font-bold text-slate-400">تظهر تلقائياً في رأس كل المطبوعات (الشهادات، الكشوف، الجداول، التقارير) وتوقيع المدير.</p>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="lbl">الهاتف</label><input type="tel" x-model="settingsForm.School_Phone" class="inp"></div>
+              <div><label class="lbl">العام الدراسي</label><input type="text" x-model="settingsForm.Academic_Year" placeholder="2026/2027" class="inp"></div>
+            </div>
+            <div>
+              <label class="lbl">أيام الدراسة</label>
+              <div class="flex flex-wrap gap-1">
+                <template x-for="d in ALL_DAYS" :key="d">
+                  <button @click="toggleDay(d)" class="chip" :class="settingsForm.days.indexOf(d) >= 0 ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'" x-text="d"></button>
+                </template>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="lbl">عدد الحصص في اليوم</label><input type="number" min="1" max="12" x-model="settingsForm.Periods_Per_Day" class="inp"></div>
+              <div><label class="lbl">تنبيه الغياب بعد (يوم/شهر)</label><input type="number" min="1" x-model="settingsForm.Absence_Alert" class="inp"></div>
+            </div>
+            <div><label class="lbl">مواعيد الحصص (اختياري، مفصولة بفاصلة)</label><input type="text" x-model="settingsForm.Period_Times" placeholder="8:00, 8:45, 9:30, ..." class="inp text-xs" dir="ltr"></div>
+            <div><label class="lbl">الفترات / الترمات (مفصولة بفاصلة)</label><input type="text" x-model="settingsForm.Terms" class="inp"></div>
+            <div><label class="lbl">الترم الحالي</label><select x-model="settingsForm.Current_Term" class="inp"><template x-for="t in String(settingsForm.Terms || '').split(/[,،]/).map(x => x.trim()).filter(Boolean)" :key="t"><option :value="t" :selected="settingsForm.Current_Term === t" x-text="t"></option></template></select>
+              <p class="text-[10px] font-bold text-slate-400 mt-1">يُختار تلقائياً في رصد الدرجات والشهادات والامتحان الجديد، وفي الاستيراد لو خانة الترم فاضية.</p></div>
+            <label class="flex items-center gap-2 text-sm font-bold p-3 rounded-2xl bg-slate-50" id="setShowSection"><input type="checkbox" x-model="settingsForm.Show_Section" class="w-5 h-5"> إظهار خانة «الشعبة» في الفصول <span class="text-[10px] text-slate-400 font-bold">(اختيارية — الصف ثم الفصول فقط بدونها)</span></label>
+            <div>
+              <label class="lbl">نظام المصروفات</label>
+              <select x-model="settingsForm.Fees_Mode" class="inp">
+                <option value="gov">مدرسة حكومية: سدد / لم يسدد / معفي (مع السبب)</option>
+                <option value="private">مدرسة خاصة: بنود رسوم ودفعات وإيصالات ومصروفات</option>
+              </select>
+            </div>
+            <button @click="saveSettings()" class="w-full btn btn-p">حفظ الإعدادات</button>
           </div>
-          <div><label class="lbl">اسم مدير المدرسة</label><input type="text" x-model="settingsForm.Principal_Name" class="inp"></div>
-          <div class="grid grid-cols-2 gap-2">
-            <div><label class="lbl">التبعية</label><input type="text" x-model="settingsForm.Affiliation" placeholder="رسمى" list="affList" class="inp"><datalist id="affList"><option value="رسمى"></option><option value="رسمى لغات"></option><option value="خاص"></option><option value="أزهرى"></option></datalist></div>
-            <div><label class="lbl">المرحلة</label><input type="text" x-model="settingsForm.Stage" placeholder="ابتدائى" list="stageList" class="inp"><datalist id="stageList"><option value="رياض أطفال"></option><option value="ابتدائى"></option><option value="إعدادى"></option><option value="ثانوى"></option></datalist></div>
+        </div>
+
+        <div x-show="isAdmin" class="card p-0 overflow-hidden" data-sec="eval">
+          <button @click="setSec = setSec === 'eval' ? '' : 'eval'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="eval"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-indigo-50 text-indigo-600"><i class="fa-solid fa-scale-balanced"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">الإنذارات والتقييم والمعلمين</span><span class="block text-[10px] font-bold text-slate-400 truncate">حدود الإنذارات وأوزان الدرجات والنصاب والإشراف</span></span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'eval' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
+          <div x-show="setSec === 'eval'" class="px-4 pb-4 space-y-3">
+            <div><label class="lbl">حدود إنذارات الغياب (أيام الغياب للإنذار الأول، الثاني، الأخير)</label><input type="text" x-model="settingsForm.Warn_Levels" placeholder="5, 10, 15" class="inp" dir="ltr"></div>
+            <div>
+              <label class="lbl">أوزان أعمال السنة (% من درجة المادة — اتركها فارغة للجمع العادي)</label>
+              <div class="grid grid-cols-3 gap-2">
+                <template x-for="c in EXAM_CATEGORIES" :key="c">
+                  <div><p class="text-[10px] font-black text-slate-500" x-text="c"></p><input type="number" min="0" max="100" class="inp inp-sm" :value="settingsForm.weights[c] || ''" @input="settingsForm.weights = Object.assign({}, settingsForm.weights, { [c]: $event.target.value })"></div>
+                </template>
+              </div>
+              <p class="text-[10px] font-bold text-slate-400 mt-1" x-text="'المجموع: ' + EXAM_CATEGORIES.reduce((n, c) => n + (Number(settingsForm.weights[c]) || 0), 0) + '% (يُعاد توزيعه تلقائياً على الأنواع الموجودة فعلاً لكل مادة)'"></p>
+            </div>
+            <div class="rounded-2xl bg-indigo-50 p-2 space-y-1" data-quota-priority>
+              <div class="flex items-center gap-2"><p class="text-xs font-black text-indigo-900 flex-1">الأولوية عند توزيع الحصص</p>
+                <div class="seg text-xs"><button :class="!quotaFirst && 'on'" :disabled="!can('plan', 'e')" @click="setQuotaPriority('plan')">الخطة</button><button :class="quotaFirst && 'on'" :disabled="!can('plan', 'e')" @click="setQuotaPriority('quota')">النصاب</button></div></div>
+              <p class="text-[10px] font-bold text-indigo-700" x-text="quotaFirst ? 'النصاب أولاً: لا يُسند لمعلم أكثر من نصابه، والحصص الزائدة تبقى «بدون معلم» حتى تحددها.' : 'الخطة أولاً: تكتمل حصص كل فصل، مع اختيار من عنده مكان في نصابه أولاً وتنبيه عند التجاوز.'"></p>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="lbl">النصاب الافتراضي (حصة/أسبوع)</label><input type="number" min="0" x-model="settingsForm.Default_Quota" placeholder="مثال: 24" class="inp"></div>
+              <div><label class="lbl">أماكن الإشراف</label><input type="text" x-model="settingsForm.Duty_Places" class="inp text-xs"></div>
+            </div>
+            <button @click="saveSettings()" class="w-full btn btn-p">حفظ الإعدادات</button>
           </div>
-          <p class="text-[10px] font-bold text-slate-400">تظهر تلقائياً في رأس كل المطبوعات (الشهادات، الكشوف، الجداول، التقارير) وتوقيع المدير.</p>
-          <div class="grid grid-cols-2 gap-2">
-            <div><label class="lbl">الهاتف</label><input type="tel" x-model="settingsForm.School_Phone" class="inp"></div>
-            <div><label class="lbl">العام الدراسي</label><input type="text" x-model="settingsForm.Academic_Year" placeholder="2026/2027" class="inp"></div>
+        </div>
+
+        <div x-show="isAdmin" class="card p-0 overflow-hidden" data-sec="backup">
+          <button @click="setSec = setSec === 'backup' ? '' : 'backup'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="backup"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-indigo-50 text-indigo-600"><i class="fa-solid fa-shield-halved"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">النسخة الاحتياطية</span><span class="block text-[10px] font-bold text-slate-400 truncate">تنزيل ملف Excel بكل البيانات</span></span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'backup' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
+          <div x-show="setSec === 'backup'" class="px-4 pb-4 space-y-2">
+            <p class="text-[11px] font-bold text-slate-500">ملف Excel بكل بيانات المدرسة، يمكن استيراده لاحقاً لاسترجاع البيانات. يذكّرك التطبيق كل أسبوع.</p>
+            <p class="text-[11px] font-bold text-slate-600" x-text="backupText"></p>
+            <button @click="doBackup()" class="w-full btn btn-s"><i class="fa-solid fa-download ml-1"></i> تنزيل نسخة احتياطية الآن</button>
           </div>
-          <div>
-            <label class="lbl">أيام الدراسة</label>
-            <div class="flex flex-wrap gap-1">
-              <template x-for="d in ALL_DAYS" :key="d">
-                <button @click="toggleDay(d)" class="chip" :class="settingsForm.days.indexOf(d) >= 0 ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'" x-text="d"></button>
+        </div>
+
+        <div x-show="isAdmin" class="card p-0 overflow-hidden border border-rose-200" data-sec="wipe">
+          <button @click="setSec = setSec === 'wipe' ? '' : 'wipe'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="wipe"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-rose-50 text-rose-600"><i class="fa-solid fa-trash-can"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm text-rose-700">حذف البيانات</span><span class="block text-[10px] font-bold text-slate-400 truncate">لبدء عام جديد أو تفريغ بيانات تجريبية</span></span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'wipe' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
+          <div x-show="setSec === 'wipe'" class="px-4 pb-4 space-y-2">
+            <p class="text-[11px] font-bold text-slate-500">لبدء عام جديد أو تفريغ بيانات تجريبية. يُطلب تنزيل نسخة احتياطية كاملة أولاً ثم كتابة كود تأكيد. الإعدادات وحسابات المستخدمين لا تُحذف.</p>
+            <button @click="openWipe()" class="w-full btn bg-rose-600 text-white"><i class="fa-solid fa-trash-can ml-1"></i> حذف البيانات…</button>
+          </div>
+        </div>
+
+        <div class="card p-0 overflow-hidden" data-sec="password">
+          <button @click="setSec = setSec === 'password' ? '' : 'password'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="password"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-indigo-50 text-indigo-600"><i class="fa-solid fa-key"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">تغيير كلمة المرور</span><span class="block text-[10px] font-bold text-slate-400 truncate">كلمة مرور حسابك</span></span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'password' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
+          <div x-show="setSec === 'password'" class="px-4 pb-4 space-y-2">
+            <input type="password" x-model="pwForm.oldPassword" placeholder="كلمة المرور الحالية" class="inp inp-sm">
+            <input type="password" x-model="pwForm.newPassword" placeholder="كلمة المرور الجديدة" class="inp inp-sm">
+            <button @click="changePassword()" class="w-full btn btn-s">تغيير</button>
+          </div>
+        </div>
+        <div class="card p-0 overflow-hidden" data-sec="sync">
+          <button @click="setSec = setSec === 'sync' ? '' : 'sync'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="sync"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-indigo-50 text-indigo-600"><i class="fa-solid fa-cloud"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">الاتصال بالخادم</span><span class="block text-[10px] font-bold text-slate-400 truncate">إعدادات الاتصال وطريقة جلب التحديثات</span></span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'sync' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
+          <div x-show="setSec === 'sync'" class="px-4 pb-4 space-y-2">
+            <p class="text-[11px] text-slate-500 font-bold break-all" dir="ltr" x-text="connLabel"></p>
+            <button @click="openApiModal()" class="w-full btn btn-s"><i class="fa-solid fa-link ml-1"></i> إعدادات الاتصال</button>
+            <p class="text-[11px] text-slate-500 font-bold pt-2 border-t">جلب التحديثات من الأجهزة الأخرى</p>
+            <div class="grid grid-cols-3 gap-1">
+              <template x-for="o in SYNC_MODES" :key="o.v">
+                <button @click="setSyncMode(o.v)" class="py-2 rounded-xl text-[11px] font-black" :class="syncMode === o.v ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'" x-text="o.name"></button>
               </template>
             </div>
+            <p class="text-[10px] text-slate-400 font-bold">الحفظ يُرسل فوراً دائماً. هذا الإعداد يحدد متى يجلب الجهاز تعديلات الآخرين؛ ويمكنك دائماً الضغط على زر <i class="fa-solid fa-sync"></i> في الأعلى.</p>
+            <p class="text-[11px] text-slate-500 font-bold" x-text="lastSyncText"></p>
+            <button @click="fetchData(true)" class="w-full btn btn-s"><i class="fa-solid fa-cloud-arrow-down ml-1"></i> إعادة تحميل كل البيانات</button>
+            <p class="text-[10px] text-slate-400 font-bold">التطبيق يحفظ البيانات على الجهاز ويجلب التغييرات فقط. استخدم هذا الزر لو ظهرت بيانات غير مكتملة.</p>
+            <p class="text-[11px] text-slate-500 font-bold pt-2 border-t" x-text="sinceText"></p>
+            <button x-show="since" @click="ensureSince('')" class="w-full btn btn-s"><i class="fa-solid fa-box-archive ml-1"></i> تحميل البيانات الأقدم أيضاً</button>
+            <p class="text-[10px] text-slate-400 font-bold">لتسريع التطبيق يُحمَّل العام الدراسي الحالي فقط. التقارير بتاريخ أقدم تجلب البيانات القديمة تلقائياً.</p>
           </div>
-          <div class="grid grid-cols-2 gap-2">
-            <div><label class="lbl">عدد الحصص في اليوم</label><input type="number" min="1" max="12" x-model="settingsForm.Periods_Per_Day" class="inp"></div>
-            <div><label class="lbl">تنبيه الغياب بعد (يوم/شهر)</label><input type="number" min="1" x-model="settingsForm.Absence_Alert" class="inp"></div>
-          </div>
-          <div><label class="lbl">مواعيد الحصص (اختياري، مفصولة بفاصلة)</label><input type="text" x-model="settingsForm.Period_Times" placeholder="8:00, 8:45, 9:30, ..." class="inp text-xs" dir="ltr"></div>
-          <div><label class="lbl">الفترات / الترمات (مفصولة بفاصلة)</label><input type="text" x-model="settingsForm.Terms" class="inp"></div>
-          <div><label class="lbl">الترم الحالي</label><select x-model="settingsForm.Current_Term" class="inp"><template x-for="t in String(settingsForm.Terms || '').split(/[,،]/).map(x => x.trim()).filter(Boolean)" :key="t"><option :value="t" :selected="settingsForm.Current_Term === t" x-text="t"></option></template></select>
-            <p class="text-[10px] font-bold text-slate-400 mt-1">يُختار تلقائياً في رصد الدرجات والشهادات والامتحان الجديد، وفي الاستيراد لو خانة الترم فاضية.</p></div>
-          <label class="flex items-center gap-2 text-sm font-bold p-3 rounded-2xl bg-slate-50" id="setShowSection"><input type="checkbox" x-model="settingsForm.Show_Section" class="w-5 h-5"> إظهار خانة «الشعبة» في الفصول <span class="text-[10px] text-slate-400 font-bold">(اختيارية — الصف ثم الفصول فقط بدونها)</span></label>
-          <div>
-            <label class="lbl">نظام المصروفات</label>
-            <select x-model="settingsForm.Fees_Mode" class="inp">
-              <option value="gov">مدرسة حكومية: سدد / لم يسدد / معفي (مع السبب)</option>
-              <option value="private">مدرسة خاصة: بنود رسوم ودفعات وإيصالات ومصروفات</option>
-            </select>
-          </div>
-          <button @click="saveSettings()" class="w-full btn btn-p">حفظ الإعدادات</button>
-        </div>
-
-        <div x-show="isAdmin" class="card p-4 space-y-3">
-          <p class="font-black text-sm">الإنذارات والتقييم والمعلمين</p>
-          <div><label class="lbl">حدود إنذارات الغياب (أيام الغياب للإنذار الأول، الثاني، الأخير)</label><input type="text" x-model="settingsForm.Warn_Levels" placeholder="5, 10, 15" class="inp" dir="ltr"></div>
-          <div>
-            <label class="lbl">أوزان أعمال السنة (% من درجة المادة — اتركها فارغة للجمع العادي)</label>
-            <div class="grid grid-cols-3 gap-2">
-              <template x-for="c in EXAM_CATEGORIES" :key="c">
-                <div><p class="text-[10px] font-black text-slate-500" x-text="c"></p><input type="number" min="0" max="100" class="inp inp-sm" :value="settingsForm.weights[c] || ''" @input="settingsForm.weights = Object.assign({}, settingsForm.weights, { [c]: $event.target.value })"></div>
-              </template>
-            </div>
-            <p class="text-[10px] font-bold text-slate-400 mt-1" x-text="'المجموع: ' + EXAM_CATEGORIES.reduce((n, c) => n + (Number(settingsForm.weights[c]) || 0), 0) + '% (يُعاد توزيعه تلقائياً على الأنواع الموجودة فعلاً لكل مادة)'"></p>
-          </div>
-          <div class="rounded-2xl bg-indigo-50 p-2 space-y-1" data-quota-priority>
-            <div class="flex items-center gap-2"><p class="text-xs font-black text-indigo-900 flex-1">الأولوية عند توزيع الحصص</p>
-              <div class="seg text-xs"><button :class="!quotaFirst && 'on'" :disabled="!can('plan', 'e')" @click="setQuotaPriority('plan')">الخطة</button><button :class="quotaFirst && 'on'" :disabled="!can('plan', 'e')" @click="setQuotaPriority('quota')">النصاب</button></div></div>
-            <p class="text-[10px] font-bold text-indigo-700" x-text="quotaFirst ? 'النصاب أولاً: لا يُسند لمعلم أكثر من نصابه، والحصص الزائدة تبقى «بدون معلم» حتى تحددها.' : 'الخطة أولاً: تكتمل حصص كل فصل، مع اختيار من عنده مكان في نصابه أولاً وتنبيه عند التجاوز.'"></p>
-          </div>
-          <div class="grid grid-cols-2 gap-2">
-            <div><label class="lbl">النصاب الافتراضي (حصة/أسبوع)</label><input type="number" min="0" x-model="settingsForm.Default_Quota" placeholder="مثال: 24" class="inp"></div>
-            <div><label class="lbl">أماكن الإشراف</label><input type="text" x-model="settingsForm.Duty_Places" class="inp text-xs"></div>
-          </div>
-          <button @click="saveSettings()" class="w-full btn btn-p">حفظ الإعدادات</button>
-        </div>
-
-        <div x-show="isAdmin" class="card p-4 space-y-2">
-          <p class="font-black text-sm"><i class="fa-solid fa-shield-halved text-amber-500 ml-1"></i> النسخة الاحتياطية</p>
-          <p class="text-[11px] font-bold text-slate-500">ملف Excel بكل بيانات المدرسة، يمكن استيراده لاحقاً لاسترجاع البيانات. يذكّرك التطبيق كل أسبوع.</p>
-          <p class="text-[11px] font-bold text-slate-600" x-text="backupText"></p>
-          <button @click="doBackup()" class="w-full btn btn-s"><i class="fa-solid fa-download ml-1"></i> تنزيل نسخة احتياطية الآن</button>
-        </div>
-
-        <div x-show="isAdmin" class="card p-4 space-y-2 border border-rose-200">
-          <p class="font-black text-sm text-rose-700"><i class="fa-solid fa-trash-can ml-1"></i> حذف البيانات</p>
-          <p class="text-[11px] font-bold text-slate-500">لبدء عام جديد أو تفريغ بيانات تجريبية. يُطلب تنزيل نسخة احتياطية كاملة أولاً ثم كتابة كود تأكيد. الإعدادات وحسابات المستخدمين لا تُحذف.</p>
-          <button @click="openWipe()" class="w-full btn bg-rose-600 text-white"><i class="fa-solid fa-trash-can ml-1"></i> حذف البيانات…</button>
-        </div>
-
-        <div class="card p-4 space-y-2">
-          <p class="font-black text-sm">تغيير كلمة المرور</p>
-          <input type="password" x-model="pwForm.oldPassword" placeholder="كلمة المرور الحالية" class="inp inp-sm">
-          <input type="password" x-model="pwForm.newPassword" placeholder="كلمة المرور الجديدة" class="inp inp-sm">
-          <button @click="changePassword()" class="w-full btn btn-s">تغيير</button>
-        </div>
-        <div class="card p-4 space-y-2">
-          <p class="font-black text-sm">الاتصال بالخادم</p>
-          <p class="text-[11px] text-slate-500 font-bold break-all" dir="ltr" x-text="connLabel"></p>
-          <button @click="openApiModal()" class="w-full btn btn-s"><i class="fa-solid fa-link ml-1"></i> إعدادات الاتصال</button>
-          <p class="text-[11px] text-slate-500 font-bold pt-2 border-t">جلب التحديثات من الأجهزة الأخرى</p>
-          <div class="grid grid-cols-3 gap-1">
-            <template x-for="o in SYNC_MODES" :key="o.v">
-              <button @click="setSyncMode(o.v)" class="py-2 rounded-xl text-[11px] font-black" :class="syncMode === o.v ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'" x-text="o.name"></button>
-            </template>
-          </div>
-          <p class="text-[10px] text-slate-400 font-bold">الحفظ يُرسل فوراً دائماً. هذا الإعداد يحدد متى يجلب الجهاز تعديلات الآخرين؛ ويمكنك دائماً الضغط على زر <i class="fa-solid fa-sync"></i> في الأعلى.</p>
-          <p class="text-[11px] text-slate-500 font-bold" x-text="lastSyncText"></p>
-          <button @click="fetchData(true)" class="w-full btn btn-s"><i class="fa-solid fa-cloud-arrow-down ml-1"></i> إعادة تحميل كل البيانات</button>
-          <p class="text-[10px] text-slate-400 font-bold">التطبيق يحفظ البيانات على الجهاز ويجلب التغييرات فقط. استخدم هذا الزر لو ظهرت بيانات غير مكتملة.</p>
-          <p class="text-[11px] text-slate-500 font-bold pt-2 border-t" x-text="sinceText"></p>
-          <button x-show="since" @click="ensureSince('')" class="w-full btn btn-s"><i class="fa-solid fa-box-archive ml-1"></i> تحميل البيانات الأقدم أيضاً</button>
-          <p class="text-[10px] text-slate-400 font-bold">لتسريع التطبيق يُحمَّل العام الدراسي الحالي فقط. التقارير بتاريخ أقدم تجلب البيانات القديمة تلقائياً.</p>
         </div>
         <div x-show="isAdmin && !data.Classes.length && !data.Teachers.length" class="card p-4">
           <button @click="loadDemo()" class="w-full btn btn-s"><i class="fa-solid fa-flask ml-1"></i> تحميل بيانات تجريبية</button>

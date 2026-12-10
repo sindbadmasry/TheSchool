@@ -297,6 +297,7 @@ function del(url) {
   await step('طريقة المزامنة: يدوي لا يجلب عند الفتح', async () => {
     await tab('الإدارة');
     await page.locator('button.chip', { hasText: 'الإعدادات' }).click();
+    await page.click('[data-sec-head="sync"]');
     await page.locator('button', { hasText: 'يدوي فقط' }).click();
     const before = await app(() => Date.now());
     await page.reload();
@@ -308,6 +309,7 @@ function del(url) {
     await page.waitForFunction(b => document.body._x_dataStack[0].lastSync > b, before, { timeout: 15000 });
     await tab('الإدارة');
     await page.locator('button.chip', { hasText: 'الإعدادات' }).click();
+    await page.click('[data-sec-head="sync"]');
     await page.locator('button', { hasText: 'عند فتح التطبيق' }).click();
     await shot('f04-sync-mode');
   });
@@ -1128,6 +1130,7 @@ function del(url) {
     await page.addStyleTag({ content: '.firebase-emulator-warning{display:none!important}' });
     await tab('الإدارة');
     await page.locator('button.chip', { hasText: 'الإعدادات' }).click();
+    await page.click('[data-sec-head="wipe"]');
     await page.click('button:has-text("حذف البيانات…")');
     await page.check('input[data-wipe="students"]');
     // اختيار الطلاب يفرض حذف سجلاتهم (حضور، درجات، مالية) ولا يمس الفصول
@@ -1618,8 +1621,8 @@ function del(url) {
 
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
     await page.setViewportSize({ width: 360, height: 780 });
-    const states = [['home'], ['students'], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }],
-      ['finance', { finView: 'collect' }], ['finance', { finView: 'plans' }], ['finance', { finView: 'expenses' }], ['grades'], ['admin']];
+    const states = [['home'], ['students'], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }],
+      ['finance', { finView: 'collect' }], ['finance', { finView: 'plans' }], ['finance', { finView: 'expenses' }], ['grades'], ['admin'], ['admin', { admView: 'settings', setSec: 'school' }], ['admin', { admView: 'settings', setSec: 'sync' }]];
     const ctlViews = ['dash', 'exams', 'seats', 'entry', 'result', 'fail', 'certs', 'reports', 'analysis', 'cards'];
     const bad = [];
     const check = async label => {
