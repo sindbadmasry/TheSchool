@@ -115,5 +115,24 @@ assert(S.generate(bad).errors.some(e => e.type === 'classOverload'));
   const ov = S.generate(Object.assign({}, base, { periods: 7, timeLimitMs: 800 }));
   assert(ov.errors.some(e => e.type === 'classOverload' && e.load === 36 && e.slots === 35));
 }
+// أولوية المواد (النجمة): العربي والرياضيات في أول حصص اليوم ولا تسبقهما مادة أخرى في يوم الفصل
+{
+  const G = [['ar', 8], ['ma', 6], ['en', 5], ['sc', 4], ['so', 3], ['re', 3], ['art', 2], ['pe', 2]];
+  const classes = [], teachers = [], assignments = [];
+  for (let k = 0; k < 6; k++) classes.push({ id: 'C' + k, name: 'C' + k });
+  G.forEach(([sb, n]) => { for (let k = 0; k < 6; k++) { const t = sb + '-T' + (sb === 'ar' || sb === 'ma' ? k : Math.floor(k / 3)); if (!teachers.find(x => x.id === t)) teachers.push({ id: t, name: t, unavailable: [] }); assignments.push({ id: 'C' + k + sb, classId: 'C' + k, subjectId: sb, teacherId: t, periods: n, priority: sb === 'ar' || sb === 'ma' }); } });
+  const inp = { days: 5, periods: 7, classes, teachers, assignments, seed: 9, timeLimitMs: 3000, priorityFirst: true };
+  const res = S.generate(inp);
+  check(inp, res);
+  assert.strictEqual(res.unplaced.length, 0, 'priority placed all');
+  const late = rs => { let n = 0; const g = {}; rs.placements.forEach(p => { (g[p.classId + '|' + p.day] = g[p.classId + '|' + p.day] || []).push(p); });
+    Object.values(g).forEach(l => { const pr = l.filter(p => p.subjectId === 'ar' || p.subjectId === 'ma').map(p => p.period), other = l.filter(p => !(p.subjectId === 'ar' || p.subjectId === 'ma')).map(p => p.period);
+      pr.forEach(p => { n += other.filter(o => o < p).length; if (p >= pr.length) n++; }); }); return n; };
+  assert.strictEqual(late(res), 0, 'priority subjects first in every class day');
+  assert.strictEqual(res.stats.priorityLate, 0);
+  const off = S.generate(Object.assign({}, inp, { priorityFirst: false }));
+  console.log(`OK  priority first: late=${late(res)} (without option: ${late(off)}), classGaps=${res.stats.classGaps}, teacherGaps=${res.stats.teacherGaps}, ${res.stats.ms}ms`);
+  assert(late(off) > 0, 'option changes the result');
+}
 console.log(failed ? `${failed} failed` : 'all scheduler tests passed');
 process.exit(failed ? 1 : 0);

@@ -798,6 +798,19 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <i class="fa-solid fa-chevron-left"></i>
           </button>
         </div>
+        <div class="card p-3 space-y-2" :class="priorityOn && 'border-2 border-amber-300'" id="priorityCard">
+          <div class="flex items-center justify-between gap-2">
+            <p class="font-black text-sm"><i class="fa-solid fa-star text-amber-400 ml-1"></i> أولوية التوزيع من الحصة الأولى</p>
+            <label class="flex items-center gap-2 text-xs font-black cursor-pointer"><input type="checkbox" :checked="priorityOn" :disabled="!isAdmin" @change="setPriorityOn($event.target.checked)" class="w-5 h-5 accent-amber-500" data-priority-toggle> تفعيل</label>
+          </div>
+          <p class="text-[11px] font-bold text-slate-500">المواد المميزة بنجمة ★ تُوزَّع في أول حصص اليوم لكل فصل، ولا تأتي قبلها أي مادة أخرى. اضغط على المادة لإضافة النجمة أو إزالتها، ثم أعد توليد الجدول.</p>
+          <div x-show="priorityOn" class="flex flex-wrap gap-1.5" data-priority-subs>
+            <template x-for="s in subjects" :key="s.ID">
+              <button @click="isAdmin && togglePriority(s.ID)" :disabled="!isAdmin" class="chip border flex items-center gap-1" :class="isPriority(s.ID) ? 'bg-amber-100 border-amber-300 text-amber-900' : 'bg-white text-slate-500'" :data-priority-sub="s.ID"><i class="fa-star" :class="isPriority(s.ID) ? 'fa-solid text-amber-500' : 'fa-regular'"></i><span x-text="s.Name"></span></button>
+            </template>
+          </div>
+          <p x-show="priorityOn && !prioritySubs.length" class="text-[11px] font-black text-amber-700">اختر مادة واحدة على الأقل بالنجمة.</p>
+        </div>
         <div class="card p-4 space-y-3">
           <div class="flex gap-2">
             <select x-model="asgClass" class="inp flex-1"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
@@ -817,7 +830,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <div class="card p-3 flex items-center gap-3" :class="isVacant(a) && 'border-2 border-amber-300 bg-amber-50/60'" :data-vacant="isVacant(a) ? 1 : null">
               <span class="w-3 h-10 rounded-full" :style="'background:' + subjectColor(a.Subject_ID)"></span>
               <div class="flex-1">
-                <p class="font-black text-sm" x-text="subjectName(a.Subject_ID)"></p>
+                <p class="font-black text-sm"><span x-text="subjectName(a.Subject_ID)"></span><i x-show="priorityOn && isPriority(a.Subject_ID)" class="fa-solid fa-star text-amber-400 text-xs mr-1" title="أولوية من الحصة الأولى"></i></p>
                 <p x-show="!isVacant(a)" class="text-[11px] text-slate-500 font-bold" x-text="teacherName(a.Teacher_ID) + (num(a.Max_Per_Day) ? ' — حد يومي ' + a.Max_Per_Day : '')"></p>
                 <p x-show="isVacant(a)" class="text-[11px] text-amber-800 font-black"><i class="fa-solid fa-triangle-exclamation ml-1"></i>يحتاج مدرس لإكمال النصاب</p>
               </div>
@@ -1627,7 +1640,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <template x-for="s in subjects" :key="s.ID">
           <div class="card p-3 flex items-center gap-3">
             <span class="w-4 h-10 rounded-full" :style="'background:' + subjectColor(s.ID)"></span>
-            <p class="flex-1 font-black text-sm" x-text="s.Name"></p>
+            <p class="flex-1 font-black text-sm"><span x-text="s.Name"></span><i x-show="priorityOn && isPriority(s.ID)" class="fa-solid fa-star text-amber-400 text-xs mr-1" title="أولوية من الحصة الأولى"></i></p>
             <span class="chip bg-slate-100 text-slate-600" x-text="data.Assignments.filter(a => a.Subject_ID === s.ID).length + ' فصل'"></span>
             <button x-show="can('data', 'e')" @click="openSubjectModal(s)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
             <button x-show="can('data', 'd')" @click="deleteSubject(s)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
@@ -2197,6 +2210,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <p>✓ لا يدرّس المعلم فصلين في نفس الوقت، ويحترم أوقات عدم تواجده وحده اليومي.</p>
         <p>✓ توزيع المادة على أيام الأسبوع، وحصص المادة في نفس اليوم متتالية دائماً (فترة) وليست متفرقة.</p>
         <p>✓ عدم ترك حصص فراغ في منتصف يوم الطالب، وتقليل فراغات المعلمين.</p>
+        <p x-show="priorityOn && prioritySubs.length" class="text-amber-700" data-gen-priority>★ المواد ذات الأولوية (<span x-text="prioritySubs.map(id => subjectName(id)).join('، ')"></span>) في أول حصص اليوم قبل باقي المواد.</p>
       </div>
       <button @click="runGenerate()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black"><i class="fa-solid fa-play ml-1"></i> <span x-text="genModal.result ? 'توليد مرة أخرى' : 'ابدأ التوليد'"></span></button>
 
@@ -2206,6 +2220,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <p x-text="'تم توزيع ' + genModal.result.stats.placed + ' من ' + genModal.result.stats.total + ' حصة'"></p>
             <p class="text-[11px] font-bold" x-text="'فراغات الطلاب: ' + genModal.result.stats.classGaps + ' — مادة متفرقة في يوم: ' + genModal.result.stats.splits + ' — ' + 'تكرار مادة في يوم: ' + genModal.result.stats.repeats + ' — فراغات المعلمين: ' + genModal.result.stats.teacherGaps + ' — ' + (genModal.result.stats.ms / 1000).toFixed(1) + ' ث'"></p>
           </div>
+          <p x-show="priorityOn && prioritySubs.length && genModal.result.stats.priorityLate" class="text-xs font-bold text-amber-800 bg-amber-50 p-2 rounded-xl" data-gen-priority-late x-text="'★ تعذّر وضع بعض مواد الأولوية في أول اليوم (' + genModal.result.stats.priorityLate + ' مرة) بسبب تعارض المعلمين أو أوقات عدم تواجدهم. جرّب «بحث أعمق» أو وزّع حصص مادة الأولوية على أكثر من معلم.'"></p>
+          <p x-show="priorityOn && prioritySubs.length && !genModal.result.stats.priorityLate" class="text-xs font-bold text-emerald-800 bg-emerald-50 p-2 rounded-xl" data-gen-priority-ok>★ كل مواد الأولوية في أول حصص اليوم ✓</p>
           <p x-show="genModal.result.lockedDropped" class="text-xs font-bold text-amber-800 bg-amber-50 p-2 rounded-xl" x-text="genModal.result.lockedDropped + ' حصة مثبتة لم تعد صالحة (بندها حُذف أو قلّت حصصه أو خارج الأيام/الحصص) فلم تُحفظ'"></p>
           <template x-for="(e, i) in genModal.result.errors" :key="i"><p class="text-xs font-bold text-rose-700 bg-rose-50 p-2 rounded-xl" x-text="genErrorText(e)"></p></template>
           <div x-show="genModal.result.unplaced.length" class="text-xs font-bold bg-slate-50 rounded-2xl p-3">

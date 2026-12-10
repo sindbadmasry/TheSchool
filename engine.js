@@ -143,7 +143,7 @@ function allowed_(action, data, user) {
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
 const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name',
   'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section', 'Default_Plan', 'Quota_Priority',
-  'Class_Periods', 'Custom_Home'];
+  'Class_Periods', 'Custom_Home', 'Priority_First', 'Priority_Subjects'];
 /**
  * الوضع المخصص: نفس العمليات (الخطة، الجدول، النصاب، عدد الحصص) تعمل على نسخة منفصلة عند إرسال _mode = 'custom' (للمدير فقط).
  * الجداول البديلة، وحقل النصاب البديل، ومفاتيح الإعدادات البديلة (Periods_Per_Day_X ...).
@@ -1871,6 +1871,13 @@ function saveSettings_(data) {
       v = Object.keys(out).length ? JSON.stringify(out) : '';
     }
     if (k === 'Quota_Priority') v = v === 'quota' ? 'quota' : 'plan';
+    // أولوية التوزيع من الحصة الأولى: تفعيل + مواد النجمة (معرّفات مواد موجودة)
+    if (k === 'Priority_First') v = v === true || v === '1' || v === 1 ? '1' : '';
+    if (k === 'Priority_Subjects') {
+      const ids = {}; readSheet_('Subjects').forEach(x => { ids[String(x.ID)] = 1; });
+      const arr = (Array.isArray(v) ? v : parseJson_(v, [])).map(String).filter((x, i, a) => ids[x] && a.indexOf(x) === i);
+      v = arr.length ? JSON.stringify(arr) : '';
+    }
     if (k === 'Default_Quota') { const n = Math.floor(num_(v)); if (n < 0 || n > 60) throw new Error('النصاب يجب أن يكون من 0 إلى 60'); v = n ? String(n) : ''; }
     if (k === 'Class_Periods') {
       // عدد حصص كل فصل في اليوم (لو أقل من العام): {classId: n}

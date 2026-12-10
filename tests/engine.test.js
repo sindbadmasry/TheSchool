@@ -929,4 +929,14 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   // الخطة المخصصة لا تتغير
   assert(!db.Assignments_X.some(r => k(r) === k(a2)));
 }
+// أولوية التوزيع من الحصة الأولى: تفعيل + مواد النجمة (معرّفات موجودة فقط، بدون تكرار)
+{
+  const ids = db.Subjects.slice(0, 2).map(x => String(x.ID));
+  ok(A('saveSettings', { values: { Priority_First: '1', Priority_Subjects: JSON.stringify([ids[0], 'zzz', ids[0], ids[1]]) } }));
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Priority_First').Value, '1');
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Priority_Subjects').Value, JSON.stringify(ids));
+  ok(A('saveSettings', { values: { Priority_First: false, Priority_Subjects: [] } }));
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Priority_First').Value, '');
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Priority_Subjects').Value, '');
+}
 console.log('all engine tests passed');

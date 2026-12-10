@@ -1257,6 +1257,19 @@ function schoolTools() {
       // الخطة الحالية فيها معلمون فوق النصاب: نعرض إلزامها بالنصاب فوراً
       if (ok && v === 'quota' && (this.overQuota.length || this.ttOverQuota.length)) this.enforceQuota();
     },
+    /* ---- أولوية التوزيع من الحصة الأولى (مواد النجمة) ---- */
+    get priorityOn() { return this.setting('Priority_First', '') === '1'; },
+    get prioritySubs() { try { const a = JSON.parse(this.setting('Priority_Subjects', '[]')); return Array.isArray(a) ? a.map(String) : []; } catch (e) { return []; } },
+    isPriority(id) { return this.prioritySubs.indexOf(String(id)) >= 0; },
+    async setPriorityOn(on) {
+      if (!!on === this.priorityOn) return;
+      await this.run('saveSettings', { values: { Priority_First: on ? '1' : '' } }, on ? 'تم تفعيل أولوية المواد ★ — أعد توليد الجدول' : 'تم إيقاف أولوية المواد');
+    },
+    async togglePriority(id) {
+      const l = this.prioritySubs.filter(x => this.subjectById(x)), i = l.indexOf(String(id));
+      if (i >= 0) l.splice(i, 1); else l.push(String(id));
+      await this.run('saveSettings', { values: { Priority_Subjects: JSON.stringify(l) } }, (i >= 0 ? 'أُزيلت النجمة: ' : 'أولوية من الحصة الأولى ★: ') + this.subjectName(id));
+    },
     /** المعلمون فوق نصابهم الآن */
     get overQuota() { return this.quotaRows.filter(r => r.q && r.diff > 0); },
     /** المعلمون الذين خاناتهم في الجدول المحفوظ أكثر من نصابهم (مثلاً خانات قديمة لم يُعد توليدها) */

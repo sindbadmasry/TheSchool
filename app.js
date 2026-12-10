@@ -1449,8 +1449,9 @@ function schoolApp() {
             classes: this.data.Classes.map(c => ({ id: String(c.ID), name: c.Name, periods: this.classPeriods(c.ID) })),
             teachers: this.data.Teachers.map(t => ({ id: String(t.ID), name: t.Name, maxPerDay: this.num(t.Max_Per_Day), unavailable: t._unav || [] })),
             // حصص «يحتاج مدرس» لا تدخل التوزيع: تبقى خاناتها فارغة
-            assignments: this.planA.filter(a => !this.isVacant(a)).map(a => ({ id: String(a.ID), classId: String(a.Class_ID), teacherId: String(a.Teacher_ID), subjectId: String(a.Subject_ID), periods: this.num(a.Periods), maxPerDay: this.num(a.Max_Per_Day), label: this.subjectName(a.Subject_ID) })),
+            assignments: this.planA.filter(a => !this.isVacant(a)).map(a => ({ id: String(a.ID), classId: String(a.Class_ID), teacherId: String(a.Teacher_ID), subjectId: String(a.Subject_ID), periods: this.num(a.Periods), maxPerDay: this.num(a.Max_Per_Day), label: this.subjectName(a.Subject_ID), priority: this.isPriority(a.Subject_ID) })),
             locked: keep.filter(e => !this.cellIssues(e).some(k => TT_FIX_[k])).map(e => ({ classId: e.classId, day: e.day, period: e.period, assignmentId: e.assignmentId })),
+            priorityFirst: this.priorityOn && this.prioritySubs.length > 0,
             seed: Math.floor(Math.random() * 1e9),
             timeLimitMs: this.genModal.thorough ? 15000 : 4000
           };

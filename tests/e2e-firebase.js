@@ -1623,9 +1623,49 @@ function del(url) {
     assert(!(await app(() => document.body._x_dataStack[0].customOn)), 'disabled');
   });
 
+  await step('أولوية التوزيع من الحصة الأولى: نجمة على المادة وتفعيل من الخطة والتوليد يضعها أول اليوم', async () => {
+    await D(() => { const a = document.body._x_dataStack[0]; a.currentTab = 'timetable'; a.ttView = 'plan'; if (a.ttDirty) a.loadTT(); });
+    await page.waitForSelector('#priorityCard', { state: 'visible' });
+    await page.check('[data-priority-toggle]');
+    await idle();
+    await page.waitForSelector('[data-priority-subs]', { state: 'visible' });
+    // أكثر مادتين حصصاً في الخطة
+    const subs = await app(() => { const a = document.body._x_dataStack[0], n = {}; a.planA.forEach(r => { n[r.Subject_ID] = (n[r.Subject_ID] || 0) + Number(r.Periods); });
+      return Object.keys(n).sort((x, y) => n[y] - n[x]).slice(0, 2); });
+    for (const id of subs) { await page.click(`[data-priority-sub="${id}"]`); await idle(); }
+    const st = await app(() => { const a = document.body._x_dataStack[0]; return { on: a.priorityOn, subs: a.prioritySubs, stars: document.querySelectorAll('#priorityCard .fa-solid.fa-star.text-amber-500').length }; });
+    assert(st.on && st.subs.length === 2 && subs.every(x => st.subs.includes(x)) && st.stars === 2, JSON.stringify(st));
+    await shot('f57-priority-plan');
+    await D(() => { document.body._x_dataStack[0].ttView = 'grid'; });
+    await page.click('button:has-text("توليد تلقائي")');
+    await page.waitForSelector('[data-gen-priority]', { state: 'visible' });
+    await page.click('button:has-text("ابدأ التوليد")');
+    await page.waitForFunction(() => !!document.body._x_dataStack[0].genModal.result, null, { timeout: 30000 });
+    // نفس المقياس على الجدول المحفوظ (اتولد بدون أولوية) وعلى الجدول الجديد
+    const g = await app(ids => { const a = document.body._x_dataStack[0];
+      const measure = rows => { const by = {}; let late = 0, firstOk = 0, days = 0;
+        rows.forEach(e => { (by[e.classId + '|' + e.day] = by[e.classId + '|' + e.day] || []).push(e); });
+        Object.values(by).forEach(l => { const pr = l.filter(e => ids.includes(String(e.subjectId))); if (!pr.length) return; days++;
+          pr.forEach(e => { for (let p = 0; p < e.period; p++) { const x = l.find(y => y.period === p); if (!x || !ids.includes(String(x.subjectId))) late++; } });
+          if (pr.some(e => e.period === 0)) firstOk++; });
+        return { late, firstOk, days }; };
+      const saved = measure(a.data.Timetable.map(r => ({ classId: r.Class_ID, day: Number(r.Day), period: Number(r.Period), subjectId: r.Subject_ID })));
+      return Object.assign(measure(a.tt), { before: saved.late, beforeFirst: saved.firstOk, stat: a.genModal.result.stats.priorityLate, un: a.genModal.result.unplaced.length, conf: a.ttConflicts });
+    }, subs);
+    console.log('   أولوية: ' + JSON.stringify(g));
+    assert(g.late === g.stat && g.conf === 0 && g.late * 3 < g.before && g.firstOk > g.beforeFirst, JSON.stringify(g));
+    await page.waitForSelector('[data-gen-priority-late], [data-gen-priority-ok]', { state: 'visible' });
+    await shot('f58-priority-gen');
+    await page.locator('.fixed:visible button:has(.fa-xmark)').first().click();
+    await D(() => { const a = document.body._x_dataStack[0]; a.genModal.show = false; a.loadTT(); a.ttView = 'plan'; });
+    await page.uncheck('[data-priority-toggle]');
+    await idle();
+    assert(!(await app(() => document.body._x_dataStack[0].priorityOn)), 'priority off');
+  });
+
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
     await page.setViewportSize({ width: 360, height: 780 });
-    const states = [['home'], ['students'], ['students', { stuOut: true }], ['admin', { admView: 'users', userAddOpen: true }], ['admin', { admView: 'classes', distOpen: true }], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }],
+    const states = [['home'], ['students'], ['students', { stuOut: true }], ['admin', { admView: 'users', userAddOpen: true }], ['admin', { admView: 'classes', distOpen: true }], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }], ['timetable', { ttView: 'plan', modeOpen: true }],
       ['finance', { finView: 'collect' }], ['finance', { finView: 'plans' }], ['finance', { finView: 'expenses' }], ['grades'], ['admin'], ['admin', { admView: 'settings', setSec: 'school' }], ['admin', { admView: 'settings', setSec: 'sync' }]];
     const ctlViews = ['dash', 'exams', 'seats', 'entry', 'result', 'fail', 'certs', 'reports', 'analysis', 'cards'];
     const bad = [];

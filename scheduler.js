@@ -13,6 +13,9 @@
  *  - الحد الأقصى لحصص المادة في اليوم (تلقائي = ceil(حصص الأسبوع / عدد الأيام)).
  *  - الحد الأقصى لحصص المعلم في اليوم (اختياري).
  *  - الحصص المثبتة (المقفولة) لا تتحرك.
+ *
+ * أولوية المواد (priorityFirst + assignment.priority): مواد «النجمة» تأتي في أول حصص اليوم للفصل،
+ * ولا تسبقها مادة عادية أو خانة فارغة (تكلفة عالية جداً يحاول التوليد جعلها صفراً).
  */
 (function (root) {
   'use strict';
@@ -22,6 +25,7 @@
   const W_TEACHER_GAP = 2;  // فراغ في يوم المعلم بين أول وآخر حصة
   const W_SPLIT = 12;       // نفس المادة مرتين في اليوم لكن غير متتاليتين (مثلاً الحصة 1 والحصة 5)
   const W_SINGLE = 3;       // وضع «الفترة»: حصة منفردة لمادة يمكن جعلها فترة (حصتان متتاليتان)
+  const W_PRIORITY = 40;    // حصة مادة لها أولوية تسبقها حصة عادية أو خانة فارغة في يوم الفصل (لكل حصة سابقة)
 
   function rng(seed) {
     let a = (seed >>> 0) || 1;
@@ -70,7 +74,7 @@
       const gk = c + '|' + a.subjectId;
       const g = groupIdx[gk] === undefined ? (groupIdx[gk] = G++) : groupIdx[gk];
       groupTotal[g] = (groupTotal[g] || 0) + n; groupClass[g] = c;
-      assignments.push({ id: a.id, c, t, g, subjectId: a.subjectId, n, maxPerDay, label: a.label || a.subjectId });
+      assignments.push({ id: a.id, c, t, g, subjectId: a.subjectId, n, maxPerDay, label: a.label || a.subjectId, priority: !!(input.priorityFirst && a.priority) });
       classes[c].load += n; teachers[t].load += n;
     });
 
@@ -113,6 +117,8 @@
     });
     const U = unitA.length;
     const unitC = unitA.map(ai => assignments[ai].c), unitT = unitA.map(ai => assignments[ai].t), unitG = unitA.map(ai => assignments[ai].g);
+    const unitPr = new Uint8Array(U); for (let u = 0; u < U; u++) unitPr[u] = assignments[unitA[u]].priority ? 1 : 0;
+    const anyPr = unitPr.some(x => x);
 
     let best = null;
     let attempt = 0;
@@ -200,7 +206,7 @@
       const difficulty = new Float64Array(U);
       for (let u = 0; u < U; u++) {
         const t = teachers[unitT[u]], a = assignments[unitA[u]];
-        difficulty[u] = t.load / Math.max(1, t.availCount) * 10 + a.n / a.maxPerDay / D + classes[unitC[u]].load / classes[unitC[u]].slots + rand() * 0.5;
+        difficulty[u] = t.load / Math.max(1, t.availCount) * 10 + a.n / a.maxPerDay / D + classes[unitC[u]].load / classes[unitC[u]].slots + rand() * 0.5 + (unitPr[u] ? 100 : 0);
       }
       const queue = [];
       for (let u = 0; u < U; u++) if (!locked[u] && st.unitSlot[u] < 0 && !unitLocked[u]) queue.push(u);
@@ -256,6 +262,7 @@
             let cost = 0;
             for (let k = 0; k < conf.length; k++) cost += 10 + ejected[conf[k]] * 2;
             cost += sameDayCost(st, u, s, conf) + (s % P) * 0.15 + rand() * 0.5;
+            if (anyPr) cost += priorityPlaceCost(st, u, s, conf);
             if (cost < bestCost) { bestCost = cost; bestS = s; bestConf = conf.slice(); }
           }
         }
@@ -288,12 +295,34 @@
       if (!adj) return W_SPLIT + n * 3;
       return pairs ? (n === 1 ? -4 : (n - 1) * W_SPREAD) : n * W_SPREAD / 2;
     }
+    /** أولوية المواد عند الإنشاء: مادة النجمة تفضّل أول اليوم، والعادية تتجنب أن تسبق مادة نجمة */
+    function priorityPlaceCost(st, u, s, conf) {
+      const c = unitC[u], d = (s / P) | 0, p0 = s % P;
+      let n = 0;
+      for (let p = 0; p < P; p++) {
+        if (p === p0) continue;
+        const x = st.classOcc[c * S + d * P + p];
+        if (x < 0 || conf.indexOf(x) >= 0) continue;
+        if (unitPr[u] ? (p < p0 && !unitPr[x]) : (p > p0 && unitPr[x])) n++;
+      }
+      return n * W_PRIORITY / 2 + (unitPr[u] ? p0 * 2 : 0);
+    }
+    /** عدد مرات سبق حصة عادية أو خانة فارغة لحصة مادة لها أولوية في يوم الفصل */
+    function priorityLate(st, c, d) {
+      let before = 0, late = 0;
+      for (let p = 0; p < P; p++) {
+        const x = st.classOcc[c * S + d * P + p];
+        if (x >= 0 && unitPr[x]) late += before;
+        else before++;
+      }
+      return late;
+    }
     function classDayCost(st, c, d) {
       let last = -1;
       for (let p = P - 1; p >= 0; p--) if (st.classOcc[c * S + d * P + p] >= 0) { last = p; break; }
       let gaps = 0;
       for (let p = 0; p < last; p++) if (st.classOcc[c * S + d * P + p] < 0) gaps++;
-      return gaps * W_CLASS_GAP;
+      return gaps * W_CLASS_GAP + (anyPr ? priorityLate(st, c, d) * W_PRIORITY : 0);
     }
     function teacherDayCost(st, t, d) {
       let first = -1, last = -1, n = 0;
@@ -318,13 +347,13 @@
       return x.rep * W_SPREAD + x.split * W_SPLIT + x.single * W_SINGLE;
     }
     function fullScore(st) {
-      let classGaps = 0, teacherGaps = 0, repeats = 0, splits = 0, singles = 0;
-      for (let c = 0; c < C; c++) for (let d = 0; d < D; d++) classGaps += classDayCost(st, c, d) / W_CLASS_GAP;
+      let classGaps = 0, teacherGaps = 0, repeats = 0, splits = 0, singles = 0, priorityLateN = 0;
+      for (let c = 0; c < C; c++) for (let d = 0; d < D; d++) { const pl = anyPr ? priorityLate(st, c, d) : 0; priorityLateN += pl; classGaps += (classDayCost(st, c, d) - pl * W_PRIORITY) / W_CLASS_GAP; }
       for (let t = 0; t < T; t++) for (let d = 0; d < D; d++) teacherGaps += teacherDayCost(st, t, d) / W_TEACHER_GAP;
       for (let g = 0; g < G; g++) for (let d = 0; d < D; d++) { const x = dayParts(st, g, d); repeats += x.rep; splits += x.split ? 1 : 0; singles += x.single; }
-      let score = classGaps * W_CLASS_GAP + teacherGaps * W_TEACHER_GAP;
+      let score = classGaps * W_CLASS_GAP + teacherGaps * W_TEACHER_GAP + priorityLateN * W_PRIORITY;
       for (let g = 0; g < G; g++) for (let d = 0; d < D; d++) score += assignDayCost(st, g, d);
-      return { classGaps, teacherGaps, repeats, splits, singles, pairs, score };
+      return { classGaps, teacherGaps, repeats, splits, singles, pairs, priorityLate: priorityLateN, score };
     }
 
     /* ---------------- المرحلة 2: التحسين ---------------- */
