@@ -2149,6 +2149,12 @@ function ctlExams_(year, session, subjectId) {
   const pre = ['CTX', ctlYearKey_(year), session, subjectId, ''].join('_');
   return readSheet_('Exams').filter(x => String(x.ID).indexOf(pre) === 0);
 }
+/** الصف الدراسي لكل فصل ولكل طالب (المادة الواحدة قد تختلف نهايتها من صف لآخر) */
+function ctlGrades_() {
+  const cls = {}; readSheet_('Classes').forEach(c => { cls[String(c.ID)] = clean_(c.Grade); });
+  const st = {}; readSheet_('Students').forEach(x => { st[String(x.ID)] = x.Class_ID && cls[String(x.Class_ID)] !== undefined ? cls[String(x.Class_ID)] : clean_(x.Grade); });
+  return { cls, st };
+}
 
 /** إعداد الكنترول: المواد والدرجات، أرقام الجلوس واللجان، الاعتماد */
 function saveControl_(data, user) {
@@ -2164,7 +2170,7 @@ function saveControl_(data, user) {
     const list = parseJson_(data.Subjects, []);
     if (!Array.isArray(list)) throw new Error('المواد غير صحيحة');
     const known = {}; readSheet_('Subjects').forEach(sb => { known[String(sb.ID)] = sb.Name; });
-    const seen = {};
+    const seen = {}, G = ctlGrades_();
     const out = list.map(x => {
       const id = clean_(x.id);
       if (!known[id]) throw new Error('مادة غير موجودة');
@@ -2173,12 +2179,12 @@ function saveControl_(data, user) {
       const max = num_(x.max), pass = num_(x.pass);
       if (!(max > 0) || max > 1000) throw new Error('النهاية العظمى لمادة "' + known[id] + '" غير صحيحة');
       if (pass < 0 || pass > max) throw new Error('النهاية الصغرى لمادة "' + known[id] + '" يجب أن تكون بين 0 و ' + max);
-      // لا تقل النهاية العظمى عن درجات مرصودة
-      ctlExams_(a.year, a.session, id).forEach(ex => {
+      // لا تقل النهاية العظمى عن درجات مرصودة لطلاب هذا الصف (ودرجات الدور الثاني تتبع مواد آخر العام)
+      [a.session].concat(a.session === 'final' ? ['second'] : []).forEach(ss => ctlExams_(a.year, ss, id).forEach(ex => {
         const sc = parseJson_(ex.Scores, {});
-        if (Object.keys(sc).some(k => sc[k] !== 'غ' && num_(sc[k]) > max)) throw new Error('توجد درجات في "' + known[id] + '" أكبر من ' + max);
-        updateRow_('Exams', ex._row, { Max_Score: max, Pass_Score: pass });
-      });
+        if (Object.keys(sc).some(k => G.st[k] === a.grade && sc[k] !== 'غ' && num_(sc[k]) > max)) throw new Error('توجد درجات في "' + known[id] + '"' + (ss === 'second' ? ' (الدور الثاني)' : '') + ' أكبر من ' + max);
+        if (G.cls[String(ex.Class_ID)] === a.grade) updateRow_('Exams', ex._row, { Max_Score: max, Pass_Score: pass });
+      }));
       return { id, max, pass, total: x.total === 0 || x.total === false || x.total === '0' ? 0 : 1, date: clean_(x.date).slice(0, 10), time: clean_(x.time).slice(0, 40) };
     });
     obj.Subjects = JSON.stringify(out);
@@ -2211,11 +2217,14 @@ function saveControl_(data, user) {
 function saveControlScores_(data, user) {
   const a = ctlArgs_(data);
   const row = findById_('Control', a.id);
-  if (!row) throw new Error('أعد مواد ' + CTL_SESSIONS_[a.session] + ' لـ ' + a.grade + ' أولاً');
-  if (clean_(row.Locked)) throw new Error('النتيجة معتمدة — لا يمكن تعديل الدرجات');
-  const subs = {}; parseJson_(row.Subjects, []).forEach(x => { subs[x.id] = x; });
+  // الدور الثاني: مواده ونهاياتها من إعداد آخر العام
+  const cfgRow = a.session === 'second' ? findById_('Control', ctlId_(a.year, 'final', a.grade)) : row;
+  if (!cfgRow) throw new Error('أعد مواد ' + CTL_SESSIONS_[a.session === 'second' ? 'final' : a.session] + ' لـ ' + a.grade + ' أولاً');
+  if (row && clean_(row.Locked)) throw new Error('النتيجة معتمدة — لا يمكن تعديل الدرجات');
+  const subs = {}; parseJson_(cfgRow.Subjects, []).forEach(x => { subs[x.id] = x; });
   const input = parseJson_(data.Scores, {});
   const students = {}; readSheet_('Students').forEach(st => { students[String(st.ID)] = st; });
+  const G = ctlGrades_();
   const now = new Date();
   let count = 0;
   Object.keys(input).forEach(subId => {
@@ -2248,7 +2257,8 @@ function saveControlScores_(data, user) {
     Object.keys(byId).forEach(id => {
       const e = byId[id];
       if (!e.changed) return;
-      if (e.row) updateRow_('Exams', e.row._row, { Scores: JSON.stringify(e.scores), Max_Score: cfg.max, Pass_Score: cfg.pass, User: user.username });
+      // صف فصل في صف دراسي آخر (طالب اتنقل): تُحذف درجته فقط وتبقى نهايات ذلك الصف
+      if (e.row) updateRow_('Exams', e.row._row, Object.assign({ Scores: JSON.stringify(e.scores), User: user.username }, G.cls[String(e.row.Class_ID)] === a.grade ? { Max_Score: cfg.max, Pass_Score: cfg.pass } : {}));
       else appendObj_('Exams', { ID: id, Name: CTL_SESSIONS_[a.session], Term: ctlTerm_(a.session), Class_ID: e.classId, Subject_ID: subId, Date: dateKey_(now),
         Max_Score: cfg.max, Pass_Score: cfg.pass, Scores: JSON.stringify(e.scores), User: user.username, Created_At: now, Category: 'امتحان' });
     });

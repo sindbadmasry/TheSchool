@@ -33,6 +33,10 @@ const CTL_REPORTS = [
   { k: 'comSummary', icon: 'fa-door-open', t: 'بيان توزيع اللجان', d: 'كل لجنة: النوع والمكان وأرقام الجلوس من/إلى والعدد' },
   { k: 'timetable', icon: 'fa-calendar-days', t: 'جدول الامتحانات', d: 'المواد بالتاريخ والوقت والنهاية العظمى والصغرى' }
 ];
+/** أنواع اللجان */
+const CTL_COM_TYPES = ['مشتركة', 'بنين', 'بنات', 'غير محدد النوع'];
+/** أوراق شيت الكنترول الكامل */
+const CTL_BOOK = { info: 'تعليمات', grades: 'الصفوف', subs: 'المواد والدرجات', coms: 'اللجان', meta: 'ctl_meta' };
 const CTL_FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Cairo:wght@400;700;900&display=swap">';
 const AR_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 /** كاش الحسابات خارج حالة Alpine (التبعيات = مراجع المصفوفات) */
@@ -55,6 +59,8 @@ function controlTools() {
     seatF: { start: '', size: 20, committeeStart: '', gender: 'mixed', order: 'name' },
     entry: { key: '', map: {}, base: {} },
     rooms: {},
+    // شيت الكنترول الكامل: ملخص الملف المرفوع للمراجعة قبل الحفظ
+    ctlBook: { show: false, file: '', session: '', year: '', grades: [], errors: [], warnings: [], busy: false, stopped: '' },
 
     /* ================= عام ================= */
     get ctlSessions() { return CTL_SESS; },
@@ -236,19 +242,22 @@ function controlTools() {
     ctlCellText(c) { return !c ? '—' : c.missing ? (c.raw === undefined || c.raw === '' ? '' : c.raw) || '…' : c.absent ? 'غ' : c.score; },
 
     /* ================= 1) المواد والدرجات وجدول الامتحانات ================= */
-    ctlSetupOpen() {
-      const grade = this.cg, session = this.ctl.session === 'second' ? 'final' : this.ctl.session;
+    /** مواد الإعداد: المحفوظة بترتيبها، وإن لم تُعد فالمقترحة (مواد خطة الحصص لفصول الصف، وإلا كل المواد) */
+    ctlSetupList(grade, session) {
       const cfg = this.ctlCfgOf(grade, session);
       const saved = {}; cfg.subjects.forEach((x, i) => { saved[x.id] = Object.assign({ i }, x); });
-      // المواد المقترحة: مواد خطة الحصص لفصول الصف، وإلا كل المواد
       const cls = this.classes.filter(c => c.Grade === grade).map(c => c.ID);
       const taught = new Set(this.data.Assignments.filter(a => cls.includes(a.Class_ID)).map(a => a.Subject_ID));
-      const other = this.ctlCfgOf(grade, session === 'mid' ? 'final' : 'mid').subjects;
-      const list = this.subjects.map(sb => {
+      // الامتحان الآخر لو أُعد: نفس مواده وترتيبه ونهاياته
+      const other = this.ctlCfgOf(grade, session === 'mid' ? 'final' : 'mid').subjects, base = other.length ? new Set(other.map(x => x.id)) : taught;
+      return this.subjects.map(sb => {
         const s = saved[sb.ID], o = other.find(x => x.id === sb.ID);
-        return { id: sb.ID, name: sb.Name, on: s ? true : !cfg.subjects.length && (!taught.size || taught.has(sb.ID)), max: s ? s.max : o ? o.max : 50, pass: s ? s.pass : o ? o.pass : 25, total: s ? s.total : o ? o.total : 1, date: s ? s.date || '' : '', time: s ? s.time || '' : '', i: s ? s.i : 100 };
+        return { id: sb.ID, name: sb.Name, on: s ? true : !cfg.subjects.length && (!base.size || base.has(sb.ID)), max: s ? s.max : o ? o.max : 50, pass: s ? s.pass : o ? o.pass : 25, total: s ? s.total : o ? o.total : 1, date: s ? s.date || '' : '', time: s ? s.time || '' : '', i: s ? s.i : o ? 50 + other.indexOf(o) : 100 };
       }).sort((a, b) => a.i - b.i || (b.on - a.on) || a.name.localeCompare(b.name, 'ar'));
-      this.ctlSetup = { grade, session, list, combine: this.ctlCfgOf(grade, 'final').combine };
+    },
+    ctlSetupOpen() {
+      const grade = this.cg, session = this.ctl.session === 'second' ? 'final' : this.ctl.session;
+      this.ctlSetup = { grade, session, list: this.ctlSetupList(grade, session), combine: this.ctlCfgOf(grade, 'final').combine };
     },
     ctlSetupMove(i, d) { const l = this.ctlSetup.list, j = i + d; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; },
     ctlSetupAll(on) { this.ctlSetup.list.forEach(x => { x.on = on; }); },
@@ -343,10 +352,15 @@ function controlTools() {
       rows.forEach(r => { (g[r.com] = g[r.com] || []).push(r); });
       return Object.keys(g).map(Number).sort((a, b) => a - b).map(no => {
         const list = g[no].sort((a, b) => a.seat - b.seat);
-        const gs = new Set(list.map(r => r.gender));
-        const type = (cfg.com.types || {})[no] || (gs.size === 1 && gs.has('ذكر') ? 'بنين' : gs.size === 1 && gs.has('أنثى') ? 'بنات' : 'مشتركة');
-        return { no, type, room: (cfg.com.rooms || {})[no] || '', list, from: list[0].seat, to: list[list.length - 1].seat };
+        return { no, type: this.ctlComType(cfg, no, list), room: (cfg.com.rooms || {})[no] || '', list, from: list[0].seat, to: list[list.length - 1].seat };
       });
+    },
+    /** نوع اللجنة: المحفوظ، وإلا من نوع طلابها */
+    ctlComType(cfg, no, list) {
+      const t = ((cfg.com || {}).types || {})[no];
+      if (t) return t;
+      const gs = new Set(list.map(r => r.gender));
+      return gs.size === 1 && gs.has('ذكر') ? 'بنين' : gs.size === 1 && gs.has('أنثى') ? 'بنات' : 'مشتركة';
     },
     get ctlSeatPreview() { const p = this.ctlSeatPlan(); return { n: Object.keys(p.seats).length, coms: Object.keys(p.types).length }; },
 
@@ -474,6 +488,511 @@ function controlTools() {
       this.ctl.upload = { file: f.name, filled, unknown, bad, cols };
       if (!cols) this.notify('لم أجد أعمدة المواد في الملف. نزّل شيت الرصد من البرنامج واملأه', 'error');
       else this.notify('تمت تعبئة ' + filled + ' درجة من الملف — راجعها ثم اضغط حفظ' + (bad.length ? ' (' + bad.length + ' غير صحيحة)' : '') + (unknown ? ' — ' + unknown + ' صف لم يُعرف طالبه' : ''), bad.length || unknown ? 'error' : undefined);
+    },
+
+    /* ================= شيت الكنترول الكامل (Excel): كل الصفوف في ملف واحد — تنزيل، ملء، رفع بمراجعة ================= */
+    /** بيانات كل صف للشيت: المواد (المحفوظة أو المقترحة) والطلاب واللجان */
+    ctlBookData(session) {
+      const second = session === 'second';
+      return this.grades.map(g => {
+        const cfg = this.ctlCfgOf(g, session), res = this.ctlResultOf(g, session), saved = this.ctlSubjectsOf(g, session);
+        const suggested = !second && !saved.length;
+        const rows = res.rows.slice().sort((a, b) => (a.seat || 1e9) - (b.seat || 1e9) || String(a.name).localeCompare(String(b.name), 'ar'));
+        let subs = suggested ? this.ctlSetupList(g, session).filter(x => x.on).map(x => ({ id: x.id, name: x.name, max: this.num(x.max), pass: this.num(x.pass), total: x.total ? 1 : 0, date: x.date || '', time: x.time || '' })) : saved;
+        // الدور الثاني: المواد التي يرصد فيها طالب واحد على الأقل
+        if (second) subs = subs.filter(sb => rows.some(r => r.cells[sb.id]));
+        const com = cfg.com || {}, by = {};
+        rows.forEach(r => { if (r.com) (by[r.com] = by[r.com] || []).push(r); });
+        Object.keys(Object.assign({}, com.rooms, com.types)).forEach(no => { if (Number(no) > 0 && !by[no]) by[no] = []; });
+        const committees = Object.keys(by).map(Number).sort((a, b) => a - b).map(no => {
+          const seats = by[no].map(r => r.seat).sort((a, b) => a - b);
+          return { no, type: this.ctlComType(cfg, no, by[no]), room: (com.rooms || {})[no] || '', from: seats[0] || null, to: seats[seats.length - 1] || null, n: seats.length };
+        });
+        return { g, cfg, res, rows, subs, suggested: suggested && subs.length > 0, committees, locked: cfg.locked, combine: this.ctlCfgOf(g, 'final').combine };
+      });
+    },
+    /** تنزيل شيت الكنترول الكامل للامتحان المختار: تعليمات، الصفوف، المواد، اللجان، وورقة رصد لكل صف */
+    async ctlBookExport() {
+      const session = this.ctl.session, second = session === 'second', fin = session === 'final', year = this.ctlYear;
+      const data = this.ctlBookData(session).filter(d => !second || d.rows.length);
+      if (!data.length) return this.notify(second ? 'لا يوجد طلاب دور ثان في نتيجة آخر العام' : 'لا توجد صفوف دراسية', 'error');
+      const ExcelJS = await loadScriptOnce(EXCELJS_URL, 'ExcelJS');
+      const T = CTL_THEME, B = CTL_BOOK, wb = new ExcelJS.Workbook();
+      wb.calcProperties.fullCalcOnLoad = true;
+      const C = c => ({ argb: 'FF' + c }), solid = c => ({ type: 'pattern', pattern: 'solid', fgColor: C(c) });
+      const thin = { style: 'thin', color: C(T.line) }, box = { top: thin, left: thin, bottom: thin, right: thin };
+      const F = o => Object.assign({ name: 'Arial', size: 10 }, o || {});
+      const head = this.ctlSessionName(session) + ' — العام الدراسي ' + year;
+      const sheet = (name, tab, widths) => {
+        const ws = wb.addWorksheet(name, { properties: { tabColor: C(tab) }, views: [{ rightToLeft: true }], pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+        ws.columns = widths.map(width => ({ width }));
+        return ws;
+      };
+      const band = (ws, n, text, font, fill, h) => {
+        const r = ws.addRow([text]); if (n > 1) ws.mergeCells(r.number, 1, r.number, n);
+        const c = r.getCell(1); c.font = F(font); c.alignment = { horizontal: 'center', vertical: 'middle', readingOrder: 'rtl', wrapText: true }; if (fill) c.fill = solid(fill);
+        r.height = h || 22; return r;
+      };
+      const title = (ws, n, text) => { band(ws, n, this.schoolName, { bold: true, size: 14, color: C(T.ink) }); band(ws, n, text, { bold: true, size: 13, color: C('FFFFFF') }, T.head, 26); };
+      const header = (ws, vals) => {
+        const r = ws.addRow(vals); r.height = 30;
+        r.eachCell(c => { c.font = F({ bold: true, color: C('FFFFFF') }); c.fill = solid(T.ink); c.alignment = { horizontal: 'center', vertical: 'middle', readingOrder: 'rtl', wrapText: true }; c.border = box; });
+        return r;
+      };
+      // الخانات القابلة للتعديل بيضاء، والباقي رمادي فاتح للقراءة فقط
+      const paint = (r, n, edit, i) => {
+        for (let j = 1; j <= n; j++) { const c = r.getCell(j); c.border = box; c.font = F(edit.includes(j) ? {} : { color: C('475569') }); c.alignment = { horizontal: 'center', vertical: 'middle', readingOrder: 'rtl' }; c.fill = solid(edit.includes(j) ? (i % 2 ? T.zebra : 'FFFFFF') : 'F1F5F9'); }
+      };
+      const valid = (ws, range, v) => ws.dataValidations.add(range, Object.assign({ allowBlank: true, showErrorMessage: true, errorTitle: 'قيمة غير صحيحة' }, v));
+      // القوائم المنسدلة من ورقة مخفية (لا حد لطولها)
+      const grades = this.grades, subNames = this.subjects.map(s => s.Name);
+      const ref = (col, n) => "'" + B.meta + "'!$" + col + '$3:$' + col + '$' + (2 + Math.max(1, n));
+      const L = { g: ref('D', grades.length), s: ref('E', subNames.length), yn: ref('F', 2), t: ref('G', CTL_COM_TYPES.length) };
+      const list = (ws, range, f, error) => valid(ws, range, { type: 'list', formulae: [f], error });
+
+      /* التعليمات */
+      const info = sheet(B.info, T.accent, [22, 100]);
+      title(info, 2, 'شيت الكنترول الكامل — ' + head);
+      info.addRow([]);
+      [['الامتحان', this.ctlSessionName(session)], ['العام الدراسي', year], ['تاريخ التنزيل', this.today()], ['الصفوف', data.map(d => d.g).join('، ')]].forEach(kv => {
+        const r = info.addRow(kv);
+        [1, 2].forEach(j => { const c = r.getCell(j); c.border = box; c.alignment = { horizontal: 'right', vertical: 'middle', readingOrder: 'rtl', wrapText: true }; c.font = F(j === 1 ? { bold: true, color: C(T.ink) } : { bold: true }); });
+        r.getCell(1).fill = solid(T.soft);
+      });
+      info.addRow([]);
+      band(info, 2, 'طريقة الاستخدام', { bold: true, size: 12, color: C(T.ink) }, T.soft);
+      [
+        '1) ورقة «' + B.grades + '»: ملخص كل صف' + (fin ? '، وعمود «مجموع الترمين» (نعم / لا): نتيجة آخر العام = درجة نصف العام + آخر العام في كل مادة.' : '.'),
+        second ? '2) مواد الدور الثاني ونهاياتها هي مواد امتحان آخر العام (تُعدّل من شيت آخر العام أو من البرنامج).'
+          : '2) ورقة «' + B.subs + '»: سطر لكل مادة في كل صف: النهاية العظمى والصغرى، وهل تضاف للمجموع، وتاريخ ووقت الامتحان. لإضافة مادة أضف سطراً، ولحذفها احذف سطرها. الصف الذي ليس له أي سطر يبقى كما هو. السطور الصفراء مواد مقترحة لصف لم تُعد مواده بعد.',
+        '3) ورقة «' + B.coms + '»: نوع كل لجنة ومكانها. للجنة جديدة أضف سطراً برقمها وصفها.',
+        '4) ورقة لكل صف: رقم الجلوس ورقم اللجنة لكل طالب، ودرجات المواد. اكتب الدرجة رقماً أو «غ» للغائب.' + (second ? ' الخانات الرمادية مواد نجح فيها الطالب ولا تُرصد.' : '') + (fin ? ' في الصفوف بمجموع الترمين اكتب درجة آخر العام فقط.' : ''),
+        '5) الخانة الفاضية لا تمسح أي بيانات محفوظة (درجة أو رقم جلوس). لمسح درجة امسحها من البرنامج.',
+        '6) لا تغيّر عمود «الكود» ولا أسماء الأوراق. الطالب يُعرف بكوده، وترتيب السطور حر.',
+        '7) بعد الملء: الكنترول ← لوحة الكنترول ← «شيت الكنترول الكامل» ← رفع الشيت. يظهر ملخص التغييرات والأخطاء للمراجعة قبل الحفظ.',
+        '8) الصفوف المعتمدة نتيجتها لا تتعدل إلا بعد إلغاء الاعتماد.'
+      ].forEach(t => { const r = info.addRow([t]); info.mergeCells(r.number, 1, r.number, 2); const c = r.getCell(1); c.alignment = { horizontal: 'right', vertical: 'middle', readingOrder: 'rtl', wrapText: true }; c.font = F({ size: 11 }); r.height = Math.max(22, Math.ceil(t.length / 95) * 18); });
+
+      /* الصفوف */
+      const gn = fin ? 7 : 6, gw = sheet(B.grades, '0EA5E9', [20, 10, 10, 12, 12, 16].concat(fin ? [16] : []));
+      title(gw, gn, 'الصفوف — ' + head);
+      const gh = header(gw, ['الصف الدراسي', 'الطلاب', 'المواد', 'برقم جلوس', 'نسبة الرصد', 'الحالة'].concat(fin ? ['مجموع الترمين'] : []));
+      data.forEach((d, i) => {
+        const st = d.res.stats;
+        const r = gw.addRow([d.g, st.students, d.subs.length, st.seated, d.res.subs.length ? st.entry + '%' : '—', d.locked ? 'معتمدة' : d.suggested ? 'مواد مقترحة' : '—'].concat(fin ? [d.combine ? 'نعم' : 'لا'] : []));
+        paint(r, gn, fin ? [7] : [], i);
+        r.getCell(1).font = F({ bold: true });
+      });
+      if (fin && data.length) list(gw, 'G' + (gh.number + 1) + ':G' + (gh.number + data.length), L.yn, 'اختر نعم أو لا');
+      gw.views = [{ rightToLeft: true, state: 'frozen', ySplit: gh.number }];
+
+      /* المواد والدرجات وجدول الامتحانات */
+      const subRow = {};
+      if (!second) {
+        const sw = sheet(B.subs, '8B5CF6', [18, 24, 13, 13, 13, 15, 14, 36]);
+        title(sw, 8, 'المواد والدرجات وجدول الامتحانات — ' + head);
+        const sh = header(sw, ['الصف الدراسي', 'المادة', 'النهاية العظمى', 'النهاية الصغرى', 'تضاف للمجموع', 'تاريخ الامتحان', 'وقت الامتحان', 'ملاحظة']);
+        let i = 0;
+        data.forEach(d => d.subs.forEach(sb => {
+          const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(sb.date || '');
+          const r = sw.addRow([d.g, sb.name, sb.max, sb.pass, sb.total ? 'نعم' : 'لا', dm ? new Date(Date.UTC(+dm[1], +dm[2] - 1, +dm[3])) : sb.date || null, sb.time || null,
+            d.locked ? 'النتيجة معتمدة' : d.suggested ? 'مقترحة — احذف السطر لو المادة ليست في الامتحان' : null]);
+          paint(r, 8, [1, 2, 3, 4, 5, 6, 7], i++);
+          if (d.suggested) for (let j = 1; j <= 7; j++) r.getCell(j).fill = solid(T.goldBg);
+          r.getCell(2).font = F({ bold: true });
+          r.getCell(6).numFmt = 'yyyy-mm-dd';
+          (subRow[d.g] = subRow[d.g] || {})[sb.id] = r.number;
+        }));
+        const a = sh.number + 1, b = sh.number + i + 300;
+        list(sw, 'A' + a + ':A' + b, L.g, 'اختر صفاً من القائمة');
+        list(sw, 'B' + a + ':B' + b, L.s, 'اختر مادة من القائمة (المادة الجديدة تضاف أولاً من الإدارة ← المواد)');
+        valid(sw, 'C' + a + ':C' + b, { type: 'decimal', operator: 'between', formulae: [0.01, 1000], error: 'النهاية العظمى رقم من 1 إلى 1000' });
+        valid(sw, 'D' + a + ':D' + b, { type: 'custom', formulae: ['AND(ISNUMBER(D' + a + '),D' + a + '>=0,D' + a + '<=C' + a + ')'], error: 'النهاية الصغرى من 0 إلى النهاية العظمى' });
+        list(sw, 'E' + a + ':E' + b, L.yn, 'اختر نعم أو لا');
+        sw.views = [{ rightToLeft: true, state: 'frozen', ySplit: sh.number }];
+      }
+
+      /* اللجان */
+      const cw = sheet(B.coms, 'F59E0B', [12, 18, 18, 30, 12, 12, 10]);
+      title(cw, 7, 'اللجان وأماكنها — ' + head);
+      const ch = header(cw, ['رقم اللجنة', 'الصف الدراسي', 'النوع', 'المكان', 'من رقم', 'إلى رقم', 'العدد']);
+      let ci = 0;
+      data.forEach(d => d.committees.forEach(c => { const r = cw.addRow([c.no, d.g, c.type, c.room || null, c.from, c.to, c.n]); paint(r, 7, [3, 4], ci++); r.getCell(1).font = F({ bold: true }); }));
+      {
+        const a = ch.number + 1, b = ch.number + ci + 200;
+        valid(cw, 'A' + a + ':A' + b, { type: 'whole', operator: 'greaterThanOrEqual', formulae: [1], error: 'رقم اللجنة رقم صحيح من 1' });
+        list(cw, 'B' + a + ':B' + b, L.g, 'اختر صفاً من القائمة');
+        list(cw, 'C' + a + ':C' + b, L.t, 'اختر النوع من القائمة');
+      }
+      cw.views = [{ rightToLeft: true, state: 'frozen', ySplit: ch.number }];
+
+      /* ورقة رصد لكل صف */
+      const used = new Set(Object.values(B)), sheetOf = {}, sc = this.ctlScoresOf(session);
+      data.forEach(d => {
+        let nm = d.g.replace(/[\\/?*[\]:]/g, '-').replace(/^'+|'+$/g, '').slice(0, 31) || 'صف';
+        for (let k = 2; used.has(nm); k++) nm = d.g.slice(0, 26) + ' (' + k + ')';
+        used.add(nm); sheetOf[d.g] = nm;
+        const subs = d.subs, n = 5 + subs.length;
+        const ws = sheet(nm, d.locked ? T.pass : T.accent, [11, 10, 10, 30, 12].concat(subs.map(sb => Math.max(9, String(sb.name).length + 4))));
+        title(ws, n, d.g + ' — ' + head + (d.locked ? ' (معتمدة — لا تُعدّل)' : ''));
+        band(ws, n, 'اكتب الدرجة رقماً أو «غ» للغائب • الخانة الفاضية لا تمسح درجة محفوظة • لا تغيّر عمود الكود' + (second ? ' • الخانات الرمادية لا تُرصد' : ''), { size: 10, color: C('475569') }, T.soft);
+        header(ws, ['رقم الجلوس', 'رقم اللجنة', 'الكود', 'اسم الطالب', 'الفصل'].concat(subs.map(sb => sb.name)));
+        // النهاية العظمى والصغرى مربوطة بورقة المواد: تعديلها هناك يغيّر التحقق هنا
+        const lim = (label, key, col) => {
+          const r = ws.addRow([label]); ws.mergeCells(r.number, 1, r.number, 5);
+          subs.forEach((sb, j) => { const at = (subRow[d.g] || {})[sb.id]; r.getCell(6 + j).value = at ? { formula: "'" + B.subs + "'!$" + col + '$' + at, result: sb[key] } : sb[key]; });
+          for (let j = 1; j <= n; j++) { const c = r.getCell(j); c.font = F({ bold: true, color: C(T.head) }); c.fill = solid(T.soft); c.border = box; c.alignment = { horizontal: 'center', vertical: 'middle', readingOrder: 'rtl' }; }
+          return r;
+        };
+        const maxR = lim('النهاية العظمى', 'max', 'C'), passR = lim('النهاية الصغرى', 'pass', 'D');
+        const top = passR.number + 1, last = top + d.rows.length - 1;
+        // الدور الثاني: الطالب يُرصد في مواد رسوبه فقط
+        const can = (row, sb) => !second || !!row.cells[sb.id];
+        d.rows.forEach((row, i) => {
+          const vals = subs.map(sb => { if (!can(row, sb)) return null; const v = (sc[sb.id] || {})[row.id]; return v === undefined || v === '' ? null : v === 'غ' ? 'غ' : Number(v); });
+          const r = ws.addRow([row.seat || null, row.com || null, String(row.code || ''), row.name, row.className].concat(vals));
+          paint(r, n, [1, 2].concat(subs.map((sb, j) => 6 + j)), i);
+          r.getCell(4).alignment = { horizontal: 'right', vertical: 'middle', readingOrder: 'rtl' };
+          r.getCell(4).font = F({ bold: true });
+          subs.forEach((sb, j) => { if (!can(row, sb)) r.getCell(6 + j).fill = solid('CBD5E1'); });
+        });
+        if (d.rows.length) {
+          valid(ws, 'A' + top + ':A' + last, { type: 'whole', operator: 'greaterThanOrEqual', formulae: [1], error: 'رقم الجلوس رقم صحيح من 1' });
+          valid(ws, 'B' + top + ':B' + last, { type: 'whole', operator: 'greaterThanOrEqual', formulae: [1], error: 'رقم اللجنة رقم صحيح من 1' });
+          subs.forEach((sb, j) => {
+            const col = ws.getColumn(6 + j).letter;
+            // كل مدى متصل (يُرصد / لا يُرصد) له تحقق واحد معادلته نسبية لأول خانة فيه
+            for (let s = 0; s < d.rows.length;) {
+              const ok = can(d.rows[s], sb); let e = s;
+              while (e + 1 < d.rows.length && can(d.rows[e + 1], sb) === ok) e++;
+              const c0 = col + (top + s), rng = c0 + ':' + col + (top + e);
+              valid(ws, rng, ok ? { type: 'custom', formulae: ['OR(' + c0 + '="غ",' + c0 + '="غائب",AND(ISNUMBER(' + c0 + '),' + c0 + '>=0,' + c0 + '<=' + col + '$' + maxR.number + '))'], errorTitle: 'درجة غير صحيحة', error: 'اكتب رقماً من 0 إلى النهاية العظمى أو «غ» للغائب' }
+                : { type: 'custom', formulae: ['LEN(' + c0 + ')=0'], errorTitle: 'لا يُرصد', error: 'الطالب ليس له دور ثان في هذه المادة' });
+              s = e + 1;
+            }
+            // الدرجة الأقل من النهاية الصغرى بالأحمر (ليس مع مجموع الترمين: النجاح على المجموع)
+            if (!(fin && d.combine)) ws.addConditionalFormatting({ ref: col + top + ':' + col + last, rules: [{ type: 'expression', priority: 1, formulae: ['AND(ISNUMBER(' + col + top + '),' + col + top + '<' + col + '$' + passR.number + ')'], style: { font: { color: C(T.fail), bold: true } } }] });
+          });
+        }
+        ws.views = [{ rightToLeft: true, state: 'frozen', ySplit: passR.number, xSplit: 4 }];
+      });
+
+      /* بيانات التعريف (مخفية): العام والامتحان وأوراق الصفوف والقوائم */
+      const mw = wb.addWorksheet(B.meta);
+      mw.state = 'hidden';
+      mw.addRow(['CTLFULL', 1, year, session]);
+      mw.addRow(['الورقة', 'الصف الدراسي', null, 'الصفوف', 'المواد', 'نعم/لا', 'نوع اللجنة']);
+      for (let i = 0, n = Math.max(data.length, grades.length, subNames.length, CTL_COM_TYPES.length); i < n; i++) {
+        mw.addRow([data[i] ? sheetOf[data[i].g] : null, data[i] ? data[i].g : null, null, grades[i] || null, subNames[i] || null, ['نعم', 'لا'][i] || null, CTL_COM_TYPES[i] || null]);
+      }
+      const buf = await wb.xlsx.writeBuffer();
+      this.saveBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), ('شيت الكنترول الكامل - ' + this.ctlSessionName(session) + ' - ' + year).replace(/[\\/:*?"<>|]/g, '-') + '.xlsx');
+      this.notify('تم تنزيل شيت الكنترول الكامل (' + data.length + ' صف)');
+    },
+    /** رفع شيت الكنترول الكامل: يقرأ كل الأوراق ويعرض ملخص التغييرات للمراجعة (لا يحفظ شيئاً) */
+    async ctlBookImport(ev) {
+      const f = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!f) return;
+      let X, wb, plan;
+      try { X = await loadXlsx(); wb = X.read(await f.arrayBuffer(), { type: 'array' }); } catch (e) { return this.notify('تعذر قراءة الملف', 'error'); }
+      try { plan = this.ctlBookPlan(this.ctlBookRead(X, wb)); } catch (e) { return this.notify(e.message || 'تعذر قراءة الملف', 'error'); }
+      this.ctlBook = Object.assign({ show: true, file: f.name, busy: false, stopped: '' }, plan);
+    },
+    /** قراءة أوراق الشيت كما هي (بدون مقارنة بالمحفوظ) */
+    ctlBookRead(X, wb) {
+      const K = headerKey, B = CTL_BOOK;
+      const cell = (r, j) => (j >= 0 && r[j] !== undefined && r[j] !== null ? r[j] : '');
+      const digits = v => String(v === undefined || v === null ? '' : v).trim().replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660));
+      const memo = {}, aoa = n => memo[n] || (memo[n] = X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }));
+      const out = { errors: [], warnings: [], grades: {}, coms: [] };
+      // الخطأ المرتبط بصف يستبعد هذا الصف فقط، والعام يمنع الحفظ كله
+      const err = (m, g) => out.errors.push({ m, g: g || '' }), warn = m => out.warnings.push(m);
+      // بيانات التعريف: العام والامتحان وأوراق الصفوف
+      const metaName = wb.SheetNames.find(n => { const c = wb.Sheets[n] && wb.Sheets[n].A1; return !!c && String(c.v).trim() === 'CTLFULL'; });
+      const meta = metaName ? aoa(metaName) : null;
+      out.year = meta ? String(cell(meta[0], 2)).trim() : this.ctlYear;
+      out.session = meta ? String(cell(meta[0], 3)).trim() : this.ctl.session;
+      if (!CTL_SESS.some(x => x.id === out.session)) throw new Error('الامتحان في الملف غير معروف — نزّل الشيت من البرنامج');
+      if (out.year !== this.ctlYear) throw new Error('الملف للعام الدراسي ' + out.year + ' والعام الحالي ' + this.ctlYear + ' — نزّل شيتاً جديداً');
+      if (!meta) warn('الملف ليس من تنزيل البرنامج — اعتبرته شيت ' + this.ctlSessionName(out.session));
+      const session = out.session;
+      // مطابقة الصف والمادة بالاسم (مع تجاهل الهمزات والمسافات و"ال")
+      const gKey = {}; this.grades.forEach(g => { gKey[nameKey(g)] = g; });
+      const gradeOf = v => {
+        const s = String(v === undefined || v === null ? '' : v).trim();
+        if (!s) return '';
+        if (gKey[nameKey(s)]) return gKey[nameKey(s)];
+        const l = /^\d+$/.test(digits(s)) ? this.grades.filter(g => gradeRank(g) === +digits(s)) : [];
+        return l.length === 1 ? l[0] : null;
+      };
+      const subFns = [x => String(x).trim(), x => K(x), x => subjectKey(String(x).split('(')[0])], subMaps = [{}, {}, {}];
+      this.data.Subjects.forEach(sb => subFns.forEach((fn, i) => { const k = fn(sb.Name); if (k) subMaps[i][k] = subMaps[i][k] && subMaps[i][k] !== sb.ID ? '?' : sb.ID; }));
+      const subOf = v => { const s = String(v === undefined || v === null ? '' : v).trim(); if (!s) return ''; for (let i = 0; i < 3; i++) { const id = subMaps[i][subFns[i](s)]; if (id && id !== '?') return id; } return null; };
+      const num = v => { if (typeof v === 'number') return v; const s = digits(v).replace(/[٫,]/g, '.'); return s === '' ? null : Number(s); };
+      const yes = v => { const s = nameKey(v); return ['نعم', 'ايوه', 'yes', 'y', 'true', '1', '✓', '✔'].includes(s) ? 1 : ['لا', 'no', 'n', 'false', '0', '×', '✗'].includes(s) ? 0 : null; };
+      const iso = (y, m, d) => { const t = new Date(Date.UTC(+y, +m - 1, +d)); return t.getUTCFullYear() === +y && t.getUTCMonth() === +m - 1 && t.getUTCDate() === +d ? t.toISOString().slice(0, 10) : null; };
+      const dateOf = v => {
+        if (v === '' || v === null || v === undefined) return '';
+        if (typeof v === 'number') return v > 0 && v < 2958466 ? new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10) : null;
+        const s = digits(v); let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(s);
+        if (m) return iso(m[1], m[2], m[3]);
+        m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(s);
+        return m ? iso(m[3], m[2], m[1]) : null;
+      };
+      const timeOf = v => { if (typeof v === 'number' && v > 0 && v < 1) { const t = Math.round(v * 1440); return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); } return String(v === undefined || v === null ? '' : v).trim().slice(0, 40); };
+      const sheetOf = name => wb.SheetNames.find(n => K(n) === K(name));
+      const headAt = (a, need) => a.findIndex(r => need.every(t => r.some(v => K(v) === K(t))));
+      const col = (row, names) => row.findIndex(v => names.some(t => K(v) === K(t)));
+      const G = g => out.grades[g] = out.grades[g] || { subs: null, combine: undefined, rows: [], sheet: '' };
+
+      // الصفوف: مجموع الترمين (آخر العام فقط)
+      const gs = session === 'final' && sheetOf(B.grades);
+      if (gs) {
+        const a = aoa(gs), h = headAt(a, ['الصف الدراسي', 'مجموع الترمين']);
+        if (h >= 0) {
+          const cg = col(a[h], ['الصف الدراسي']), cc = col(a[h], ['مجموع الترمين']);
+          for (let i = h + 1; i < a.length; i++) {
+            const gv = String(cell(a[i], cg)).trim(), v = String(cell(a[i], cc)).trim();
+            if (!gv || !v) continue;
+            const g = gradeOf(gv), y = yes(v);
+            if (!g) err(B.grades + ' سطر ' + (i + 1) + ': صف غير معروف «' + gv + '»');
+            else if (y === null) err(B.grades + ' سطر ' + (i + 1) + ': «مجموع الترمين» اكتب نعم أو لا', g);
+            else G(g).combine = !!y;
+          }
+        }
+      }
+      // المواد: سطر لكل مادة في كل صف (الصف الذي ليس له سطور يبقى كما هو)
+      const ss = session !== 'second' && sheetOf(B.subs);
+      if (ss) {
+        const a = aoa(ss), h = headAt(a, ['الصف الدراسي', 'المادة', 'النهاية العظمى']);
+        if (h < 0) err('ورقة «' + ss + '»: لم أجد عناوين الأعمدة (الصف الدراسي، المادة، النهاية العظمى)');
+        else {
+          const r0 = a[h], c = { g: col(r0, ['الصف الدراسي']), s: col(r0, ['المادة']), max: col(r0, ['النهاية العظمى']), pass: col(r0, ['النهاية الصغرى']), total: col(r0, ['تضاف للمجموع']), date: col(r0, ['تاريخ الامتحان']), time: col(r0, ['وقت الامتحان']) };
+          for (let i = h + 1; i < a.length; i++) {
+            const r = a[i], at = B.subs + ' سطر ' + (i + 1) + ': ', gv = String(cell(r, c.g)).trim(), sv = String(cell(r, c.s)).trim();
+            if (!gv && !sv) continue;
+            const g = gradeOf(gv), id = subOf(sv);
+            if (!g) { err(at + (gv ? 'صف غير معروف «' + gv + '»' : 'اكتب الصف الدراسي')); continue; }
+            if (!id) { err(at + (sv ? 'مادة غير موجودة «' + sv + '» — أضفها أولاً من الإدارة ← المواد' : 'اكتب اسم المادة'), g); continue; }
+            const list = G(g).subs = G(g).subs || [];
+            if (list.some(x => x.id === id)) { err(at + 'المادة «' + sv + '» مكررة في ' + g, g); continue; }
+            const max = num(cell(r, c.max)), pass = num(cell(r, c.pass));
+            if (!(max > 0) || max > 1000) { err(at + 'النهاية العظمى لـ «' + sv + '» غير صحيحة', g); continue; }
+            if (pass === null || !(pass >= 0) || pass > max) { err(at + 'النهاية الصغرى لـ «' + sv + '» من 0 إلى ' + max, g); continue; }
+            const tv = String(cell(r, c.total)).trim(), total = tv === '' ? 1 : yes(tv);
+            if (total === null) { err(at + '«تضاف للمجموع» اكتب نعم أو لا', g); continue; }
+            const date = dateOf(cell(r, c.date));
+            if (date === null) { err(at + 'تاريخ غير مفهوم «' + cell(r, c.date) + '» — اكتبه مثل 2027-01-15', g); continue; }
+            list.push({ id, max, pass, total, date, time: timeOf(cell(r, c.time)) });
+          }
+        }
+      }
+      // اللجان: النوع والمكان
+      const cs = sheetOf(B.coms);
+      if (cs) {
+        const a = aoa(cs), h = headAt(a, ['رقم اللجنة']);
+        if (h >= 0) {
+          const r0 = a[h], c = { no: col(r0, ['رقم اللجنة']), g: col(r0, ['الصف الدراسي']), type: col(r0, ['النوع']), room: col(r0, ['المكان']) };
+          for (let i = h + 1; i < a.length; i++) {
+            const r = a[i], nv = digits(cell(r, c.no));
+            if (!nv) continue;
+            const at = B.coms + ' سطر ' + (i + 1) + ': ', no = Number(nv), gv = String(cell(r, c.g)).trim(), g = gradeOf(gv);
+            if (g === null) { err(at + 'صف غير معروف «' + gv + '»'); continue; }
+            if (!Number.isInteger(no) || no < 1) { err(at + 'رقم لجنة غير صحيح «' + nv + '»', g); continue; }
+            const type = c.type >= 0 ? String(cell(r, c.type)).trim() : '';
+            if (type && !CTL_COM_TYPES.includes(type)) { err(at + 'النوع: ' + CTL_COM_TYPES.join(' أو '), g); continue; }
+            out.coms.push({ no, g, type, room: c.room >= 0 ? String(cell(r, c.room)).trim().slice(0, 80) : undefined, at });
+          }
+        }
+      }
+      // أوراق الصفوف: أرقام الجلوس والدرجات
+      const map = {};
+      if (meta) meta.slice(2).forEach(r => {
+        const n = String(cell(r, 0)).trim(), g = String(cell(r, 1)).trim();
+        if (!n || !g) return;
+        if (!this.grades.includes(g)) warn('الصف «' + g + '» غير موجود الآن في البرنامج — تم تجاهل ورقته');
+        else if (wb.Sheets[n]) map[n] = g;
+      });
+      wb.SheetNames.forEach(n => { if (!map[n] && n !== metaName && !Object.values(B).some(x => K(x) === K(n))) { const g = gradeOf(n); if (g) map[n] = g; } });
+      Object.keys(map).forEach(n => {
+        const g = map[n], p = G(g);
+        if (p.sheet) return err('الصف ' + g + ' له أكثر من ورقة («' + p.sheet + '» و«' + n + '»)', g);
+        p.sheet = n;
+        const a = aoa(n), h = a.findIndex(r => r.some(v => K(v) === K('الكود')));
+        if (h < 0) return err('ورقة «' + n + '»: لم أجد عمود «الكود»', g);
+        const r0 = a[h], c = { seat: col(r0, ['رقم الجلوس']), com: col(r0, ['رقم اللجنة']), code: col(r0, ['الكود']), name: col(r0, ['اسم الطالب']) };
+        const fixed = new Set(Object.values(c).concat(col(r0, ['الفصل']))), subC = {};
+        r0.forEach((v, j) => {
+          if (fixed.has(j) || String(v).trim() === '') return;
+          const id = subOf(v);
+          if (!id) return;
+          if (subC[id] !== undefined) err('ورقة «' + n + '»: عمود المادة «' + v + '» مكرر', g);
+          else subC[id] = j;
+        });
+        for (let i = h + 1; i < a.length; i++) {
+          const r = a[i], lbl = String(cell(r, 0)).trim();
+          if (lbl === 'النهاية العظمى' || lbl === 'النهاية الصغرى' || !r.some(v => String(v).trim() !== '')) continue;
+          const vals = {};
+          Object.keys(subC).forEach(id => { const v = cell(r, subC[id]); if (String(v).trim() !== '') vals[id] = v; });
+          p.rows.push({ line: i + 1, code: digits(cell(r, c.code)), name: String(cell(r, c.name)).trim(), seat: digits(cell(r, c.seat)), com: digits(cell(r, c.com)), vals });
+        }
+      });
+      if (!meta && !Object.keys(map).length && !ss && !cs && !gs) throw new Error('الملف ليس شيت الكنترول الكامل — نزّله من البرنامج أولاً');
+      return out;
+    },
+    /** مقارنة الشيت بالمحفوظ: التغييرات لكل صف، والأخطاء التي تمنع الحفظ */
+    ctlBookPlan(inp) {
+      const session = inp.session, second = session === 'second', errors = inp.errors.slice(), warnings = inp.warnings.slice();
+      const err = (m, g) => errors.push({ m, g: g || '' }), warn = m => warnings.push(m);
+      const sc = this.ctlScoresOf(session), name = id => this.subjectName(id);
+      const stById = {}, stGrade = {}, byCode = {};
+      this.data.Students.forEach(s => { stById[s.ID] = s; stGrade[s.ID] = this.studentGrade(s); if (String(s.Code || '').trim()) byCode[nameKey(s.Code)] = s; });
+      const norm = x => [x.id, +x.max, +x.pass, x.total ? 1 : 0, x.date || '', x.time || ''].join('|');
+      // 1) الطلاب: المطابقة بالكود (أو بالاسم لو الكود فاضي) وأرقام الجلوس الجديدة
+      const W = {};
+      this.grades.forEach(g => {
+        const p = inp.grades[g] || { subs: null, rows: [], sheet: '' }, R = this.ctlResultOf(g, session), cur = this.ctlCfgOf(g, session);
+        const w = W[g] = { g, p, R, cur, seats: Object.assign({}, cur.seats), moved: [], vals: [], coms: [] };
+        Object.keys(w.seats).forEach(id => { if (!stById[id]) delete w.seats[id]; });   // طالب محذوف من البرنامج
+        const inR = {}, byNm = {};
+        R.rows.forEach(r => { inR[r.id] = r; (byNm[nameKey(r.name)] = byNm[nameKey(r.name)] || []).push(r); });
+        const seen = {};
+        p.rows.forEach(x => {
+          const at = p.sheet + ' سطر ' + x.line + ': ', s = x.code ? byCode[nameKey(x.code)] : null;
+          let r = s ? inR[s.ID] : null;
+          if (!x.code && x.name) { const l = byNm[nameKey(x.name)]; r = l && l.length === 1 ? l[0] : null; }
+          if (!r) {
+            if (x.seat || x.com || Object.keys(x.vals).length) warn(at + (x.name || x.code) + ' — ' + (!s ? (x.code ? 'كود غير موجود' : 'اسم غير معروف أو مكرر') : stGrade[s.ID] !== g ? 'ليس في ' + g : second ? 'ليس من طلاب الدور الثاني' : 'ليس طالباً حالياً') + ' (تم تجاهل السطر)');
+            return;
+          }
+          if (seen[r.id]) return err(at + r.name + ' مكرر في الورقة', g);
+          seen[r.id] = 1;
+          if (x.seat !== '' || x.com !== '') {
+            const seat = x.seat === '' ? r.seat : Number(x.seat), com = x.com === '' ? r.com : Number(x.com);
+            if (x.seat !== '' && !(Number.isInteger(seat) && seat > 0)) err(at + r.name + ': رقم جلوس غير صحيح «' + x.seat + '»', g);
+            else if (x.com !== '' && !(Number.isInteger(com) && com > 0)) err(at + r.name + ': رقم لجنة غير صحيح «' + x.com + '»', g);
+            else if (!seat || !com) err(at + r.name + ': اكتب رقم الجلوس ورقم اللجنة معاً', g);
+            else if (seat !== r.seat || com !== r.com) { w.seats[r.id] = [seat, com]; w.moved.push(r.id); }
+          }
+          Object.keys(x.vals).forEach(id => w.vals.push({ id, r, v: x.vals[id], at }));
+        });
+        if (w.moved.length) {
+          const used = {};
+          Object.keys(w.seats).forEach(id => { const k = w.seats[id][0]; (used[k] = used[k] || []).push(id); });
+          Object.keys(used).filter(k => used[k].length > 1).forEach(k => err('رقم الجلوس ' + k + ' مكرر (' + used[k].map(id => (stById[id] || { Name: id }).Name).join('، ') + ')', g));
+        }
+      });
+      // رقم جلوس مستخدم في صف آخر لنفس الامتحان (تنبيه)
+      const seatG = {};
+      Object.values(W).forEach(w => Object.values(w.seats).forEach(v => { (seatG[v[0]] = seatG[v[0]] || new Set()).add(w.g); }));
+      Object.values(W).forEach(w => w.moved.forEach(id => { const k = w.seats[id][0]; if (seatG[k].size > 1) warn(w.g + ': رقم الجلوس ' + k + ' مستخدم أيضاً في ' + [...seatG[k]].filter(x => x !== w.g).join('، ')); }));
+      // 2) اللجان: صف اللجنة من عمود الصف، وإلا من أرقام الجلوس
+      inp.coms.forEach(x => {
+        let g = x.g;
+        if (!g) {
+          const l = this.grades.filter(k => Object.values(W[k].seats).some(v => v[1] === x.no));
+          if (l.length !== 1) return err(x.at + (l.length ? 'رقم اللجنة ' + x.no + ' في أكثر من صف — اكتب الصف الدراسي' : 'اكتب الصف الدراسي للجنة ' + x.no));
+          g = l[0];
+        }
+        W[g].coms.push(x);
+      });
+      // 3) لكل صف: المواد، مجموع الترمين، اللجان، الدرجات
+      const out = [];
+      this.grades.forEach(g => {
+        const w = W[g], p = w.p, cur = w.cur, oldSubs = this.ctlSubjectsOf(g, session);
+        const subs = !second && p.subs ? p.subs : null, newSubs = subs || oldSubs;
+        const same = !subs || subs.map(norm).join('~') === oldSubs.map(norm).join('~');
+        const add = subs ? subs.filter(x => !oldSubs.some(o => o.id === x.id)).map(x => name(x.id)) : [];
+        const del = subs ? oldSubs.filter(o => !subs.some(x => x.id === o.id)) : [];
+        const edit = subs ? subs.filter(x => { const o = oldSubs.find(y => y.id === x.id); return o && norm(o) !== norm(x); }).map(x => name(x.id)) : [];
+        del.forEach(o => { const n = Object.keys(sc[o.id] || {}).filter(id => stGrade[id] === g).length; if (n) warn(g + ': حذف مادة «' + o.name + '» — لها ' + n + ' درجة مرصودة لن تظهر في النتيجة'); });
+        const combine = session === 'final' && p.combine !== undefined && p.combine !== this.ctlCfgOf(g, 'final').combine ? p.combine : undefined;
+        // اللجان: المكان (الفاضي يمسحه) والنوع (الفاضي = بدون تغيير)
+        const com = JSON.parse(JSON.stringify(cur.com || {})), rooms = com.rooms = Object.assign({}, com.rooms), types = com.types = Object.assign({}, com.types), seenCom = {};
+        let roomN = 0;
+        w.coms.forEach(x => {
+          if (seenCom[x.no]) return err(x.at + 'اللجنة ' + x.no + ' مكررة لـ ' + g, g);
+          seenCom[x.no] = 1;
+          let ch = false;
+          if (x.room !== undefined && x.room !== (rooms[x.no] || '')) { if (x.room) rooms[x.no] = x.room; else delete rooms[x.no]; ch = true; }
+          if (x.type && x.type !== this.ctlComType(cur, x.no, w.R.rows.filter(r => r.com === x.no))) { types[x.no] = x.type; ch = true; }
+          if (ch) roomN++;
+        });
+        // الدرجات: تُراجع على النهاية العظمى الجديدة، والفاضي لا يغيّر شيئاً
+        const subBy = {}; newSubs.forEach(x => { subBy[x.id] = x; });
+        const scores = {}, ignored = {};
+        let scoreN = 0;
+        w.vals.forEach(({ id, r, v, at }) => {
+          const sb = subBy[id];
+          if (!sb) { ignored[id] = 1; return; }
+          if (second && !r.cells[id]) return err(at + r.name + ' ليس له دور ثان في «' + name(id) + '»', g);
+          let val = String(v).trim();
+          const n = typeof v === 'number' ? v : Number(val.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660)).replace(/[٫,]/g, '.'));
+          if (val === 'غ' || val === 'غائب') val = 'غ';
+          else if (!isNaN(n)) val = Math.round(n * 100) / 100;
+          const old = (sc[id] || {})[r.id];
+          if (old !== undefined && String(old) === String(val)) return;
+          if (val !== 'غ' && (isNaN(n) || n < 0 || n > sb.max)) return err(at + r.name + ' — ' + name(id) + ': «' + String(v).trim() + '» (من 0 إلى ' + sb.max + ' أو غ)', g);
+          (scores[id] = scores[id] || {})[r.id] = val;
+          scoreN++;
+        });
+        Object.keys(ignored).forEach(id => warn((p.sheet || g) + ': عمود «' + name(id) + '» ليس من مواد ' + g + ' — تم تجاهل درجاته'));
+        // لا تقل النهاية العظمى الجديدة عن درجات محفوظة (بعد تعديلات الشيت)
+        if (subs) subs.forEach(x => [session].concat(session === 'final' ? ['second'] : []).forEach(ss => {
+          const sv = this.ctlScoresOf(ss)[x.id] || {};
+          const over = Object.keys(sv).filter(id => {
+            if (stGrade[id] !== g) return false;
+            const v = ss === session && scores[x.id] && scores[x.id][id] !== undefined ? scores[x.id][id] : sv[id];
+            return v !== 'غ' && v !== '' && Number(v) > x.max;
+          }).length;
+          if (over) err('النهاية العظمى الجديدة لـ «' + name(x.id) + '» (' + x.max + ') أقل من ' + over + ' درجة محفوظة' + (ss === 'second' ? ' في الدور الثاني' : '') + ' — عدّل الدرجات في الشيت أو ارفع النهاية', g);
+        }));
+        const changed = !same || combine !== undefined || w.moved.length || roomN || scoreN;
+        // صف لم يُعد ومواده في الشيت هي المقترحة كما نزلت وبدون أي تعديل آخر: لا يُحفظ إلا لو اختاره المستخدم
+        const onlySuggested = !!subs && !oldSubs.length && combine === undefined && !w.moved.length && !roomN && !scoreN
+          && subs.map(norm).join('~') === this.ctlSetupList(g, session).filter(x => x.on).map(x => norm({ id: x.id, max: this.num(x.max), pass: this.num(x.pass), total: x.total, date: x.date, time: x.time })).join('~');
+        if (changed && cur.locked) err('النتيجة معتمدة — ألغِ الاعتماد أولاً لتعديلها', g);
+        const ge = errors.filter(e => e.g === g).map(e => e.m);
+        if (!changed && !ge.length) return;
+        // ترتيب الحفظ: درجات المواد التي قلّت نهايتها أولاً (صحيحة على النهاية القديمة)، ثم الإعداد، ثم باقي الدرجات
+        const lowered = new Set(subs ? subs.filter(x => { const o = oldSubs.find(y => y.id === x.id); return o && x.max < o.max; }).map(x => x.id) : []);
+        const phase1 = {}, phase3 = {};
+        Object.keys(scores).forEach(id => { (lowered.has(id) ? phase1 : phase3)[id] = scores[id]; });
+        const ctl = {};
+        if (!same) ctl.Subjects = subs;
+        if (combine !== undefined) ctl.Combine = combine;
+        if (w.moved.length) ctl.Seats = w.seats;
+        if (roomN) ctl.Committees = com;
+        out.push({ g, add, del: del.map(o => o.name), edit, order: !same && !add.length && !del.length && !edit.length, combine, seats: w.moved.length, rooms: roomN, scores: scoreN, ctl, phase1, phase3,
+          errors: ge, on: !ge.length && !onlySuggested, saved: false, suggested: !!subs && !oldSubs.length, onlySuggested });
+      });
+      // أخطاء لا تخص صفاً بعينه تمنع الحفظ كله
+      return { session, year: inp.year, grades: out, errors: errors.filter(e => !e.g).map(e => e.m), warnings };
+    },
+    /** الصفوف التي ستُحفظ (المختارة بدون أخطاء) */
+    get ctlBookReady() { return this.ctlBook.grades.filter(x => x.on && !x.errors.length && !x.saved); },
+    get ctlBookSum() {
+      const l = this.ctlBook.grades.filter(x => x.on && !x.errors.length);
+      return { grades: l.length, scores: l.reduce((a, x) => a + x.scores, 0), seats: l.reduce((a, x) => a + x.seats, 0), rooms: l.reduce((a, x) => a + x.rooms, 0), errors: this.ctlBook.errors.length + this.ctlBook.grades.reduce((a, x) => a + x.errors.length, 0) };
+    },
+    /** حفظ كل التغييرات صفاً صفاً (يتوقف عند أول خطأ، والصفوف المحفوظة تُعلَّم) */
+    async ctlBookSave() {
+      const B = this.ctlBook, list = this.ctlBookReady;
+      if (B.busy || B.errors.length || !list.length) return;
+      B.busy = true; B.stopped = '';
+      let n = 0;
+      for (const x of list) {
+        const args = { Year: B.year, Session: B.session, Grade: x.g };
+        const ok = (!Object.keys(x.phase1).length || await this.run('saveControlScores', Object.assign({ Scores: x.phase1 }, args)))
+          && (!Object.keys(x.ctl).length || await this.run('saveControl', Object.assign({}, x.ctl, args)))
+          && (!Object.keys(x.phase3).length || await this.run('saveControlScores', Object.assign({ Scores: x.phase3 }, args)));
+        if (!ok) { B.busy = false; B.stopped = x.g; return; }
+        x.saved = true; n++;
+      }
+      B.busy = false; B.show = false;
+      this.ctlSetSession(B.session);
+      this.notify('تم حفظ شيت الكنترول: ' + n + ' صف');
     },
 
     /* ================= 4) الاعتماد ================= */

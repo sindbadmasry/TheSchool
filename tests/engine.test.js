@@ -531,6 +531,29 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   assert.strictEqual(db.Control.find(r => r.Session === 'final').Combine, '1');
   ok(A('saveControlScores', { Session: 'final', Grade: '1', Scores: { [ar]: { [s1]: 70 } } }));
   assert.strictEqual(db.Exams.find(x => x.ID.includes('_final_')).Term, 'الترم الثاني');
+  // الدور الثاني: يرصد بمواد آخر العام ونهاياتها، والاعتماد يمنعه، ولا تقل عظمى آخر العام عن درجاته
+  ok(A('saveControlScores', { Session: 'second', Grade: '1', Scores: { [ar]: { [s1]: 80 } } }));
+  const sx = db.Exams.find(x => x.ID.includes('_second_'));
+  assert.deepStrictEqual([sx.Max_Score, sx.Term, JSON.parse(sx.Scores)[s1]], [100, 'الترم الثاني', 80]);
+  fail(A('saveControlScores', { Session: 'second', Grade: '1', Scores: { [ar]: { [s1]: 101 } } }), /غير صحيحة/);
+  fail(A('saveControlScores', { Session: 'second', Grade: '1', Scores: { [rel]: { [s1]: 5 } } }), /ليست ضمن/);
+  fail(A('saveControl', { Session: 'final', Grade: '1', Subjects: [{ id: ar, max: 75, pass: 40 }] }), /الدور الثاني/);
+  ok(A('saveControl', { Session: 'second', Grade: '1', Locked: true }));
+  fail(A('saveControlScores', { Session: 'second', Grade: '1', Scores: { [ar]: { [s1]: 90 } } }), /معتمدة/);
+  ok(A('saveControl', { Session: 'second', Grade: '1', Locked: false }));
+  fail(A('saveControlScores', { Session: 'second', Grade: '2', Scores: { [ar]: { [s1]: 1 } } }), /آخر العام.*أولاً/);
+  // نفس المادة بنهاية مختلفة في صف آخر: إعداد صف لا يلمس درجات ونهايات الصف الآخر (على نسخة لا تؤثر على باقي الاختبارات)
+  const snap = db;
+  ok(A('saveClass', { Name: '2/1', Grade: '2' }));
+  ok(A('saveStudent', { Name: 'ج', Class_ID: db.Classes.find(c => c.Name === '2/1').ID }));
+  const s3 = db.Students.find(x => x.Name === 'ج').ID;
+  ok(A('saveControl', { Session: 'final', Grade: '2', Subjects: [{ id: ar, max: 200, pass: 100 }] }));
+  ok(A('saveControlScores', { Session: 'final', Grade: '2', Scores: { [ar]: { [s3]: 190 } } }));
+  ok(A('saveControl', { Session: 'final', Grade: '1', Subjects: [{ id: ar, max: 80, pass: 40 }] }));
+  const g2Ex = db.Exams.find(x => x.ID.includes('_final_') && JSON.parse(x.Scores)[s3] !== undefined);
+  assert.deepStrictEqual([g2Ex.Max_Score, g2Ex.Pass_Score], [200, 100]);
+  assert(db.Exams.filter(x => x.ID.includes('_final_') && x !== g2Ex).every(x => x.Max_Score === 80), 'grade 1 rows updated');
+  db = snap;
   fail(A('saveControl', { Session: 'xx', Grade: '1' }), /اختر الامتحان/);
 }
 

@@ -915,6 +915,20 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
           <p x-show="ctl.session === 'second'" class="text-[11px] font-bold text-slate-500">الدور الثاني: طلاب «دور ثان» في نتيجة آخر العام، وكل طالب يُرصد له في مواد رسوبه فقط.</p>
         </div>
+        <div class="card p-4 space-y-3" id="ctlBookCard">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-xl shrink-0"><i class="fa-solid fa-file-excel"></i></div>
+            <div class="min-w-0">
+              <p class="font-black text-sm">شيت الكنترول الكامل (Excel)</p>
+              <p class="text-[11px] font-bold text-slate-500" x-text="'كل الصفوف في ملف واحد — ' + ctlSessionName()"></p>
+            </div>
+          </div>
+          <p class="text-[11px] font-bold text-slate-500" x-text="(ctl.session === 'second' ? 'طلاب الدور الثاني ومواد رسوبهم' : 'المواد ونهاياتها وجدول الامتحانات') + '، اللجان وأماكنها، أرقام الجلوس، ورصد الدرجات. نزّله واملأه على الكمبيوتر ثم ارفعه، وتراجع ملخص التغييرات قبل الحفظ.'"></p>
+          <div class="grid grid-cols-2 gap-2">
+            <button @click="ctlBookExport()" class="btn bg-white border text-xs" id="ctlBookDown"><i class="fa-solid fa-download ml-1 text-emerald-600"></i> تنزيل الشيت</button>
+            <label class="btn bg-emerald-600 text-white text-xs flex items-center justify-center cursor-pointer"><i class="fa-solid fa-upload ml-1"></i> رفع الشيت<input type="file" accept=".xlsx,.xls,.ods" @change="ctlBookImport($event)" class="hidden" id="ctlBookUp"></label>
+          </div>
+        </div>
         <div class="grid grid-cols-2 gap-3">
           <div class="card p-4 flex items-center gap-3">
             <div class="w-14 h-14 rounded-full p-1.5 shrink-0" :style="ring(ctlRes.stats.entry, '#0ea5e9')"><div class="w-full h-full rounded-full bg-white flex items-center justify-center text-xs font-black text-sky-700" x-text="ctlRes.stats.entry + '%'"></div></div>
@@ -1921,6 +1935,68 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <textarea x-model="importModal.text" rows="8" class="inp text-sm" placeholder="محمد أحمد علي&#10;مريم حسن محمود, 01012345678"></textarea>
       <p class="text-xs font-black text-indigo-600" x-text="importRows.length + ' طالب جاهز للاستيراد'"></p>
       <button @click="doImport()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">استيراد</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== شيت الكنترول الكامل: المراجعة قبل الحفظ ===================== -->
+<div x-show="ctlBook.show" x-cloak class="fixed inset-0 z-[500] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4" id="ctlBookModal">
+  <div class="bg-white w-full max-w-lg rounded-t-[2rem] sm:rounded-[2rem] p-6 max-h-[92vh] overflow-y-auto custom-scrollbar">
+    <div class="flex justify-between items-center mb-3">
+      <h3 class="font-black text-lg text-emerald-700"><i class="fa-solid fa-file-excel ml-1"></i> مراجعة شيت الكنترول</h3>
+      <button @click="ctlBook.show = false" :disabled="ctlBook.busy" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="space-y-3">
+      <div class="p-3 rounded-2xl bg-slate-50 text-[11px] font-bold text-slate-600 space-y-0.5">
+        <p class="break-all" x-text="ctlBook.file"></p>
+        <p><span class="font-black text-indigo-700" x-text="ctlSessionName(ctlBook.session)"></span> — <span x-text="'العام الدراسي ' + ctlBook.year"></span></p>
+      </div>
+      <div class="grid grid-cols-4 gap-2 text-center">
+        <div class="card p-2"><p class="text-lg font-black tabular-nums text-indigo-600" x-text="ctlBookSum.grades"></p><p class="text-[10px] font-black text-slate-400">صف للحفظ</p></div>
+        <div class="card p-2"><p class="text-lg font-black tabular-nums text-sky-600" x-text="ctlBookSum.scores"></p><p class="text-[10px] font-black text-slate-400">درجة</p></div>
+        <div class="card p-2"><p class="text-lg font-black tabular-nums text-violet-600" x-text="ctlBookSum.seats"></p><p class="text-[10px] font-black text-slate-400">رقم جلوس</p></div>
+        <div class="card p-2"><p class="text-lg font-black tabular-nums text-amber-600" x-text="ctlBookSum.rooms"></p><p class="text-[10px] font-black text-slate-400">لجنة</p></div>
+      </div>
+      <div x-show="ctlBook.errors.length" class="p-3 rounded-2xl bg-rose-50 text-[11px] font-bold text-rose-700 space-y-0.5 break-words" data-book-errors>
+        <p class="font-black text-xs" x-text="ctlBook.errors.length + ' خطأ في الملف يمنع الحفظ — صححه في الشيت وارفعه مرة أخرى'"></p>
+        <template x-for="(e, i) in ctlBook.errors.slice(0, 30)" :key="i"><p x-text="'✗ ' + e"></p></template>
+        <p x-show="ctlBook.errors.length > 30" x-text="'و ' + (ctlBook.errors.length - 30) + ' أخطاء أخرى...'"></p>
+      </div>
+      <div x-show="ctlBook.warnings.length" class="p-3 rounded-2xl bg-amber-50 text-[11px] font-bold text-amber-800 space-y-0.5 break-words" data-book-warnings>
+        <p class="font-black text-xs" x-text="ctlBook.warnings.length + ' تنبيه (لا يمنع الحفظ)'"></p>
+        <template x-for="(e, i) in ctlBook.warnings.slice(0, 20)" :key="i"><p x-text="'⚠ ' + e"></p></template>
+        <p x-show="ctlBook.warnings.length > 20" x-text="'و ' + (ctlBook.warnings.length - 20) + ' تنبيهات أخرى...'"></p>
+      </div>
+      <p x-show="ctlBook.grades.length > 1" class="text-[10px] font-bold text-slate-400">ألغِ علامة الصف الذي لا تريد حفظه الآن.</p>
+      <template x-for="x in ctlBook.grades" :key="x.g">
+        <div class="card p-3 space-y-1" :class="x.on && !x.errors.length ? '' : 'opacity-70'" :data-book-grade="x.g">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <label class="flex items-center gap-2 font-black text-sm"><input type="checkbox" x-model="x.on" :disabled="x.errors.length > 0 || x.saved || ctlBook.busy" class="w-5 h-5"><span x-text="x.g"></span></label>
+            <div class="flex gap-1 flex-wrap">
+              <span x-show="x.scores" class="chip bg-sky-50 text-sky-700" x-text="x.scores + ' درجة'"></span>
+              <span x-show="x.seats" class="chip bg-violet-50 text-violet-700" x-text="x.seats + ' رقم جلوس'"></span>
+              <span x-show="x.rooms" class="chip bg-amber-50 text-amber-700" x-text="x.rooms + ' لجنة'"></span>
+              <span x-show="x.saved" class="chip bg-emerald-100 text-emerald-700"><i class="fa-solid fa-check ml-0.5"></i>اتحفظ</span>
+            </div>
+          </div>
+          <div x-show="x.errors.length" class="text-[11px] font-bold text-rose-700 bg-rose-50 rounded-xl p-2 space-y-0.5 break-words">
+            <p class="font-black" x-text="x.errors.length + ' خطأ — الصف لن يُحفظ حتى تصححه في الشيت'"></p>
+            <template x-for="(e, i) in x.errors.slice(0, 15)" :key="i"><p x-text="'✗ ' + e"></p></template>
+            <p x-show="x.errors.length > 15" x-text="'و ' + (x.errors.length - 15) + ' أخطاء أخرى...'"></p>
+          </div>
+          <p x-show="x.add.length" class="text-[11px] font-bold text-emerald-700" x-text="(x.suggested ? 'إعداد مواد الصف لأول مرة: ' : '+ مواد: ') + x.add.join('، ')"></p>
+          <p x-show="x.onlySuggested" class="text-[11px] font-bold text-amber-700">مواد مقترحة كما نزلت في الشيت (الصف لم يُعد بعد) — علّم الصف لو تريد حفظها</p>
+          <p x-show="x.del.length" class="text-[11px] font-bold text-rose-700" x-text="'− حذف مواد: ' + x.del.join('، ')"></p>
+          <p x-show="x.edit.length" class="text-[11px] font-bold text-indigo-700" x-text="'تعديل النهايات أو المواعيد: ' + x.edit.join('، ')"></p>
+          <p x-show="x.order" class="text-[11px] font-bold text-indigo-700">تغيير ترتيب المواد</p>
+          <p x-show="x.combine !== undefined" class="text-[11px] font-bold text-violet-700" x-text="'مجموع الترمين: ' + (x.combine ? 'نعم' : 'لا')"></p>
+        </div>
+      </template>
+      <p x-show="!ctlBook.errors.length && !ctlBook.grades.some(x => !x.onlySuggested)" class="p-4 text-center text-sm font-bold text-slate-400" data-book-same>لا توجد تغييرات — الشيت مطابق للبيانات المحفوظة</p>
+      <p x-show="ctlBook.stopped" class="text-xs font-black text-rose-700 bg-rose-50 p-2 rounded-xl" x-text="'توقف الحفظ عند ' + ctlBook.stopped + ' — الصفوف المعلّمة «اتحفظ» تم حفظها. صحح السبب واضغط حفظ مرة أخرى'"></p>
+      <button @click="ctlBookSave()" :disabled="ctlBook.busy || ctlBook.errors.length > 0 || !ctlBookReady.length" class="w-full py-4 bg-emerald-600 text-white rounded-2xl font-black disabled:opacity-40" id="ctlBookSave">
+        <i class="fa-solid fa-floppy-disk ml-1"></i> <span x-text="ctlBook.busy ? 'جاري الحفظ...' : 'حفظ ' + ctlBookReady.length + ' صف'"></span>
+      </button>
     </div>
   </div>
 </div>

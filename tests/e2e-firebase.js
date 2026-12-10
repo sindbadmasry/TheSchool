@@ -802,6 +802,86 @@ function del(url) {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no horizontal overflow');
   });
 
+  if (XLSX) await step('شيت الكنترول الكامل (Excel): كل الصفوف في ملف ← تعديل ← مراجعة بالأخطاء لكل صف ← حفظ، والدور الثاني', async () => {
+    await page.click('#ctlNav button:has-text("لوحة الكنترول")');
+    await page.waitForSelector('#ctlBookCard', { state: 'visible' });
+    const G = await D(() => { const a = document.body._x_dataStack[0]; a.ctlSetSession('mid'); const g = a.grades;
+      return { g, locked: !!a.ctlCfgOf(g[0], 'mid').locked, sub0: a.ctlSubjectsOf(g[0], 'mid').map(x => x.name), n0: a.ctlResultOf(g[0], 'mid').rows.length, n1: a.ctlResultOf(g[1], 'mid').rows.length, c1: a.ctlSubjectsOf(g[1], 'mid').length }; });
+    assert(G.g.length >= 3 && G.locked && G.sub0.length === 3 && G.n1 > 5 && !G.c1, JSON.stringify(G));
+    const [g0, g1, g2] = G.g;
+    const book = async () => { const [d] = await Promise.all([page.waitForEvent('download'), page.click('#ctlBookDown')]); return fs.readFileSync(await d.path()); };
+    const rows = (w, n) => XLSX.utils.sheet_to_json(w.Sheets[n], { header: 1, raw: true, defval: '' });
+    const upload = async (w, name) => {
+      const file = path.join(require('os').tmpdir(), name + '.xlsx'); XLSX.writeFile(w, file);
+      await D(() => { document.body._x_dataStack[0].ctlBook.show = false; });
+      await page.setInputFiles('#ctlBookUp', file);
+      await page.waitForFunction(() => document.body._x_dataStack[0].ctlBook.show);
+      return D(() => JSON.parse(JSON.stringify(document.body._x_dataStack[0].ctlBook)));
+    };
+    const saveBook = async () => { await page.click('#ctlBookSave'); await page.waitForFunction(() => { const a = document.body._x_dataStack[0]; return !a.ctlBook.show && !a.loading; }, null, { timeout: 30000 }); };
+    // 1) التنزيل: تعليمات، الصفوف، المواد، اللجان، ورقة لكل صف، وبيانات تعريف مخفية
+    const buf = await book(), wb = XLSX.read(buf, { type: 'buffer' });
+    assert(['تعليمات', 'الصفوف', 'المواد والدرجات', 'اللجان'].concat(G.g).every(n => wb.SheetNames.includes(n)) && wb.Workbook.Sheets[wb.SheetNames.indexOf('ctl_meta')].Hidden, wb.SheetNames.join());
+    const s0 = rows(wb, g0), h0 = s0.findIndex(r => r[2] === 'الكود');
+    assert(s0[h0 + 1][0] === 'النهاية العظمى' && s0.length - h0 - 3 === G.n0 && G.sub0.every(x => s0[h0].includes(x)), JSON.stringify(s0[h0]));
+    const subs = rows(wb, 'المواد والدرجات'), sh = subs.findIndex(r => r[0] === 'الصف الدراسي');
+    const s1 = subs.filter((r, i) => i > sh && r[0] === g1).slice(0, 2).map(r => r.slice());
+    assert(subs.filter(r => r[0] === g0).length === 3 && s1.length === 2 && /مقترحة/.test(s1[0][7]), JSON.stringify(subs.slice(sh, sh + 6)));
+    // 2) رفع نفس الملف: لا تغييرات، والصفوف غير المعدة تظهر بموادها المقترحة بدون علامة (لا تُحفظ إلا باختيارها)
+    const same = await upload(wb, 'ctl-book-same');
+    assert(!same.errors.length && same.grades.length === G.g.length - 1 && same.grades.every(x => x.onlySuggested && !x.on && x.add.length) && await page.locator('[data-book-same]').isVisible() && await page.locator('#ctlBookSave').isDisabled(), JSON.stringify(same));
+    // 3) الصف الأول (معتمد) عُدّلت فيه درجة ← خطأ له فقط — الصف الثاني: مادتان + أرقام جلوس ولجان ومكان + درجات (واحدة خاطئة) — الصف الثالث بلا مواد ← لا يتغير
+    s1[0][2] = 40; s1[0][3] = 20;
+    const editBook = bad => {
+      const w = XLSX.read(buf, { type: 'buffer' });
+      w.Sheets['المواد والدرجات'] = XLSX.utils.aoa_to_sheet(subs.slice(0, sh + 1).concat(subs.filter((r, i) => i > sh && r[0] === g0), s1));
+      const a = rows(w, g1), h = a.findIndex(r => r[2] === 'الكود'), j0 = a[h].indexOf(s1[0][1]), j1 = a[h].indexOf(s1[1][1]);
+      a.slice(h + 3).forEach((r, i) => { r[0] = 2001 + i; r[1] = 21 + Math.floor(i / 15); r[j0] = bad && i === 3 ? 999 : 20 + (i % 21); r[j1] = i === 1 ? 'غائب' : String(30 + (i % 20)).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]); });
+      w.Sheets[g1] = XLSX.utils.aoa_to_sheet(a);
+      const c = rows(w, 'اللجان'); c.push([21, g1, '', 'المكتبة']); w.Sheets['اللجان'] = XLSX.utils.aoa_to_sheet(c);
+      if (bad) { const z = rows(w, g0), hz = z.findIndex(r => r[2] === 'الكود'); z[hz + 3][5] = z[hz + 3][5] === 1 ? 2 : 1; w.Sheets[g0] = XLSX.utils.aoa_to_sheet(z); }
+      return w;
+    };
+    const bad = await upload(editBook(true), 'ctl-book-bad');
+    const b0 = bad.grades.find(x => x.g === g0), b1 = bad.grades.find(x => x.g === g1);
+    assert(!bad.errors.length && b0 && /معتمدة/.test(b0.errors.join()) && b1 && b1.errors.length === 1 && /999/.test(b1.errors[0]) && !bad.grades.some(x => x.g === g2), JSON.stringify(bad));
+    assert(await page.locator('#ctlBookSave').isDisabled() && await page.locator(`[data-book-grade="${g0}"] input[type=checkbox]`).isDisabled(), 'grades with errors cannot be saved');
+    await shot('f35-control-book-errors');
+    const good = await upload(editBook(false), 'ctl-book-ok');
+    const k1 = good.grades.find(x => x.g === g1);
+    assert(good.grades.length === 1 && !good.errors.length && !k1.errors.length && k1.add.length === 2 && k1.seats === G.n1 && k1.rooms === 1 && k1.scores === 2 * G.n1, JSON.stringify(good));
+    await shot('f35-control-book-review');
+    await saveBook();
+    const sv = await D(g => { const a = document.body._x_dataStack[0], c = a.ctlCfgOf(g, 'mid'), R = a.ctlResultOf(g, 'mid');
+      return { maxes: c.subjects.map(x => x.max), seated: R.stats.seated, room: (c.com.rooms || {})[21], entry: R.stats.entry, absent: R.rows.filter(r => Object.values(r.cells).some(x => x.absent)).length, coms: Object.keys(c.seats).map(k => c.seats[k][1]).filter((v, i, l) => l.indexOf(v) === i).sort().join() }; }, g1);
+    assert(JSON.stringify(sv.maxes) === '[40,' + s1[1][2] + ']' && sv.seated === G.n1 && sv.room === 'المكتبة' && sv.entry === 100 && sv.absent === 1 && sv.coms === [...new Set(Array.from({ length: G.n1 }, (_, i) => 21 + Math.floor(i / 15)))].join(), JSON.stringify(sv));
+    // نفس الملف بعد الحفظ: لا تغييرات
+    const again = await upload(editBook(false), 'ctl-book-again');
+    assert(!again.grades.length && !again.errors.length, JSON.stringify(again));
+    await D(() => { document.body._x_dataStack[0].ctlBook.show = false; });
+    // 4) الدور الثاني: طلاب «دور ثان» فقط، والخانة خارج مواد الرسوب خطأ
+    await D(() => document.body._x_dataStack[0].ctlSetSession('second'));
+    const sec = await D(g => { const a = document.body._x_dataStack[0]; return { rows: a.ctlResultOf(g, 'second').rows.map(r => ({ code: String(r.code), subs: r.subs.map(id => a.subjectName(id)) })) }; }, g0);
+    assert(sec.rows.length >= 1, 'second students');
+    const buf2 = await book(), wb2 = XLSX.read(buf2, { type: 'buffer' });
+    assert(!wb2.SheetNames.includes('المواد والدرجات') && wb2.SheetNames.includes(g0), wb2.SheetNames.join());
+    const mk2 = wrong => {
+      const w = XLSX.read(buf2, { type: 'buffer' }), a = rows(w, g0), h = a.findIndex(r => r[2] === 'الكود');
+      let left = wrong ? 1 : 0;
+      a.slice(h + 3).forEach(r => { const st = sec.rows.find(x => x.code === String(r[2])); a[h].forEach((hd, j) => { if (j < 5 || !hd) return; if (st.subs.includes(hd)) r[j] = Math.ceil(+a[h + 1][j] * 0.7); else if (left) { r[j] = 1; left--; } }); });
+      w.Sheets[g0] = XLSX.utils.aoa_to_sheet(a);
+      return w;
+    };
+    const need = sec.rows.reduce((t, x) => t + x.subs.length, 0), cols = rows(wb2, g0)[3].filter(Boolean).length - 5;
+    if (need < sec.rows.length * cols) { const w = await upload(mk2(true), 'ctl-book-sec-bad'); assert(/ليس له دور ثان/.test(w.grades[0].errors.join()), JSON.stringify(w)); }
+    const okS = await upload(mk2(false), 'ctl-book-sec');
+    assert(okS.grades.length === 1 && okS.grades[0].scores === need && !okS.grades[0].errors.length, JSON.stringify(okS));
+    await saveBook();
+    const done2 = await D(g => { const R = document.body._x_dataStack[0].ctlResultOf(g, 'second'); return { entry: R.stats.entry, pass: R.stats.pass, n: R.rows.length }; }, g0);
+    assert(done2.entry === 100 && done2.pass === done2.n, JSON.stringify(done2));
+    await D(() => document.body._x_dataStack[0].ctlSetSession('mid'));
+  });
+
   await step('بطاقة الطالب بالباركود والتسجيل بالمسح', async () => {
     await tab('الطلاب');
     await page.locator('select[x-model="stuClass"]').selectOption({ index: 1 });
