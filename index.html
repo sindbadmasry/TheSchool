@@ -769,6 +769,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <span class="flex-1 min-w-0"><b class="block text-sm font-black">إعدادات الخطة</b><span class="block text-[11px] font-bold text-emerald-50">الفصول × المواد: عدد الحصص والمعلم — من أعمدة المعلمين، وتتعدل يدوياً</span></span>
             <i class="fa-solid fa-chevron-left"></i>
           </button>
+          <button x-show="custom" @click="customToDefault()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white bg-gradient-to-l from-violet-600 to-fuchsia-700 shadow-md" data-custom-to-default>
+            <span class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-right-left"></i></span>
+            <span class="flex-1 min-w-0"><b class="block text-sm font-black">تطبيق خطة المخصص على الافتراضي</b><span class="block text-[11px] font-bold text-violet-50">خطة الافتراضي تبقى خطة المخصص + المواد والحصص الزائدة الموجودة في الافتراضي فقط</span></span>
+            <i class="fa-solid fa-chevron-left"></i>
+          </button>
           <button x-show="can('plan', 'e')" @click="openPlanFix()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white bg-gradient-to-l from-indigo-600 to-violet-700 shadow-md" data-plan-fix>
             <span class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-scale-balanced"></i></span>
             <span class="flex-1 min-w-0"><b class="block text-sm font-black">اقتراح تحسين الخطة</b><span class="block text-[11px] font-bold text-indigo-50" x-text="'أقرب تعديل ليناسب ' + totalSlots + ' حصة أسبوعياً لكل فصل ونصاب كل معلم'"></span></span>

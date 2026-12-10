@@ -265,7 +265,7 @@ const FB_ACTIONS_ = {
   transferStudent: d => transferStudent_(d), promoteStudents: d => promoteStudents_(d),
   distributeStudents: d => distributeStudents_(d),
   saveControl: (d, u) => saveControl_(d, u), saveControlScores: (d, u) => saveControlScores_(d, u),
-  saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_(), customMode: d => customMode_(d)
+  saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_(), customMode: d => customMode_(d), customToDefault: d => customToDefault_(d)
 };
 function fbRun_(action, data, user, cache) {
   const fn = FB_ACTIONS_[action];
@@ -697,7 +697,12 @@ function savePlanGrid_(data) {
     if (total > 30) throw new Error(c.Name + ' — ' + s.Name + ': الحصص أكثر من 30');
     return { c, s, items, vac, md: Math.max(0, Math.min(12, Math.floor(num_(x.Max_Per_Day)))) };
   });
-  const out = { success: true, cells: prep.length };
+  writePlanCells_(prep, touchedT);
+  teachingQuotaCheck_(Object.keys(touchedT));
+  return { success: true, cells: prep.length };
+}
+/** كتابة خانات الخطة (فصل × مادة): صف لكل معلم بعدد حصصه + «يحتاج مدرس» (يحافظ على رقم البند لنفس المعلم) */
+function writePlanCells_(prep, touchedT) {
   prep.forEach(x => {
     const old = readSheet_('Assignments').filter(a => String(a.Class_ID) === String(x.c.ID) && String(a.Subject_ID) === String(x.s.ID));
     const byT = {};
@@ -711,8 +716,6 @@ function savePlanGrid_(data) {
     });
     setVacant_(x.c.ID, x.s.ID, x.vac, x.md);
   });
-  teachingQuotaCheck_(Object.keys(touchedT));
-  return out;
 }
 
 function deleteTeacher_(data) {
@@ -1922,6 +1925,63 @@ function customMode_(data) {
   saveSetting_('Custom_Init', '1');
   if (op === 'enable' || op === 'copy' || op === 'clear') saveSetting_('Custom_On', '1');
   return { success: true, copied: doCopy, cleared: doClear };
+}
+/**
+ * تطبيق خطة المخصص على الافتراضي: كل خانة (فصل × مادة) في الافتراضي تصبح خطة المخصص،
+ * ويُضاف إليها ما يزيد في الافتراضي: مواد غير موجودة في المخصص تبقى كما هي، والحصص الزائدة لمادة تُضاف لمعلميها في الافتراضي.
+ * النصاب لا يتغير (يظهر من تجاوزه). preview = حساب فقط بدون حفظ.
+ */
+function customToDefault_(data) {
+  const group = rows => {
+    const g = {};
+    rows.forEach(a => {
+      const k = String(a.Class_ID) + '|' + String(a.Subject_ID), t = isVacant_(a) ? '' : String(a.Teacher_ID);
+      const c = g[k] = g[k] || { cls: String(a.Class_ID), sub: String(a.Subject_ID), t: {}, order: [], md: 0 };
+      if (c.t[t] === undefined) { c.t[t] = 0; c.order.push(t); }
+      c.t[t] += Math.floor(num_(a.Periods));
+      c.md = Math.max(c.md, Math.floor(num_(a.Max_Per_Day)));
+    });
+    return g;
+  };
+  CUSTOM_ = true;
+  const X = group(readSheet_('Assignments'));
+  CUSTOM_ = false;
+  if (!Object.keys(X).length) throw new Error('خطة الوضع المخصص فارغة');
+  const Dg = group(readSheet_('Assignments'));
+  const cls = {}, sub = {}, tch = {};
+  readSheet_('Classes').forEach(r => { cls[String(r.ID)] = r; });
+  readSheet_('Subjects').forEach(r => { sub[String(r.ID)] = r; });
+  readSheet_('Teachers').forEach(r => { tch[String(r.ID)] = 1; });
+  const prep = [], touchedT = {};
+  let changed = 0, kept = 0, extra = 0;
+  Array.from(new Set(Object.keys(X).concat(Object.keys(Dg)))).forEach(k => {
+    const x = X[k], d = Dg[k];
+    const c = cls[(x || d).cls], s = sub[(x || d).sub];
+    if (!c || !s) return;
+    if (!x) { kept++; return; }               // مادة إضافية في الافتراضي فقط: تبقى كما هي
+    const n = {};
+    x.order.forEach(t => { n[t] = x.t[t]; });
+    const sumX = x.order.reduce((a, t) => a + x.t[t], 0), sumD = d ? d.order.reduce((a, t) => a + d.t[t], 0) : 0;
+    let rest = Math.max(0, sumD - sumX);
+    if (rest && d) {
+      // الحصص الزائدة لمعلمي الافتراضي الذين كانت حصصهم أكثر
+      d.order.forEach(t => { const delta = d.t[t] - (x.t[t] || 0); if (rest && delta > 0) { const a = Math.min(delta, rest); n[t] = (n[t] || 0) + a; rest -= a; } });
+      extra += Math.max(0, sumD - sumX);
+    }
+    const items = {};
+    Object.keys(n).forEach(t => { if (t && n[t] > 0 && tch[t]) items[t] = n[t]; });
+    const vac = (n[''] || 0) + Object.keys(n).filter(t => t && !tch[t]).reduce((a, t) => a + n[t], 0);
+    const same = d && JSON.stringify(Object.keys(items).sort().map(t => t + ':' + items[t])) === JSON.stringify(d.order.filter(t => t && d.t[t]).sort().map(t => t + ':' + d.t[t])) && vac === (d.t[''] || 0);
+    if (same) return;
+    changed++;
+    prep.push({ c, s, items, vac, md: x.md || (d ? d.md : 0) });
+  });
+  const res = { success: true, changed, kept, extra };
+  if (data.preview) return res;
+  writePlanCells_(prep, touchedT);
+  const over = readSheet_('Teachers').filter(t => { const q = teacherQuota_(t); return q && teacherLoad_(t.ID) > q; }).map(t => t.Name);
+  res.over = over;
+  return res;
 }
 const strip1_ = r => { const o = Object.assign({}, r); delete o._row; return o; };
 /** استبدال كل صفوف جدول غير كامل (حذف القديم وإضافة الجديد) */

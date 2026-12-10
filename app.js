@@ -810,6 +810,22 @@ function schoolApp() {
       this.confirmAction('استبدال بيانات الوضع المخصص بنسخة جديدة من الوضع الافتراضي (الخطة والنصاب والجدول وعدد الحصص)؟',
         async () => { if (await this.run('customMode', { op: 'copy' }, 'تم النسخ من الوضع الافتراضي')) this.setPlanMode('custom'); });
     },
+    /** تطبيق خطة المخصص على الافتراضي (المخصص أساس + ما يزيد في الافتراضي من مواد وحصص) */
+    async customToDefault() {
+      if (this.ttDirty) return this.notify('احفظ تعديلات الجدول أو تراجع عنها أولاً', 'error');
+      this.loading = true;
+      const pv = await this.callApi('customToDefault', { preview: true });
+      this.loading = false;
+      if (!pv || !pv.success) return this.notify((pv && pv.error) || 'تعذر الحساب', 'error');
+      if (!pv.changed) return this.notify('خطة الافتراضي مطابقة للمخصص بالفعل (مع الإضافات)');
+      this.confirmAction('تعديل خطة الوضع الافتراضي (اللي بيشوفها الكل): ' + pv.changed + ' خانة (فصل × مادة) تأخذ خطة المخصص'
+        + (pv.extra ? '، ويُضاف إليها ' + pv.extra + ' حصة زائدة من الافتراضي لمعلميها' : '')
+        + (pv.kept ? '، و' + pv.kept + ' مادة غير موجودة في المخصص تبقى كما هي' : '')
+        + '. النصاب لا يتغير، والجدول الافتراضي يُطابَق تلقائياً (قد تحتاج «إكمال الناقص»). متابعة؟', async () => {
+        const r = await this.run('customToDefault', {}, 'تم تطبيق خطة المخصص على الافتراضي');
+        if (r && r.over && r.over.length) this.notify('تجاوز النصاب في الافتراضي: ' + r.over.slice(0, 6).join('، ') + (r.over.length > 6 ? '…' : ''), 'error');
+      });
+    },
     setCustomHome(v) { this.run('saveSettings', { values: { Custom_Home: v ? '1' : '' } }, v ? 'الرئيسية تعرض جدول المدرس من الوضع المخصص' : 'الرئيسية تعرض جدول المدرس من الوضع الافتراضي'); },
     /** عدد الحصص اليومية (العام ولكل فصل) والنصاب الافتراضي للوضع المعروض */
     openClassPeriods() {

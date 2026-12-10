@@ -1589,6 +1589,23 @@ function del(url) {
     await idle();
     const c5 = await app(() => { const a = document.body._x_dataStack[0]; return { home: a.homeCustom, ax: a.data.Assignments_X.length, a: a.data.Assignments.length }; });
     assert(c5.home && c5.ax === c5.a, JSON.stringify(c5));
+    // تطبيق خطة المخصص على الافتراضي: خانة قلّت في المخصص تأخذ خطته + الحصص الزائدة لمعلمها في الافتراضي
+    const ap = await app(async () => {
+      const a = document.body._x_dataStack[0];
+      const x = a.data.Assignments_X.find(r => r.Teacher_ID && +r.Periods >= 3);
+      const t2 = a.teachers.find(t => t.ID !== x.Teacher_ID).ID;
+      await a.run('savePlanGrid', { Cells: [{ Class_ID: x.Class_ID, Subject_ID: x.Subject_ID, Items: [{ Teacher_ID: x.Teacher_ID, Periods: +x.Periods - 2 }, { Teacher_ID: t2, Periods: 1 }], Vacant: 0, Max_Per_Day: x.Max_Per_Day }] });
+      a.ttView = 'plan';
+      return { id: x.ID, tid: x.Teacher_ID, t2, p: +x.Periods, c: x.Class_ID, s: x.Subject_ID };
+    });
+    await idle();
+    await page.click('[data-custom-to-default]');
+    await page.click('button:has-text("تأكيد")');
+    await idle();
+    const ad = await app(x => { const a = document.body._x_dataStack[0]; return a.data.Assignments.filter(r => r.Class_ID === x.c && r.Subject_ID === x.s && r.Teacher_ID).map(r => r.Teacher_ID + ':' + (+r.Periods)).sort().join(); }, ap);
+    assert(ad === [ap.tid + ':' + (ap.p - 1), ap.t2 + ':1'].sort().join(), ad + ' / ' + JSON.stringify(ap));
+    await shot('f56-custom-to-default');
+    await D(() => { document.body._x_dataStack[0].ttView = 'grid'; });
     // الرجوع للافتراضي ثم إيقاف الوضع المخصص
     await page.click('[data-mode-default]');
     const c6 = await app(() => { const a = document.body._x_dataStack[0]; return { custom: a.custom, p: a.periodsPerDay, tt: a.tt.length, t: a.data.Timetable.length }; });

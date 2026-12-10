@@ -895,4 +895,38 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   assert.deepStrictEqual(E.permSheets({ attendance: 've', tattendance: 'v', finance: 'vd' }), ['Attendance', 'Expenses', 'FeePayments', 'FeePlans', 'Students']);
   assert(E.can({ role: 'staff' }, 'finance', 'e') && !E.can({ role: 'staff' }, 'finance', 'd') && E.can({ role: 'admin' }, 'x', 'd'));
 }
+
+// ===== تطبيق خطة المخصص على الافتراضي: المخصص أساس + الزائد في الافتراضي =====
+{
+  const X = (action, data) => A(action, Object.assign({}, data, { _mode: 'custom' }));
+  ok(A('customMode', { op: 'copy' }));
+  const base = db.Assignments.filter(a => a.Teacher_ID);
+  const k = a => a.Class_ID + '|' + a.Subject_ID;
+  // خانة 1: المخصص أقل بحصتين ومعلم آخر لحصة واحدة ← الافتراضي = المخصص + حصتان للمعلم الأصلي
+  const a1 = base.find(a => Number(a.Periods) >= 4), t2 = db.Teachers.find(t => t.ID !== a1.Teacher_ID).ID;
+  ok(X('saveSettings', { values: { Quota_Priority: 'plan' } }));
+  ok(X('savePlanGrid', { Cells: [{ Class_ID: a1.Class_ID, Subject_ID: a1.Subject_ID, Items: [{ Teacher_ID: a1.Teacher_ID, Periods: Number(a1.Periods) - 3 }, { Teacher_ID: t2, Periods: 1 }], Vacant: 0, Max_Per_Day: a1.Max_Per_Day }] }));
+  // خانة 2: مادة غير موجودة في المخصص ← تبقى في الافتراضي
+  const a2 = base.find(a => k(a) !== k(a1));
+  db.Assignments_X.filter(a => k(a) === k(a2)).forEach(a => ok(X('deleteAssignment', { id: a.ID })));
+  // خانة 3: المخصص أكثر من الافتراضي ← الافتراضي = المخصص
+  const a3 = base.find(a => k(a) !== k(a1) && k(a) !== k(a2) && Number(a.Periods) <= 3);
+  ok(X('saveAssignment', Object.assign({}, db.Assignments_X.find(a => a.ID === a3.ID), { Periods: Number(a3.Periods) + 2 })));
+  const before = JSON.stringify(db.Assignments);
+  const cellB = (rows, a) => rows.filter(r => r.Class_ID + '|' + r.Subject_ID === a.Class_ID + '|' + a.Subject_ID).map(r => r.Teacher_ID + ':' + Number(r.Periods)).sort().join();
+  const a2before = cellB(db.Assignments, a2);
+  const pv = ok(A('customToDefault', { preview: true }));
+  assert.strictEqual(JSON.stringify(db.Assignments), before, 'preview does not write');
+  assert(pv.changed === 2 && pv.kept === 1 && pv.extra === 2, JSON.stringify(pv));
+  fail(S('customToDefault', {}), /صلاحية/);
+  ok(A('customToDefault', {}));
+  const cell = (rows, a) => rows.filter(r => k(r) === k(a)).map(r => r.Teacher_ID + ':' + Number(r.Periods)).sort().join();
+  assert.strictEqual(cell(db.Assignments, a1), [a1.Teacher_ID + ':' + (Number(a1.Periods) - 1), t2 + ':1'].sort().join());
+  assert.strictEqual(db.Assignments.find(r => r.ID === a1.ID).Teacher_ID, a1.Teacher_ID, 'same id kept');
+  assert.strictEqual(cell(db.Assignments, a2), a2before);
+  assert.strictEqual(cell(db.Assignments, a3), cell(db.Assignments_X, a3));
+  assert(cell(db.Assignments, a3).includes(a3.Teacher_ID + ':' + (Number(a3.Periods) + 2)));
+  // الخطة المخصصة لا تتغير
+  assert(!db.Assignments_X.some(r => k(r) === k(a2)));
+}
 console.log('all engine tests passed');
