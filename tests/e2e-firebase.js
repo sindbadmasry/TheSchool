@@ -958,7 +958,7 @@ function del(url) {
       if (row) row.Value = '8:00,8:45,9:30,10:15,11:00,11:45,12:30'; else a.data.Settings.push({ Key: 'Period_Times', Value: '8:00,8:45,9:30,10:15,11:00,11:45,12:30' });
       const t = new Date(); t.setHours(9, 40, 0, 0); a.clock = t.getTime();
       const m2 = a.myDay;
-      return { count: m.count, expected, label: m.label, states: m2.isToday ? m2.rows.slice(0, 3).map(r => r.state) : null, starts: a.periodStarts.slice(0, 3), shown: document.querySelectorAll('#myDay .space-y-1\\.5 > div').length };
+      return { count: m.count, expected, label: m.label, states: m2.isToday ? m2.rows.slice(0, 3).map(r => r.state) : null, starts: a.periodStarts.slice(0, 3), shown: document.querySelectorAll('#myDay [data-my-row]').length };
     });
     assert(md.count > 0 && md.count === md.expected && md.shown > 0, JSON.stringify(md));
     assert(md.starts.join() === '480,525,570', JSON.stringify(md));

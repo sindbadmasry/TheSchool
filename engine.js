@@ -77,7 +77,7 @@ const LEVEL_NAMES = { v: 'عرض', e: 'إضافة وتعديل', d: 'حذف' };
 /** القيم المبدئية في شاشة المستخدم = ما كان مسموحاً لكل دور */
 const ROLE_PERMS = {
   staff: { students: 've', attendance: 've', tattendance: 've', subs: 've', warn: 've', timetable: 'v', plan: 'v', duties: 've', exams: 've', control: 've', finance: 've', data: 'v' },
-  teacher: { students: 'v', attendance: 've', timetable: 'v', duties: 'v', exams: 've', control: 'v' }
+  teacher: { attendance: 've', timetable: 'v', duties: 'v', exams: 've', control: 'v' }
 };
 /** تنظيف الصلاحيات: صفحات وحروف معروفة فقط، والتعديل أو الحذف يتضمن العرض */
 function cleanPerms_(p) {

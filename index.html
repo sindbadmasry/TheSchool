@@ -147,19 +147,24 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </template>
         </div>
         <p x-show="myDay && !myDay.count" class="text-xs text-slate-400 font-bold">لا توجد حصص <span x-text="myDay?.label"></span> 🎉</p>
-        <div class="space-y-1.5">
-          <template x-for="x in (myDay?.rows || [])" :key="x.p">
-            <div class="flex items-center gap-3 p-2 rounded-xl" :class="x.state === 'now' && x.e ? 'bg-emerald-50 ring-2 ring-emerald-400' : x.state === 'next' ? 'bg-indigo-50 ring-1 ring-indigo-300' : x.e ? 'bg-slate-50' : 'bg-white border border-dashed'" :style="x.state === 'done' ? 'opacity:.5' : ''">
-              <span class="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center font-black text-sm" :class="x.e ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-400'" x-text="x.p + 1"></span>
-              <div class="flex-1 min-w-0">
-                <p class="font-black text-sm truncate" :class="!x.e && 'text-slate-400'" x-text="x.e ? subjectName(x.e.subjectId) + ' — ' + className(x.e.classId) : 'فراغ'"></p>
-                <p x-show="x.time" class="text-[11px] text-slate-500 font-bold" x-text="x.time" dir="ltr" style="text-align:right"></p>
-              </div>
-              <span x-show="x.state === 'now' && x.e" class="chip bg-emerald-600 text-white">الآن</span>
-              <span x-show="x.state === 'done' && x.e" class="text-emerald-600"><i class="fa-solid fa-check"></i></span>
-              <button x-show="x.e && myDay?.isToday && x.state !== 'done'" @click="openAttFor(x.e.classId)" class="chip bg-emerald-50 text-emerald-700">الحضور</button>
-            </div>
-          </template>
+        <div x-show="myDay?.count" class="rounded-2xl border overflow-hidden" data-my-table>
+          <table class="w-full text-sm">
+            <thead><tr class="bg-indigo-600 text-white text-[11px]"><th class="py-2 px-1 w-10">الحصة</th><th class="py-2 px-1">المادة</th><th class="py-2 px-1">الفصل</th><th class="py-2 px-1 w-24"></th></tr></thead>
+            <tbody>
+              <template x-for="x in (myDay?.rows || [])" :key="x.p">
+                <tr data-my-row class="border-t text-center" :class="x.state === 'now' && x.e ? 'bg-emerald-50' : x.state === 'next' ? 'bg-indigo-50' : !x.e ? 'bg-slate-50/60' : ''" :style="x.state === 'done' ? 'opacity:.5' : ''">
+                  <td class="py-2 px-1"><span class="inline-flex w-7 h-7 rounded-lg items-center justify-center font-black text-xs" :class="x.e ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-400'" x-text="x.p + 1"></span><span x-show="x.time" class="block text-[9px] text-slate-400 font-bold" x-text="x.time" dir="ltr"></span></td>
+                  <td class="py-2 px-1 font-black" :class="!x.e && 'text-slate-300'" x-text="x.e ? subjectName(x.e.subjectId) : 'فراغ'"></td>
+                  <td class="py-2 px-1 font-bold text-slate-600" x-text="x.e ? className(x.e.classId) : ''"></td>
+                  <td class="py-2 px-1">
+                    <span x-show="x.state === 'now' && x.e" class="chip bg-emerald-600 text-white">الآن</span>
+                    <span x-show="x.state === 'done' && x.e" class="text-emerald-600"><i class="fa-solid fa-check"></i></span>
+                    <button x-show="x.e && myDay?.isToday && x.state !== 'done'" @click="openAttFor(x.e.classId)" class="chip bg-emerald-50 text-emerald-700" :class="x.state === 'now' && 'mt-1'">الحضور</button>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
         </div>
         <div x-show="mySubsToday.length" class="mt-3 p-3 rounded-2xl bg-amber-50 border border-amber-200">
           <p class="text-xs font-black text-amber-800 mb-1"><i class="fa-solid fa-people-arrows ml-1"></i> حصص احتياط اليوم</p>
