@@ -169,7 +169,7 @@ npx firebase-tools deploy --only hosting,firestore:rules
 1. افتح المستودع على GitHub ← اضغط على ملف **`firestore.rules`**.
 2. اضغط زر **Copy raw file** (أيقونة المستندين 📄📄 أعلى يمين محتوى الملف) — ينسخ الملف كاملاً.
    - على الموبايل لو لم يظهر الزر: اضغط **Raw** ثم حدد كل النص (ضغطة طويلة ← **تحديد الكل**) ← **نسخ**.
-3. تأكد أن المنسوخ يبدأ بالسطر `rules_version = '2';` وينتهي بقوسين `}` (حوالي 56 سطراً).
+3. تأكد أن المنسوخ يبدأ بالسطر `rules_version = '2';` وينتهي بقوسين `}` (حوالي 68 سطراً).
 
 **ب) الصقه في Firebase:**
 1. ادخل [console.firebase.google.com](https://console.firebase.google.com) ← اختر مشروعك.
