@@ -264,60 +264,6 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
     </div></template>
 
-    <!-- ===================== الطلاب ===================== -->
-    <template x-if="currentTab === 'students'"><div class="space-y-4">
-      <div class="flex gap-2">
-        <div class="relative flex-1">
-          <i class="fa-solid fa-search absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
-          <input type="search" x-model="stuSearch" placeholder="بحث بالاسم أو الكود أو الهاتف" class="inp pr-10">
-        </div>
-        <button x-show="can('students', 'e')" @click="openStudentModal()" class="btn btn-p"><i class="fa-solid fa-plus"></i></button>
-      </div>
-      <div class="flex gap-2">
-        <select x-model="stuClass" class="inp inp-sm flex-1">
-          <option value="">كل الفصول</option>
-          <template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name + ' (' + classStudents(c.ID).length + ')'"></option></template>
-          <option x-show="unassignedCount" value="__none" x-text="'بدون فصل (' + unassignedCount + ')'"></option>
-        </select>
-        <select x-model="stuStatus" class="inp inp-sm w-28">
-          <option value="نشط">نشط</option><option value="منقول">منقول</option><option value="متخرج">متخرج</option><option value="">الكل</option>
-        </select>
-      </div>
-      <div x-show="unassignedCount" class="card p-3 flex items-center gap-3 bg-amber-50 border border-amber-200">
-        <i class="fa-solid fa-people-arrows text-amber-600 text-xl"></i>
-        <p class="flex-1 text-xs font-black text-amber-900" x-text="unassignedCount + ' طالب بدون فصل' + (isAdmin ? ' — وزّعهم على الفصول تلقائياً' : ' — يوزعهم المدير على الفصول')"></p>
-        <button x-show="can('data', 'e')" @click="goTab('admin'); admView = 'classes'; openDist(studentGrade(data.Students.find(s => !INACTIVE[s.Status] && !classById(s.Class_ID))))" class="chip bg-amber-600 text-white">توزيع</button>
-      </div>
-      <div class="flex gap-2 justify-between items-start">
-        <p class="text-xs font-black text-slate-500 shrink-0 pt-1" x-text="filteredStudents.length + ' طالب'"></p>
-        <div class="flex gap-1.5 flex-wrap justify-end">
-          <button x-show="can('students', 'e')" @click="openXls()" class="chip bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
-          <button x-show="can('students', 'e')" @click="openImport()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-paste ml-1"></i>لصق أسماء</button>
-          <button @click="stuOut = !stuOut" class="chip border" :class="stuOut ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600'" data-stu-out-btn><i class="fa-solid fa-print ml-1"></i>طباعة وتصدير <i class="fa-solid text-[9px]" :class="stuOut ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
-        </div>
-      </div>
-      <div x-show="stuOut" class="card p-3 space-y-2" data-stu-out>
-            <div class="flex items-center gap-2 flex-wrap"><span class="flex-1 text-xs font-black text-slate-600">كشف بأسماء الطلاب (حسب البحث والفلتر)</span><button @click="printStudentList()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة كشف</button><button @click="toXlsx(() => printStudentList())" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printStudentList"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button></div>
-            <div class="flex items-center gap-2 flex-wrap"><span class="flex-1 text-xs font-black text-slate-600">الكشف الرسمي حسب الفصل</span><button @click="printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID))" class="chip bg-white border text-slate-600" title="كشف بأسماء الطلاب حسب الفصل (الشكل الرسمي)"><i class="fa-solid fa-file-lines ml-1"></i>كشف الفصل</button><button @click="toXlsx(() => printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID)))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printRoster"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button></div>
-            <div class="flex items-center gap-2 flex-wrap"><span class="flex-1 text-xs font-black text-slate-600">بطاقات الطلاب بالباركود</span><button @click="printIdCards(filteredStudents)" class="btn btn-s text-xs px-3" title="طباعة بطاقات الطلاب بالباركود"><i class="fa-solid fa-id-card ml-1"></i>طباعة</button><button @click="toXlsx(() => printIdCards(filteredStudents))" class="btn btn-s text-xs px-3" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printIdCards"><i class="fa-solid fa-file-excel text-emerald-600"></i></button></div>
-      </div>
-      <div class="space-y-2">
-        <template x-for="s in filteredStudents.slice(0, stuLimit)" :key="s.ID">
-          <div @click="openProfile(s)" class="card p-3 flex items-center gap-3 cursor-pointer active:bg-slate-50">
-            <div class="w-11 h-11 rounded-full flex items-center justify-center font-black text-white shrink-0" :class="s.Gender === 'أنثى' ? 'bg-pink-400' : 'bg-indigo-400'" x-text="String(s.Name).charAt(0)"></div>
-            <div class="flex-1 min-w-0">
-              <p class="font-black text-sm truncate" x-text="s.Name"></p>
-              <p class="text-[11px] text-slate-500 font-bold" x-text="'#' + s.Code + ' — ' + (classById(s.Class_ID) ? className(s.Class_ID) : (studentGrade(s) || '') + ' (بدون فصل)') + (INACTIVE[s.Status] ? ' — ' + s.Status : '')"></p>
-            </div>
-            <span x-show="absCount(s.ID)" class="chip bg-rose-50 text-rose-700" x-text="'غ ' + absCount(s.ID)"></span>
-            <span x-show="can('finance') && !isGovFees && studentRemaining(s) > 0" class="chip bg-amber-50 text-amber-700" x-text="fmt(studentRemaining(s))"></span>
-          </div>
-        </template>
-        <button x-show="filteredStudents.length > stuLimit" @click="stuLimit += 60" class="w-full btn btn-s">عرض المزيد</button>
-        <p x-show="!filteredStudents.length" class="text-center text-slate-400 font-bold py-10">لا يوجد طلاب</p>
-      </div>
-    </div></template>
-
     <!-- ===================== الحضور والغياب ===================== -->
     <template x-if="currentTab === 'attendance'"><div class="space-y-4">
       <div class="seg">
@@ -1514,13 +1460,68 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
     <!-- ===================== الإدارة والإعدادات ===================== -->
     <template x-if="currentTab === 'admin'"><div class="space-y-4">
-      <div x-show="isAdmin || can('data')" class="grid grid-cols-3 gap-2" data-adm-nav>
-        <template x-for="v in [['classes','الفصول','fa-door-open'],['subjects','المواد','fa-book'],['teachers','المعلمين','fa-chalkboard-user'],['users','المستخدمين','fa-users'],['settings','الإعدادات','fa-sliders']].filter(v => isAdmin || v[0] !== 'users')" :key="v[0]">
+      <div x-show="admViews.length > 1" class="grid grid-cols-3 gap-2" data-adm-nav>
+        <template x-for="v in admViews" :key="v[0]">
           <button @click="admView = v[0]" class="chip flex flex-col items-center justify-center gap-1 py-3 text-xs" :class="admView === v[0] ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid" :class="v[2]"></i><span x-text="v[1]"></span></button>
         </template>
         <button x-show="isAdmin" @click="openPromotion()" class="chip flex flex-col items-center justify-center gap-1 py-3 text-xs" :class="admView === 'yearEnd' ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid fa-graduation-cap"></i><span>نهاية العام</span></button>
         <button x-show="xlsDefs.length" @click="openXls()" class="chip flex flex-col items-center justify-center gap-1 py-3 text-xs bg-emerald-600 text-white"><i class="fa-solid fa-file-excel"></i><span>استيراد Excel</span></button>
       </div>
+
+      <!-- ===================== الطلاب ===================== -->
+      <template x-if="admView === 'students' && can('students')"><div class="space-y-4" data-adm-students>
+        <div class="flex gap-2">
+          <div class="relative flex-1">
+            <i class="fa-solid fa-search absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
+            <input type="search" x-model="stuSearch" placeholder="بحث بالاسم أو الكود أو الهاتف" class="inp pr-10">
+          </div>
+          <button x-show="can('students', 'e')" @click="openStudentModal()" class="btn btn-p"><i class="fa-solid fa-plus"></i></button>
+        </div>
+        <div class="flex gap-2">
+          <select x-model="stuClass" class="inp inp-sm flex-1">
+            <option value="">كل الفصول</option>
+            <template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name + ' (' + classStudents(c.ID).length + ')'"></option></template>
+            <option x-show="unassignedCount" value="__none" x-text="'بدون فصل (' + unassignedCount + ')'"></option>
+          </select>
+          <select x-model="stuStatus" class="inp inp-sm w-28">
+            <option value="نشط">نشط</option><option value="منقول">منقول</option><option value="متخرج">متخرج</option><option value="">الكل</option>
+          </select>
+        </div>
+        <div x-show="unassignedCount" class="card p-3 flex items-center gap-3 bg-amber-50 border border-amber-200">
+          <i class="fa-solid fa-people-arrows text-amber-600 text-xl"></i>
+          <p class="flex-1 text-xs font-black text-amber-900" x-text="unassignedCount + ' طالب بدون فصل' + (isAdmin ? ' — وزّعهم على الفصول تلقائياً' : ' — يوزعهم المدير على الفصول')"></p>
+          <button x-show="can('data', 'e')" @click="goTab('admin'); admView = 'classes'; openDist(studentGrade(data.Students.find(s => !INACTIVE[s.Status] && !classById(s.Class_ID))))" class="chip bg-amber-600 text-white">توزيع</button>
+        </div>
+        <div class="flex gap-2 justify-between items-start">
+          <p class="text-xs font-black text-slate-500 shrink-0 pt-1" x-text="filteredStudents.length + ' طالب'"></p>
+          <div class="flex gap-1.5 flex-wrap justify-end">
+            <button x-show="can('students', 'e')" @click="openXls()" class="chip bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
+            <button x-show="can('students', 'e')" @click="openImport()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-paste ml-1"></i>لصق أسماء</button>
+            <button @click="stuOut = !stuOut" class="chip border" :class="stuOut ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600'" data-stu-out-btn><i class="fa-solid fa-print ml-1"></i>طباعة وتصدير <i class="fa-solid text-[9px]" :class="stuOut ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
+          </div>
+        </div>
+        <div x-show="stuOut" class="card p-3 space-y-2" data-stu-out>
+              <div class="flex items-center gap-2 flex-wrap"><span class="flex-1 text-xs font-black text-slate-600">كشف بأسماء الطلاب (حسب البحث والفلتر)</span><button @click="printStudentList()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة كشف</button><button @click="toXlsx(() => printStudentList())" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printStudentList"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button></div>
+              <div class="flex items-center gap-2 flex-wrap"><span class="flex-1 text-xs font-black text-slate-600">الكشف الرسمي حسب الفصل</span><button @click="printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID))" class="chip bg-white border text-slate-600" title="كشف بأسماء الطلاب حسب الفصل (الشكل الرسمي)"><i class="fa-solid fa-file-lines ml-1"></i>كشف الفصل</button><button @click="toXlsx(() => printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID)))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printRoster"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button></div>
+              <div class="flex items-center gap-2 flex-wrap"><span class="flex-1 text-xs font-black text-slate-600">بطاقات الطلاب بالباركود</span><button @click="printIdCards(filteredStudents)" class="btn btn-s text-xs px-3" title="طباعة بطاقات الطلاب بالباركود"><i class="fa-solid fa-id-card ml-1"></i>طباعة</button><button @click="toXlsx(() => printIdCards(filteredStudents))" class="btn btn-s text-xs px-3" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printIdCards"><i class="fa-solid fa-file-excel text-emerald-600"></i></button></div>
+        </div>
+        <div class="space-y-2">
+          <template x-for="s in filteredStudents.slice(0, stuLimit)" :key="s.ID">
+            <div @click="openProfile(s)" class="card p-3 flex items-center gap-3 cursor-pointer active:bg-slate-50">
+              <div class="w-11 h-11 rounded-full flex items-center justify-center font-black text-white shrink-0" :class="s.Gender === 'أنثى' ? 'bg-pink-400' : 'bg-indigo-400'" x-text="String(s.Name).charAt(0)"></div>
+              <div class="flex-1 min-w-0">
+                <p class="font-black text-sm truncate" x-text="s.Name"></p>
+                <p class="text-[11px] text-slate-500 font-bold" x-text="'#' + s.Code + ' — ' + (classById(s.Class_ID) ? className(s.Class_ID) : (studentGrade(s) || '') + ' (بدون فصل)') + (INACTIVE[s.Status] ? ' — ' + s.Status : '')"></p>
+              </div>
+              <span x-show="absCount(s.ID)" class="chip bg-rose-50 text-rose-700" x-text="'غ ' + absCount(s.ID)"></span>
+              <span x-show="can('finance') && !isGovFees && studentRemaining(s) > 0" class="chip bg-amber-50 text-amber-700" x-text="fmt(studentRemaining(s))"></span>
+            </div>
+          </template>
+          <button x-show="filteredStudents.length > stuLimit" @click="stuLimit += 60" class="w-full btn btn-s">عرض المزيد</button>
+          <p x-show="!filteredStudents.length" class="text-center text-slate-400 font-bold py-10">لا يوجد طلاب</p>
+        </div>
+      </div></template>
+
 
       <!-- ترحيل آخر العام -->
       <template x-if="isAdmin && admView === 'yearEnd'">
@@ -1722,7 +1723,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
 
       <!-- الإعدادات -->
-      <div x-show="admView === 'settings' || (!isAdmin && !can('data'))" class="space-y-3">
+      <div x-show="admView === 'settings' || admViews.length < 2" class="space-y-3">
         <div x-show="isAdmin" class="card p-0 overflow-hidden" data-sec="school">
           <button @click="setSec = setSec === 'school' ? '' : 'school'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="school"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-indigo-50 text-indigo-600"><i class="fa-solid fa-school"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">بيانات المدرسة</span><span class="block text-[10px] font-bold text-slate-400 truncate">الاسم والمرحلة وأيام الدراسة والحصص والترمات</span></span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'school' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
           <div x-show="setSec === 'school'" class="px-4 pb-4 space-y-3">
