@@ -118,6 +118,18 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
       <!-- جدول المعلم المسجل -->
       <div x-show="user.role === 'teacher' && !user.teacherId" class="card p-4 text-xs font-bold text-amber-800 bg-amber-50">حسابك غير مرتبط باسمك في قائمة المعلمين، لذلك لا يظهر جدولك. اطلب من المدير ربطه من: الإدارة ← المستخدمين.</div>
+      <!-- بداية سريعة -->
+      <div x-show="isAdmin && !data.Classes.length" class="card p-5 border-2 border-dashed border-indigo-200">
+        <p class="font-black mb-2"><i class="fa-solid fa-rocket text-indigo-500 ml-1"></i> البداية</p>
+        <ol class="text-xs font-bold text-slate-600 space-y-1 list-decimal pr-5">
+          <li>من <b>الإدارة ← الإعدادات</b> اضبط اسم المدرسة وأيام الدراسة وعدد الحصص.</li>
+          <li>أضف <b>المواد</b> ثم <b>المعلمين</b> ثم <b>الفصول</b> — أو مرة واحدة من <button @click="openXls()" class="text-emerald-700 underline font-black">ملف Excel</button>.</li>
+          <li>من <b>الجدول ← خطة الحصص</b> حدد لكل فصل: المادة، المعلم، وعدد الحصص في الأسبوع.</li>
+          <li>اضغط <b>توليد تلقائي</b> ثم <b>حفظ</b>.</li>
+          <li>أضف الطلاب (أو استوردهم من Excel) وابدأ تسجيل الحضور.</li>
+        </ol>
+        <button @click="loadDemo()" class="btn btn-s mt-3 text-xs"><i class="fa-solid fa-flask ml-1"></i> أو جرّب ببيانات تجريبية</button>
+      </div>
       <div x-show="myDay" id="myDay" class="card p-4 border-2 border-indigo-100">
         <div class="flex items-center justify-between mb-3">
           <p class="font-black text-sm"><i class="fa-solid fa-chalkboard-user text-indigo-500 ml-1"></i> جدولي <span x-text="myDay?.label"></span> <span class="text-slate-400" x-text="myDay && myDay.label === 'اليوم' ? '— ' + myDay.day : ''"></span></p>
@@ -168,6 +180,17 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
 
       <!-- لوحة المدير: الحصة الحالية في كل الفصول -->
+      <div class="grid grid-cols-3 sm:grid-cols-4 gap-2" data-quick="1">
+        <button @click="openAttFor(attForm.classId)" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-emerald-600 text-white rounded-2xl font-black text-xs shadow-lg shadow-emerald-100"><i class="fa-solid fa-clipboard-check block text-xl mb-1"></i>تسجيل الحضور</button>
+        <button @click="goTab('timetable')" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-indigo-600 text-white rounded-2xl font-black text-xs shadow-lg shadow-indigo-100"><i class="fa-solid fa-calendar-days block text-xl mb-1"></i>الجدول الدراسي</button>
+        <button x-show="can('students', 'e')" @click="goTab('students'); openStudentModal()" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-white border rounded-2xl font-black text-xs text-slate-700"><i class="fa-solid fa-user-plus block text-xl mb-1 text-indigo-500"></i>طالب جديد</button>
+        <button x-show="can('finance', 'e') && !isGovFees" @click="goTab('finance'); openPayModal()" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-white border rounded-2xl font-black text-xs text-slate-700"><i class="fa-solid fa-money-bill-wave block text-xl mb-1 text-emerald-500"></i>تحصيل مصروفات</button>
+        <button x-show="!isStaff" @click="openCtl('exams')" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-white border rounded-2xl font-black text-xs text-slate-700"><i class="fa-solid fa-file-pen block text-xl mb-1 text-indigo-500"></i>رصد الدرجات</button>
+        <button x-show="can('attendance')" @click="openAbsReport()" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-white border rounded-2xl font-black text-xs text-slate-700" data-home-absrep><i class="fa-solid fa-print block text-xl mb-1 text-rose-500"></i>تقرير الغياب</button>
+        <button x-show="isStaff && can('attendance')" @click="openMsg('absent')" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-white border rounded-2xl font-black text-xs text-slate-700"><i class="fa-brands fa-whatsapp block text-xl mb-1 text-emerald-500"></i>رسائل أولياء الأمور</button>
+        <button x-show="can('subs')" @click="goTab('attendance'); attView = 'subs'; loadSubs()" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-white border rounded-2xl font-black text-xs text-slate-700"><i class="fa-solid fa-people-arrows block text-xl mb-1 text-amber-500"></i>الاحتياط اليوم</button>
+      </div>
+
       <div x-show="isStaff && nowBoard" id="nowBoard" class="card p-4">
         <div class="flex items-center justify-between gap-2 mb-3">
           <button @click="moveNow(-1)" :disabled="!nowBoard?.hasPrev" class="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 disabled:opacity-30" title="الحصة السابقة"><i class="fa-solid fa-chevron-right"></i></button>
@@ -206,16 +229,6 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="card p-4 text-center"><p class="text-[10px] font-black text-slate-400">الفصول</p><p class="text-2xl font-black text-amber-600" x-text="data.Classes.length"></p></div>
       </div>
 
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        <button @click="openAttFor(attForm.classId)" class="p-4 bg-emerald-600 text-white rounded-2xl font-black text-sm shadow-lg shadow-emerald-100"><i class="fa-solid fa-clipboard-check block text-2xl mb-1"></i>تسجيل الحضور</button>
-        <button @click="goTab('timetable')" class="p-4 bg-indigo-600 text-white rounded-2xl font-black text-sm shadow-lg shadow-indigo-100"><i class="fa-solid fa-calendar-days block text-2xl mb-1"></i>الجدول الدراسي</button>
-        <button x-show="can('students', 'e')" @click="goTab('students'); openStudentModal()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-user-plus block text-2xl mb-1 text-indigo-500"></i>طالب جديد</button>
-        <button x-show="can('finance', 'e') && !isGovFees" @click="goTab('finance'); openPayModal()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-money-bill-wave block text-2xl mb-1 text-emerald-500"></i>تحصيل مصروفات</button>
-        <button x-show="!isStaff" @click="openCtl('exams')" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-file-pen block text-2xl mb-1 text-indigo-500"></i>رصد الدرجات</button>
-        <button x-show="can('attendance')" @click="openAbsReport()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700" data-home-absrep><i class="fa-solid fa-print block text-2xl mb-1 text-rose-500"></i>تقرير الغياب</button>
-        <button x-show="isStaff && can('attendance')" @click="openMsg('absent')" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-brands fa-whatsapp block text-2xl mb-1 text-emerald-500"></i>رسائل أولياء الأمور</button>
-        <button x-show="can('subs')" @click="goTab('attendance'); attView = 'subs'; loadSubs()" class="p-4 bg-white border rounded-2xl font-black text-sm text-slate-700"><i class="fa-solid fa-people-arrows block text-2xl mb-1 text-amber-500"></i>الاحتياط اليوم</button>
-      </div>
 
       <!-- فصول لم يسجل حضورها -->
       <div x-show="classes.length && missingClasses.length" class="card p-4">
@@ -249,18 +262,6 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="card p-4 border-r-4 border-rose-500"><p class="text-[10px] font-black text-slate-400">المتأخرات على الطلاب</p><p class="text-xl font-black text-rose-600 tabular-nums" x-text="fmt(finStats.outstanding)"></p></div>
       </div>
 
-      <!-- بداية سريعة -->
-      <div x-show="isAdmin && !data.Classes.length" class="card p-5 border-2 border-dashed border-indigo-200">
-        <p class="font-black mb-2"><i class="fa-solid fa-rocket text-indigo-500 ml-1"></i> البداية</p>
-        <ol class="text-xs font-bold text-slate-600 space-y-1 list-decimal pr-5">
-          <li>من <b>الإدارة ← الإعدادات</b> اضبط اسم المدرسة وأيام الدراسة وعدد الحصص.</li>
-          <li>أضف <b>المواد</b> ثم <b>المعلمين</b> ثم <b>الفصول</b> — أو مرة واحدة من <button @click="openXls()" class="text-emerald-700 underline font-black">ملف Excel</button>.</li>
-          <li>من <b>الجدول ← خطة الحصص</b> حدد لكل فصل: المادة، المعلم، وعدد الحصص في الأسبوع.</li>
-          <li>اضغط <b>توليد تلقائي</b> ثم <b>حفظ</b>.</li>
-          <li>أضف الطلاب (أو استوردهم من Excel) وابدأ تسجيل الحضور.</li>
-        </ol>
-        <button @click="loadDemo()" class="btn btn-s mt-3 text-xs"><i class="fa-solid fa-flask ml-1"></i> أو جرّب ببيانات تجريبية</button>
-      </div>
     </div></template>
 
     <!-- ===================== الطلاب ===================== -->
@@ -278,7 +279,6 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name + ' (' + classStudents(c.ID).length + ')'"></option></template>
           <option x-show="unassignedCount" value="__none" x-text="'بدون فصل (' + unassignedCount + ')'"></option>
         </select>
-        <button @click="printIdCards(filteredStudents)" class="btn btn-s text-xs px-3" title="طباعة بطاقات الطلاب بالباركود"><i class="fa-solid fa-id-card"></i></button><button @click="toXlsx(() => printIdCards(filteredStudents))" class="btn btn-s text-xs px-3" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printIdCards"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
         <select x-model="stuStatus" class="inp inp-sm w-28">
           <option value="نشط">نشط</option><option value="منقول">منقول</option><option value="متخرج">متخرج</option><option value="">الكل</option>
         </select>
@@ -293,9 +293,13 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="flex gap-1.5 flex-wrap justify-end">
           <button x-show="can('students', 'e')" @click="openXls()" class="chip bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
           <button x-show="can('students', 'e')" @click="openImport()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-paste ml-1"></i>لصق أسماء</button>
-          <button @click="printStudentList()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة كشف</button><button @click="toXlsx(() => printStudentList())" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printStudentList"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
-          <button @click="printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID))" class="chip bg-white border text-slate-600" title="كشف بأسماء الطلاب حسب الفصل (الشكل الرسمي)"><i class="fa-solid fa-file-lines ml-1"></i>كشف الفصل</button><button @click="toXlsx(() => printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID)))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printRoster"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
+          <button @click="stuOut = !stuOut" class="chip border" :class="stuOut ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600'" data-stu-out-btn><i class="fa-solid fa-print ml-1"></i>طباعة وتصدير <i class="fa-solid text-[9px]" :class="stuOut ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
         </div>
+      </div>
+      <div x-show="stuOut" class="card p-3 space-y-2" data-stu-out>
+            <div class="flex items-center gap-2 flex-wrap"><span class="flex-1 text-xs font-black text-slate-600">كشف بأسماء الطلاب (حسب البحث والفلتر)</span><button @click="printStudentList()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة كشف</button><button @click="toXlsx(() => printStudentList())" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printStudentList"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button></div>
+            <div class="flex items-center gap-2 flex-wrap"><span class="flex-1 text-xs font-black text-slate-600">الكشف الرسمي حسب الفصل</span><button @click="printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID))" class="chip bg-white border text-slate-600" title="كشف بأسماء الطلاب حسب الفصل (الشكل الرسمي)"><i class="fa-solid fa-file-lines ml-1"></i>كشف الفصل</button><button @click="toXlsx(() => printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID)))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printRoster"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button></div>
+            <div class="flex items-center gap-2 flex-wrap"><span class="flex-1 text-xs font-black text-slate-600">بطاقات الطلاب بالباركود</span><button @click="printIdCards(filteredStudents)" class="btn btn-s text-xs px-3" title="طباعة بطاقات الطلاب بالباركود"><i class="fa-solid fa-id-card ml-1"></i>طباعة</button><button @click="toXlsx(() => printIdCards(filteredStudents))" class="btn btn-s text-xs px-3" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printIdCards"><i class="fa-solid fa-file-excel text-emerald-600"></i></button></div>
       </div>
       <div class="space-y-2">
         <template x-for="s in filteredStudents.slice(0, stuLimit)" :key="s.ID">
@@ -773,23 +777,25 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
       <!-- خطة الحصص -->
       <template x-if="ttView === 'plan' && can('plan')"><div class="space-y-3">
-        <div class="card p-4 space-y-3">
-          <p class="text-xs font-bold text-slate-500">حدد لكل فصل المواد التي يدرسها، والمعلم، وعدد الحصص في الأسبوع. التوليد التلقائي يعتمد على هذه الخطة.</p>
-          <button @click="openPs()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white bg-gradient-to-l from-emerald-600 to-teal-700 shadow-md" id="psOpen">
+        <p class="text-xs font-bold text-slate-500 px-1">حدد لكل فصل المواد التي يدرسها، والمعلم، وعدد الحصص في الأسبوع. التوليد التلقائي يعتمد على هذه الخطة.</p>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <button @click="openPs()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white min-w-0 bg-gradient-to-l from-emerald-600 to-teal-700 shadow-md" id="psOpen">
             <span class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-table-cells"></i></span>
             <span class="flex-1 min-w-0"><b class="block text-sm font-black">إعدادات الخطة</b><span class="block text-[11px] font-bold text-emerald-50">الفصول × المواد: عدد الحصص والمعلم — من أعمدة المعلمين، وتتعدل يدوياً</span></span>
             <i class="fa-solid fa-chevron-left"></i>
           </button>
-          <button x-show="custom" @click="customToDefault()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white bg-gradient-to-l from-violet-600 to-fuchsia-700 shadow-md" data-custom-to-default>
+          <button x-show="custom" @click="customToDefault()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white min-w-0 bg-gradient-to-l from-violet-600 to-fuchsia-700 shadow-md" data-custom-to-default>
             <span class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-right-left"></i></span>
             <span class="flex-1 min-w-0"><b class="block text-sm font-black">تطبيق خطة المخصص على الافتراضي</b><span class="block text-[11px] font-bold text-violet-50">خطة الافتراضي تبقى خطة المخصص + المواد والحصص الزائدة الموجودة في الافتراضي فقط</span></span>
             <i class="fa-solid fa-chevron-left"></i>
           </button>
-          <button x-show="can('plan', 'e')" @click="openPlanFix()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white bg-gradient-to-l from-indigo-600 to-violet-700 shadow-md" data-plan-fix>
+          <button x-show="can('plan', 'e')" @click="openPlanFix()" class="w-full flex items-center gap-3 p-3 rounded-2xl text-right text-white min-w-0 bg-gradient-to-l from-indigo-600 to-violet-700 shadow-md" data-plan-fix>
             <span class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-scale-balanced"></i></span>
             <span class="flex-1 min-w-0"><b class="block text-sm font-black">اقتراح تحسين الخطة</b><span class="block text-[11px] font-bold text-indigo-50" x-text="'أقرب تعديل ليناسب ' + totalSlots + ' حصة أسبوعياً لكل فصل ونصاب كل معلم'"></span></span>
             <i class="fa-solid fa-chevron-left"></i>
           </button>
+        </div>
+        <div class="card p-4 space-y-3">
           <div class="flex gap-2">
             <select x-model="asgClass" class="inp flex-1"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
             <button x-show="can('plan', 'e')" @click="openAsgModal()" class="btn btn-p"><i class="fa-solid fa-plus"></i></button>
@@ -865,11 +871,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
         </div>
       </template>
-      <div class="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 pb-1" id="ctlNav">
+      <div class="grid grid-cols-4 gap-1.5" id="ctlNav">
         <template x-for="v in ctlViews" :key="v.id">
-          <div class="flex items-center gap-2 shrink-0">
-            <span x-show="v.sep" class="w-px h-6 bg-slate-300"></span>
-            <button @click="ctlGo(v.id)" class="shrink-0 flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs font-black border"
+          <div class="contents">
+            <p x-show="v.sep" class="col-span-4 text-[10px] font-black text-slate-400 pt-1 flex items-center gap-2"><span class="h-px flex-1 bg-slate-200"></span>التقييمات العامة<span class="h-px flex-1 bg-slate-200"></span></p>
+            <button @click="ctlGo(v.id)" class="flex flex-col items-center justify-center gap-1 px-1 py-2.5 rounded-2xl text-[11px] leading-tight font-black border min-w-0"
               :class="ctl.view === v.id ? (v.gen ? 'bg-slate-700 text-white border-slate-700' : 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-200') : 'bg-white text-slate-600 border-slate-200'">
               <i class="fa-solid" :class="v.icon"></i><span x-text="v.name"></span>
             </button>
@@ -1553,7 +1559,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <div x-show="can('data') && admView === 'classes'" class="space-y-2">
         <!-- توزيع الطلاب على الفصول تلقائياً -->
         <div x-show="can('data', 'e')" class="card p-4 space-y-3 border-2 border-indigo-100" id="distCard">
-          <p class="font-black text-sm"><i class="fa-solid fa-people-arrows text-indigo-500 ml-1"></i> توزيع الطلاب على الفصول تلقائياً</p>
+          <button @click="distOpen = !distOpen" class="w-full flex items-center gap-2 font-black text-sm text-right" data-dist-head><i class="fa-solid fa-people-arrows text-indigo-500"></i><span class="flex-1">توزيع الطلاب على الفصول تلقائياً</span><i class="fa-solid text-xs text-slate-400" :class="distOpen ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
+          <div x-show="distOpen" class="space-y-3">
           <p class="text-[11px] font-bold text-slate-500">يوزع كل طلاب الصف بالتساوي (الأسماء أبجدياً بالتناوب) ويسمي الفصول 1/1، 1/2 ... النوع من الرقم القومي.</p>
           <select x-model="dist.grade" @change="distSuggest()" class="inp inp-sm">
             <option value="">اختر الصف</option>
@@ -1595,6 +1602,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               <button x-show="distStats.classes" @click="printGradeRosters(dist.grade)" class="w-full btn btn-s text-xs"><i class="fa-solid fa-file-lines ml-1"></i> طباعة كشوف كل فصول الصف</button><button x-show="distStats.classes"  class="w-full btn btn-s text-xs" @click="toXlsx(() => printGradeRosters(dist.grade))" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printGradeRosters"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
             </div>
           </template>
+          </div>
         </div>
         <button x-show="can('data', 'e')" @click="openClassModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> فصل جديد</button>
         <template x-for="c in classes" :key="c.ID">
@@ -1649,8 +1657,21 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
       <!-- المستخدمين -->
       <div x-show="isAdmin && admView === 'users'" class="space-y-3">
-        <div class="card p-4 space-y-2">
-          <p class="font-black text-sm">إضافة مستخدم</p>
+        <div class="card p-4 divide-y">
+          <template x-for="u in data.Users" :key="u.Username">
+            <div class="flex justify-between items-center py-2">
+              <div><p class="font-black text-sm" x-text="u.Username"></p><p class="text-[10px] text-slate-400 font-bold" x-text="(ROLE_NAMES[u.Role] || u.Role) + (u.Teacher_ID ? ' — ' + teacherName(u.Teacher_ID) : '') + ' — ' + permSummary(u)"></p></div>
+              <div class="flex gap-1">
+                <button x-show="u.Role !== 'admin'" @click="openPermEdit(u)" class="p-2 text-slate-400" title="الصلاحيات" data-perm-edit><i class="fa-solid fa-user-shield"></i></button>
+                <button @click="resetForm.username = u.Username" class="p-2 text-slate-400" title="تغيير كلمة المرور"><i class="fa-solid fa-key"></i></button>
+                <button x-show="u.Username !== user.username" @click="deleteUser(u)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
+              </div>
+            </div>
+          </template>
+        </div>
+        <div class="card p-4 space-y-2" id="userAdd">
+          <button @click="userAddOpen = !userAddOpen" class="w-full flex items-center gap-2 font-black text-sm text-indigo-700 text-right" data-user-add-head><i class="fa-solid fa-user-plus"></i><span class="flex-1">مستخدم جديد</span><i class="fa-solid text-xs text-slate-400" :class="userAddOpen ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
+          <div x-show="userAddOpen" class="space-y-2">
           <div class="grid grid-cols-2 gap-2">
             <input type="text" x-model="userForm.username" placeholder="اسم المستخدم" class="inp inp-sm">
             <input type="text" x-model="userForm.password" placeholder="كلمة المرور (6 أحرف على الأقل)" class="inp inp-sm">
@@ -1670,19 +1691,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             </table>
           </div>
           </div>
-          <button @click="addUser()" class="w-full btn btn-p">إضافة</button>
-        </div>
-        <div class="card p-4 divide-y">
-          <template x-for="u in data.Users" :key="u.Username">
-            <div class="flex justify-between items-center py-2">
-              <div><p class="font-black text-sm" x-text="u.Username"></p><p class="text-[10px] text-slate-400 font-bold" x-text="(ROLE_NAMES[u.Role] || u.Role) + (u.Teacher_ID ? ' — ' + teacherName(u.Teacher_ID) : '') + ' — ' + permSummary(u)"></p></div>
-              <div class="flex gap-1">
-                <button x-show="u.Role !== 'admin'" @click="openPermEdit(u)" class="p-2 text-slate-400" title="الصلاحيات" data-perm-edit><i class="fa-solid fa-user-shield"></i></button>
-                <button @click="resetForm.username = u.Username" class="p-2 text-slate-400" title="تغيير كلمة المرور"><i class="fa-solid fa-key"></i></button>
-                <button x-show="u.Username !== user.username" @click="deleteUser(u)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
-              </div>
-            </div>
-          </template>
+          <button @click="addUser()" class="w-full btn btn-p" data-user-add>إضافة</button>
+          </div>
         </div>
         <div x-show="permEdit.username" class="card p-4 space-y-2 border-2 border-indigo-200" id="permEdit">
           <p class="font-black text-sm" x-text="'صلاحيات المستخدم: ' + permEdit.username"></p>

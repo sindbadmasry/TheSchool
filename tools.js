@@ -609,6 +609,7 @@ function schoolTools() {
     get distTotalClasses() { return ['boys', 'girls', 'mixed'].reduce((n, k) => n + (Math.max(0, Math.floor(this.num(this.dist[k]))) || 0), 0); },
     openDist(grade) {
       const g = grade || this.dist.grade || this.grades[0] || '';
+      this.distOpen = true;
       this.dist = { grade: g, boys: 0, girls: 0, mixed: 0, plan: null, error: '', done: false };
       this.distSuggest();
       this.admView = 'classes';

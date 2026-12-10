@@ -806,6 +806,7 @@ function del(url) {
     await tab('الطلاب');
     await page.locator('select[x-model="stuClass"]').selectOption({ index: 1 });
     const n = await D(() => document.body._x_dataStack[0].filteredStudents.length);
+    await page.click('[data-stu-out-btn]');
     const html = await printed(() => page.click('button[title^="طباعة بطاقات الطلاب"]'), 'f18-id-cards');
     assert((html.match(/<svg/g) || []).length >= n && (html.match(/class="idc"/g) || []).length === n, 'id cards ' + n);
     const r = await D(() => {
@@ -929,11 +930,12 @@ function del(url) {
   await step('إضافة حساب معلم', async () => {
     await tab('الإدارة');
     await page.locator('button.chip', { hasText: 'المستخدمين' }).click();
+    await D(() => { document.body._x_dataStack[0].userAddOpen = true; });
     await page.fill('input[placeholder="اسم المستخدم"] >> visible=true', 'mona');
     await page.locator('input[placeholder^="كلمة المرور (6"]').fill('mona123');
     await page.locator('select:visible').first().selectOption('teacher');
     await page.locator('select:visible').nth(1).selectOption({ index: 1 });
-    await page.click('button:has-text("إضافة") >> visible=true');
+    await page.click('[data-user-add]');
     await idle();
     await page.waitForFunction(() => document.body._x_dataStack[0].data.Users.length === 2, null, { timeout: 15000 });
     await shot('f05-users');
@@ -1322,6 +1324,7 @@ function del(url) {
     assert(tt.cells.length > 10 && tt.cells.some(c => c.f) && tt.cells.some(c => c.v.includes('\n')), 'timetable sheet ' + tt.cells.length);
     // الزر في الواجهة نفسه (قائمة الطلاب) وبدون فتح نافذة طباعة
     await D(() => { document.body._x_dataStack[0].currentTab = 'students'; });
+    await D(() => { document.body._x_dataStack[0].stuOut = true; });
     const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.locator('[data-xlsx="printStudentList"]:visible').first().click()]);
     assert(!!(await dl.path()) && popups === 0, 'ui button ' + popups);
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'f38-xlsx-buttons.png') });
@@ -1503,6 +1506,7 @@ function del(url) {
   await step('صلاحيات مخصصة لكل صفحة: إضافة مستخدم بصلاحياته، الدخول به، وتعديلها', async () => {
     await tab('الإدارة');
     await page.locator('button.chip', { hasText: 'المستخدمين' }).click();
+    await D(() => { document.body._x_dataStack[0].userAddOpen = true; });
     await page.fill('input[placeholder="اسم المستخدم"] >> visible=true', 'perm1');
     await page.locator('input[placeholder^="كلمة المرور (6"]').fill('perm123');
     await page.selectOption('[data-user-role]', 'staff');
@@ -1510,7 +1514,7 @@ function del(url) {
     await page.uncheck('[data-perm-grid] [data-perm="finance-v"]');
     await page.check('[data-perm-grid] [data-perm="students-d"]');
     await shot('f52-perm-grid');
-    await page.click('button:has-text("إضافة") >> visible=true');
+    await page.click('[data-user-add]');
     await idle();
     await page.waitForFunction(() => document.body._x_dataStack[0].data.Users.some(u => u.Username === 'perm1'), null, { timeout: 15000 });
     const pu = await app(() => JSON.parse(document.body._x_dataStack[0].data.Users.find(u => u.Username === 'perm1').Perms));
@@ -1621,7 +1625,7 @@ function del(url) {
 
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
     await page.setViewportSize({ width: 360, height: 780 });
-    const states = [['home'], ['students'], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }],
+    const states = [['home'], ['students'], ['students', { stuOut: true }], ['admin', { admView: 'users', userAddOpen: true }], ['admin', { admView: 'classes', distOpen: true }], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }],
       ['finance', { finView: 'collect' }], ['finance', { finView: 'plans' }], ['finance', { finView: 'expenses' }], ['grades'], ['admin'], ['admin', { admView: 'settings', setSec: 'school' }], ['admin', { admView: 'settings', setSec: 'sync' }]];
     const ctlViews = ['dash', 'exams', 'seats', 'entry', 'result', 'fail', 'certs', 'reports', 'analysis', 'cards'];
     const bad = [];

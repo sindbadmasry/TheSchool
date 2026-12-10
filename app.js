@@ -305,7 +305,7 @@ function schoolApp() {
     expModal: { show: false }, expForm: {},
 
     // الإدارة
-    admView: 'classes', setSec: '', repPart: 'classes', modeOpen: false,
+    admView: 'classes', setSec: '', repPart: 'classes', modeOpen: false, distOpen: false, userAddOpen: false, stuOut: false,
     planMode: 'default',
     cpEdit: { show: false, custom: false, values: {}, periods: 7, quota: '', grade: '' },
     clsModal: { show: false }, clsForm: {},
