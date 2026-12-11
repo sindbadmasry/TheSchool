@@ -272,7 +272,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <div class="flex gap-2">
         <div class="relative flex-1">
           <i class="fa-solid fa-search absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
-          <input type="search" x-model="stuSearch" placeholder="بحث بالاسم أو الكود أو الهاتف" class="inp pr-10">
+          <input type="search" x-model="stuSearch" placeholder="بحث بالاسم أو الكود أو الهاتف" class="inp !pr-10">
         </div>
         <button x-show="can('students', 'e')" @click="openStudentModal()" class="btn btn-p"><i class="fa-solid fa-plus"></i></button>
       </div>
@@ -1676,8 +1676,23 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
           <button @click="goTab('timetable'); ttView = 'plan'; $nextTick(() => openPs())" class="w-full chip bg-emerald-50 text-emerald-700 justify-center"><i class="fa-solid fa-table-cells ml-1"></i> إعدادات الخطة (كل الفصول والمواد)</button>
         </div>
-        <template x-for="t in teachers" :key="t.ID">
-          <div class="card p-3 flex items-center gap-3">
+        <div class="flex gap-2" data-tch-filter>
+          <div class="relative flex-1 min-w-0">
+            <i class="fa-solid fa-search absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+            <input type="search" x-model="tchSearch" placeholder="الاسم أو المادة أو الفصل" title="بحث بالاسم أو التخصص أو المادة أو الفصل أو الهاتف" class="inp inp-sm !pr-9" data-tch-search>
+          </div>
+          <select x-model="tchSubject" class="inp inp-sm w-32 shrink-0" data-tch-subject>
+            <option value="">كل المواد</option>
+            <template x-for="s in subjects" :key="s.ID"><option :value="s.ID" x-text="s.Name"></option></template>
+          </select>
+        </div>
+        <div x-show="tchSearch.trim() || tchSubject" class="flex items-center justify-between gap-2 text-[11px] font-bold text-slate-500" data-tch-count>
+          <span x-text="filteredTeachers.length + ' من ' + teachers.length + ' معلم'"></span>
+          <button @click="tchSearch = ''; tchSubject = ''" class="chip bg-white border text-slate-600"><i class="fa-solid fa-xmark ml-1"></i>مسح البحث</button>
+        </div>
+        <p x-show="teachers.length && !filteredTeachers.length" class="card p-4 text-center text-sm font-bold text-slate-400" data-tch-empty>لا يوجد معلم مطابق للبحث</p>
+        <template x-for="t in filteredTeachers" :key="t.ID">
+          <div class="card p-3 flex items-center gap-3" data-tch-row>
             <div class="w-11 h-11 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-black" x-text="String(t.Name).charAt(0)"></div>
             <div class="flex-1 min-w-0"><p class="font-black text-sm" x-text="t.Name"></p><p class="text-[11px] text-slate-500 font-bold truncate" x-text="[t.Specialty, t.Phone, (t._unav || []).length ? 'غير متاح ' + t._unav.length + ' حصة' : ''].filter(Boolean).join(' — ')"></p><p class="text-[10px] text-indigo-600 font-bold truncate" x-text="teachingOf(t.ID).map(g => subjectName(g.Subject_ID) + ' ' + g.Periods + '×' + g.Classes.length).join(' • ')"></p></div>
             <span class="chip" :class="teacherQuota(t) && teacherLoad(t.ID) > teacherQuota(t) ? 'bg-rose-100 text-rose-700' : 'bg-indigo-50 text-indigo-700'" x-text="loadText(t) + ' حصة'"></span>

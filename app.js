@@ -307,6 +307,7 @@ function schoolApp() {
 
     // الإدارة
     admView: 'classes', setSec: '', repPart: 'classes', modeOpen: false, distOpen: false, userAddOpen: false, stuOut: false,
+    tchSearch: '', tchSubject: '',
     planMode: 'default',
     cpEdit: { show: false, custom: false, values: {}, periods: 7, quota: '', grade: '' },
     clsModal: { show: false }, clsForm: {},
@@ -1726,6 +1727,26 @@ function schoolApp() {
     openSubjectModal(s) { this.subForm = s ? Object.assign({}, s) : { Name: '', Color: SUBJECT_COLORS[this.data.Subjects.length % SUBJECT_COLORS.length], Notes: '' }; this.subModal.show = true; },
     async saveSubject() { if (await this.run('saveSubject', this.subForm, 'تم الحفظ')) this.subModal.show = false; },
     deleteSubject(s) { this.confirmAction('حذف المادة "' + s.Name + '"؟', () => this.run('deleteSubject', { id: s.ID }, 'تم الحذف')); },
+    /** المعلمون في الإدارة بعد البحث (الاسم، التخصص، الهاتف، المواد والفصول التي يدرّسها) وفلتر المادة */
+    get filteredTeachers() {
+      const words = nameKey(this.tchSearch).split(' ').filter(Boolean), sub = this.tchSubject;
+      if (!words.length && !sub) return this.teachers;
+      // مواد وفصول كل معلم من خطة الحصص
+      const by = {};
+      this.planA.forEach(a => {
+        if (this.isVacant(a)) return;
+        const x = by[a.Teacher_ID] = by[a.Teacher_ID] || { subs: new Set(), text: [] };
+        x.subs.add(String(a.Subject_ID)); x.text.push(this.subjectName(a.Subject_ID), this.className(a.Class_ID));
+      });
+      const subKey = sub ? nameKey(this.subjectName(sub)) : '';
+      return this.teachers.filter(t => {
+        const x = by[t.ID] || { subs: new Set(), text: [] }, spec = nameKey(t.Specialty);
+        // المادة: يدرّسها في الخطة أو هي تخصصه
+        if (sub && !x.subs.has(String(sub)) && !(spec.length > 1 && (spec.includes(subKey) || subKey.includes(spec)))) return false;
+        const hay = nameKey([t.Name, t.Specialty, t.Phone].concat(x.text).join(' | '));
+        return words.every(w => hay.includes(w));
+      });
+    },
     openTeacherModal(t) {
       this.tchForm = t ? Object.assign({}, t, { Quota: this.quotaOf(t), Unavailable: (t._unav || []).slice(), Teaching: this.teachingOf(t.ID) }) : { Name: '', Phone: '', Specialty: '', Max_Per_Day: 0, Quota: '', Unavailable: [], Notes: '', Teaching: [] };
       this.tchModal.show = true;

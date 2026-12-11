@@ -1146,6 +1146,24 @@ function del(url) {
     await D(() => { document.body._x_dataStack[0].admView = 'teachers'; });
     await page.waitForSelector('[data-tch-xls]', { state: 'visible' });
     assert((await page.locator('.card', { hasText: await D(id => document.body._x_dataStack[0].teacherName(id), other) }).first().textContent()).includes('مادة الشبكة 3×1'), 'teacher subjects line');
+    // بحث المعلمين: الاسم (بدون همزات) والمادة والفصل معاً، لا نتائج، المسح، وفلتر المادة
+    {
+      const synced = () => page.waitForFunction(() => document.querySelectorAll('[data-tch-row]').length === document.body._x_dataStack[0].filteredTeachers.length);
+      const find = async q => { await page.fill('[data-tch-search]', q); await synced(); return D(() => document.body._x_dataStack[0].filteredTeachers.map(t => t.ID)); };
+      const T = await D(id => { const a = document.body._x_dataStack[0]; return { n: a.teachers.length, name: a.teacherName(id), cls: a.className(a.teachingOf(id)[0].Classes[0]) }; }, other);
+      assert((await find(T.name.replace(/[أإآ]/g, 'ا'))).includes(other) && (await find('مادة الشبكة')).includes(other) && (await find(T.name.split(' ')[0] + ' ' + T.cls)).includes(other), 'teacher search');
+      // x-show يُظهر العنصر في الإطار التالي: ننتظره بدل الفحص الفوري
+      assert(!(await find('لا يوجد معلم بهذا الاسم')).length, 'teacher search: no results');
+      await page.waitForSelector('[data-tch-empty]', { state: 'visible' });
+      await page.click('[data-tch-count] button'); await synced();
+      await page.waitForSelector('[data-tch-count]', { state: 'hidden' });
+      assert(await page.locator('[data-tch-row]').count() === T.n, 'teacher search cleared');
+      const sid = await D(() => document.body._x_dataStack[0].subjects.find(s => s.Name === 'مادة الشبكة').ID);
+      await page.selectOption('[data-tch-subject]', sid); await synced();
+      const bySub = await D(sid => { const a = document.body._x_dataStack[0]; return a.filteredTeachers.map(t => [t.ID, a.teachingOf(t.ID).some(g => g.Subject_ID === sid) || !!String(t.Specialty || '').trim()]); }, sid);
+      assert(bySub.some(x => x[0] === other) && bySub.length < T.n && bySub.every(x => x[1]), JSON.stringify(bySub));
+      await page.click('[data-tch-count] button'); await synced();
+    }
     if (XLSX) {
       // تصدير شيت المعلمين ← سطر لكل مادة
       const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-tch-export]')]);
@@ -1785,7 +1803,7 @@ function del(url) {
 
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
     await page.setViewportSize({ width: 360, height: 780 });
-    const states = [['home'], ['students'], ['students', { stuOut: true }], ['admin', { admView: 'users', userAddOpen: true }], ['admin', { admView: 'classes', distOpen: true }], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }], ['timetable', { ttView: 'plan', modeOpen: true }],
+    const states = [['home'], ['students'], ['students', { stuOut: true }], ['admin', { admView: 'users', userAddOpen: true }], ['admin', { admView: 'classes', distOpen: true }], ['admin', { admView: 'teachers' }], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }], ['timetable', { ttView: 'plan', modeOpen: true }],
       ['finance', { finView: 'collect' }], ['finance', { finView: 'plans' }], ['finance', { finView: 'expenses' }], ['grades'], ['admin'], ['admin', { admView: 'settings', setSec: 'school' }], ['admin', { admView: 'settings', setSec: 'sync' }]];
     const ctlViews = ['dash', 'exams', 'seats', 'entry', 'result', 'fail', 'certs', 'reports', 'analysis', 'cards'];
     const bad = [];
