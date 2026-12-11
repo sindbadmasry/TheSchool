@@ -11,6 +11,12 @@ const WARN_NAMES = ['', 'الأول', 'الثاني', 'الثالث (الأخي�
 const DEFAULT_DUTY_PLACES = 'الطابور الصباحي,الفسحة - الفناء,الفسحة - الممرات,الانصراف';
 const ORDINALS = ['الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس', 'السابع', 'الثامن', 'التاسع', 'العاشر', 'الحادي عشر', 'الثاني عشر'];
 /** مجموعات حذف البيانات؛ needs = ما يُحذف معها إجبارياً حتى لا تبقى سجلات بلا أصل */
+/** أسماء الجداول لشاشة حجم البيانات */
+const SHEET_AR = { Settings: 'الإعدادات', Classes: 'الفصول', Subjects: 'المواد', Teachers: 'المعلمين', Students: 'الطلاب', Assignments: 'خطة الحصص', Timetable: 'الجدول',
+  Assignments_X: 'خطة الحصص (المخصص)', Timetable_X: 'الجدول (المخصص)', Attendance: 'الحضور', Exams: 'الدرجات', FeePlans: 'بنود الرسوم', FeePayments: 'المدفوعات',
+  Expenses: 'المصروفات', Substitutes: 'الاحتياط', Warnings: 'الإنذارات', Duties: 'الإشراف', Control: 'الكنترول' };
+/** تحذير الحجم: سجل واحد (لا يمكن تقسيمه) فوق نصف حد الجزء، أو مساحة الخطة المجانية (1 جيجا) فوق 70% */
+const SIZE_ROW_WARN = 0.5, SIZE_TOTAL_WARN = 0.7, FREE_STORAGE = 1024 * 1024 * 1024;
 const WIPE_GROUPS = [
   { k: 'att', label: 'الحضور والغياب والإنذارات والاحتياط', sheets: ['Attendance', 'Warnings', 'Substitutes'] },
   { k: 'exams', label: 'الامتحانات والدرجات والكنترول (اللجان وأرقام الجلوس)', sheets: ['Exams', 'Control'] },
@@ -585,6 +591,51 @@ function schoolTools() {
       if (!this.backupAt) return 'لم تُنزّل نسخة احتياطية من هذا الجهاز بعد';
       return 'آخر نسخة: ' + this.dateKey(new Date(this.backupAt));
     },
+
+    /* ================= حجم البيانات ================= */
+    /**
+     * حجم كل مستند في قاعدة البيانات (تقدير من البيانات على الجهاز بنفس توزيع الصفوف على المستندات).
+     * المستند الأكبر من حد الجزء يُقسَّم تلقائياً عند الحفظ، فالخطر الحقيقي: سجل واحد كبير جداً أو امتلاء المساحة المجانية.
+     */
+    get dbSize() {
+      const F = window.SchoolFirebase, E = window.SchoolEngine;
+      if (!F || !F.rowBytes || !E) return null;
+      const docs = [], rows = [];
+      let total = 0;
+      Object.keys(SHEET_AR).forEach(n => {
+        const list = this.data[n];
+        if (!Array.isArray(list) || !list.length) return;
+        const per = memo_(list, 'docBytes', () => {
+          const key = E.KEY_COLS[n] || 'ID', full = !!E.FULL_SHEETS[n], b = {};
+          let big = { bytes: 0, row: null };
+          list.forEach(r => {
+            const clean = {}; Object.keys(r).forEach(k => { if (k.charAt(0) !== '_') clean[k] = r[k]; });
+            const id = F.bucketOf(n, r), by = F.rowBytes(full ? undefined : r[key], clean);
+            b[id] = (b[id] || 0) + by;
+            if (by > big.bytes) big = { bytes: by, row: r };
+          });
+          return { b, big };
+        });
+        Object.keys(per.b).forEach(id => { total += per.b[id]; docs.push({ sheet: n, name: SHEET_AR[n], id, label: this.docLabel(n, id), bytes: per.b[id], parts: Math.max(1, Math.ceil(per.b[id] / F.PART_BYTES)) }); });
+        if (per.big.bytes) rows.push({ sheet: n, name: SHEET_AR[n], bytes: per.big.bytes, title: per.big.row.Name || per.big.row.Key || per.big.row.ID || '' });
+      });
+      docs.sort((a, b) => b.bytes - a.bytes);
+      rows.sort((a, b) => b.bytes - a.bytes);
+      const warn = [];
+      rows.filter(r => r.bytes >= F.PART_BYTES * SIZE_ROW_WARN).forEach(r => warn.push('سجل في «' + r.name + '»' + (r.title ? ' (' + r.title + ')' : '') + ' حجمه ' + this.kb(r.bytes) + ' — يقترب من حد السجل الواحد (' + this.kb(F.PART_BYTES) + ') ولا يمكن تقسيمه. قلّل النص الطويل فيه.'));
+      if (total >= FREE_STORAGE * SIZE_TOTAL_WARN) warn.push('حجم البيانات ' + this.kb(total) + ' = ' + Math.round(total / FREE_STORAGE * 100) + '% من مساحة الخطة المجانية (1 جيجا). نزّل نسخة احتياطية واحذف بيانات الأعوام القديمة.');
+      return { docs, total, split: docs.filter(d => d.parts > 1).length, biggest: docs[0] || null, maxRow: rows[0] || null, warn, partLimit: F.PART_BYTES, docLimit: F.DOC_LIMIT };
+    },
+    /** اسم المستند للعرض: الشهر والفصل، أو مجموعة الطلاب، أو امتحان الكنترول */
+    docLabel(n, id) {
+      if (id === 'all') return '';
+      if (n === 'Students') return 'مجموعة ' + (Number(String(id).slice(1)) + 1);
+      const m = /^(\d{4}-\d{2})_(.+)$/.exec(id);
+      if (m) return m[1] + ' — ' + (m[2] === 'T' ? 'المعلمين' : this.className(m[2]));
+      return id;
+    },
+    kb(b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + ' م.ب' : Math.max(1, Math.round(b / 1024)) + ' ك.ب'; },
+    get sizeWarn() { const s = this.isAdmin && this.dbSize; return s && s.warn.length ? s.warn : null; },
 
     /* ================= الرقم القومي ================= */
     /** عند كتابة الرقم القومي في نموذج الطالب: النوع وتاريخ الميلاد تلقائياً */

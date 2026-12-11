@@ -1803,7 +1803,7 @@ function del(url) {
 
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
     await page.setViewportSize({ width: 360, height: 780 });
-    const states = [['home'], ['students'], ['students', { stuOut: true }], ['admin', { admView: 'users', userAddOpen: true }], ['admin', { admView: 'classes', distOpen: true }], ['admin', { admView: 'teachers' }], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }], ['timetable', { ttView: 'plan', modeOpen: true }],
+    const states = [['home'], ['students'], ['students', { stuOut: true }], ['admin', { admView: 'users', userAddOpen: true }], ['admin', { admView: 'settings', setSec: 'size' }], ['admin', { admView: 'classes', distOpen: true }], ['admin', { admView: 'teachers' }], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }], ['timetable', { ttView: 'plan', modeOpen: true }],
       ['finance', { finView: 'collect' }], ['finance', { finView: 'plans' }], ['finance', { finView: 'expenses' }], ['grades'], ['admin'], ['admin', { admView: 'settings', setSec: 'school' }], ['admin', { admView: 'settings', setSec: 'sync' }]];
     const ctlViews = ['dash', 'exams', 'seats', 'entry', 'result', 'fail', 'certs', 'reports', 'analysis', 'cards'];
     const bad = [];

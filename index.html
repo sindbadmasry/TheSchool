@@ -116,6 +116,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="flex-1"><p class="font-black text-sm text-amber-900">حان وقت النسخة الاحتياطية الأسبوعية</p><p class="text-[11px] font-bold text-amber-700" x-text="backupText"></p></div>
         <button @click="doBackup()" class="chip bg-amber-600 text-white"><i class="fa-solid fa-download ml-1"></i>تنزيل</button>
       </div>
+      <div x-show="sizeWarn" class="card p-3 flex items-center gap-3 bg-rose-50 border border-rose-200" data-size-warn>
+        <i class="fa-solid fa-database text-rose-600 text-xl"></i>
+        <div class="flex-1 min-w-0"><p class="font-black text-sm text-rose-900">تحذير: حجم البيانات يقترب من الحد</p><p class="text-[11px] font-bold text-rose-700 break-words" x-text="(sizeWarn || [])[0]"></p></div>
+        <button @click="goTab('admin'); admView = 'settings'; setSec = 'size'" class="chip bg-rose-600 text-white">التفاصيل</button>
+      </div>
       <!-- جدول المعلم المسجل -->
       <div x-show="user.role === 'teacher' && !user.teacherId" class="card p-4 text-xs font-bold text-amber-800 bg-amber-50">حسابك غير مرتبط باسمك في قائمة المعلمين، لذلك لا يظهر جدولك. اطلب من المدير ربطه من: الإدارة ← المستخدمين.</div>
       <!-- بداية سريعة -->
@@ -1848,6 +1853,36 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <p class="text-[11px] font-bold text-slate-500">ملف Excel بكل بيانات المدرسة، يمكن استيراده لاحقاً لاسترجاع البيانات. يذكّرك التطبيق كل أسبوع.</p>
             <p class="text-[11px] font-bold text-slate-600" x-text="backupText"></p>
             <button @click="doBackup()" class="w-full btn btn-s"><i class="fa-solid fa-download ml-1"></i> تنزيل نسخة احتياطية الآن</button>
+          </div>
+        </div>
+
+        <div x-show="isAdmin" class="card p-0 overflow-hidden" data-sec="size">
+          <button @click="setSec = setSec === 'size' ? '' : 'size'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="size"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center" :class="sizeWarn ? 'bg-rose-50 text-rose-600' : 'bg-indigo-50 text-indigo-600'"><i class="fa-solid fa-database"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">حجم البيانات</span><span class="block text-[10px] font-bold text-slate-400 truncate" x-text="dbSize ? 'الإجمالي ' + kb(dbSize.total) + ' — أكبر مستند ' + (dbSize.biggest ? kb(dbSize.biggest.bytes) : '0') : 'حجم كل مستند والتقسيم التلقائي'"></span></span><span x-show="sizeWarn" class="chip bg-rose-100 text-rose-700">تحذير</span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'size' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
+          <div x-show="setSec === 'size'" class="px-4 pb-4 space-y-3">
+            <p class="text-[11px] font-bold text-slate-500">حد Firebase للمستند الواحد 1 ميجا. أي مستند يكبر عن <span x-text="dbSize ? kb(dbSize.partLimit) : '700 ك.ب'"></span> يتقسم تلقائياً لأجزاء عند الحفظ، فلا تتوقف الكتابة. التحذير يظهر لو سجل واحد كبر جداً (لا يمكن تقسيمه) أو المساحة المجانية قربت تخلص. الأحجام تقريبية من البيانات على الجهاز.</p>
+            <template x-if="dbSize">
+              <div class="space-y-3">
+                <div class="grid grid-cols-3 gap-2 text-center">
+                  <div class="bg-slate-50 rounded-xl p-2"><p class="text-sm font-black tabular-nums" x-text="kb(dbSize.total)"></p><p class="text-[10px] font-black text-slate-400">الإجمالي</p></div>
+                  <div class="bg-slate-50 rounded-xl p-2"><p class="text-sm font-black tabular-nums" x-text="dbSize.docs.length"></p><p class="text-[10px] font-black text-slate-400">مستند</p></div>
+                  <div class="bg-slate-50 rounded-xl p-2"><p class="text-sm font-black tabular-nums" x-text="dbSize.split"></p><p class="text-[10px] font-black text-slate-400">مقسّم تلقائياً</p></div>
+                </div>
+                <div x-show="dbSize.warn.length" class="p-3 rounded-2xl bg-rose-50 text-[11px] font-bold text-rose-700 space-y-1 break-words" data-size-warnings>
+                  <template x-for="(w, i) in dbSize.warn" :key="i"><p x-text="'⚠ ' + w"></p></template>
+                </div>
+                <p x-show="dbSize.maxRow" class="text-[11px] font-bold text-slate-500" x-text="dbSize.maxRow ? 'أكبر سجل: ' + dbSize.maxRow.name + (dbSize.maxRow.title ? ' (' + dbSize.maxRow.title + ')' : '') + ' — ' + kb(dbSize.maxRow.bytes) + ' من ' + kb(dbSize.partLimit) : ''"></p>
+                <p class="text-xs font-black text-slate-600">أكبر المستندات</p>
+                <template x-for="d in dbSize.docs.slice(0, 12)" :key="d.sheet + d.id">
+                  <div class="space-y-1" data-size-doc>
+                    <div class="flex items-center justify-between gap-2 text-[11px] font-bold">
+                      <span class="min-w-0 truncate"><span class="font-black" x-text="d.name"></span><span class="text-slate-400" x-text="d.label ? ' — ' + d.label : ''"></span></span>
+                      <span class="flex items-center gap-1 shrink-0"><span x-show="d.parts > 1" class="chip bg-indigo-50 text-indigo-700 text-[10px]" x-text="'مقسّم ' + d.parts + ' أجزاء'"></span><span class="tabular-nums text-slate-500" x-text="kb(d.bytes)"></span></span>
+                    </div>
+                    <div class="h-1.5 rounded-full bg-slate-100 overflow-hidden"><div class="h-full rounded-full" :class="d.bytes / d.parts / dbSize.docLimit >= 0.6 ? 'bg-amber-500' : 'bg-emerald-500'" :style="'width:' + Math.max(1, Math.min(100, Math.round(d.bytes / d.parts / dbSize.docLimit * 100))) + '%'"></div></div>
+                  </div>
+                </template>
+              </div>
+            </template>
           </div>
         </div>
 

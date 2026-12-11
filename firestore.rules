@@ -19,7 +19,8 @@ service cloud.firestore {
     // صلاحيات مخصصة لكل صفحة: مستند الدخول فيه w = الجداول المسموح الكتابة فيها (AttendanceT = حضور المعلمين) و rf = قراءة المالية
     function login() { return get(loginPath()).data; }
     function custom() { return 'w' in login(); }
-    function isTeacherAtt(sheet, bucket) { return sheet == 'Attendance' && bucket.matches('.*_T$'); }
+    // حضور المعلمين: مجموعة الشهر _T وأجزاؤها لو اتقسمت (_T~1, _T~2 ...)
+    function isTeacherAtt(sheet, bucket) { return sheet == 'Attendance' && bucket.matches('.*_T(~[0-9]+)?$'); }
     function customWrite(sheet, bucket) {
       return (isTeacherAtt(sheet, bucket) && 'AttendanceT' in login().w)
         || (!isTeacherAtt(sheet, bucket) && sheet in login().w);
@@ -29,7 +30,7 @@ service cloud.firestore {
         || (active() && role() != 'admin' && custom() && customWrite(sheet, bucket))
         || (active() && !custom() && role() == 'staff' && sheet in ['Students', 'Attendance', 'Exams', 'FeePayments', 'Expenses', 'Substitutes', 'Warnings', 'Duties', 'Control'])
         // المعلم: الحضور (بدون حضور المعلمين) والدرجات فقط
-        || (active() && !custom() && role() == 'teacher' && ((sheet == 'Attendance' && !bucket.matches('.*_T$')) || sheet == 'Exams'));
+        || (active() && !custom() && role() == 'teacher' && ((sheet == 'Attendance' && !isTeacherAtt(sheet, bucket)) || sheet == 'Exams'));
     }
     function canReadFinance() {
       return isAdmin() || (active() && custom() && login().rf == true) || (active() && !custom() && isStaff());

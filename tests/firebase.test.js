@@ -373,6 +373,39 @@ async function main() {
     fail(await A.call('deleteClass', { id: cls }), /به طلاب/);
   });
 
+  await step('المستند الكبير يتقسم تلقائياً لأجزاء (حد 1 ميجا) ويرجع كاملاً', async () => {
+    const tb = A.app.firestore().collection('data').doc('Teachers').collection('buckets');
+    const B = client(); ok(await B.call('login', { username: 'admin', password: 'secret1' })); await B.sync();
+    // 5 معلمين بملاحظات 200 ك.ب لكل واحد = أكبر من 700 ك.ب ← المجموعة "all" تتقسم
+    const big = k => (String(k).repeat(10) + 'ملاحظة طويلة '.repeat(8000)).trim();
+    const ids = [];
+    for (let k = 0; k < 5; k++) ids.push(ok(await A.run('saveTeacher', { Name: 'معلم كبير ' + k, Notes: big(k) })).id);
+    const parts = (await tb.get()).docs.map(d => d.id).sort();
+    assert(parts.includes('all~1'), parts.join());
+    assert((await tb.doc('all').get()).data().parts === parts.length, 'parts count');
+    // جهاز جديد (تحميل كامل) وجهاز بمزامنة تفاضلية: كل المعلمين كاملين
+    const F = client(); ok(await F.call('login', { username: 'admin', password: 'secret1' })); await F.sync(true);
+    await B.sync();
+    [A, F, B].forEach(c => ids.forEach((id, k) => assert.strictEqual(c.data.Teachers.find(t => t.ID === id).Notes, big(k))));
+    assert.strictEqual(F.data.Teachers.length, A.data.Teachers.length);
+    // تعديل صغير على معلم عادي يعيد كتابة الأجزاء، والمزامنة التفاضلية سليمة
+    const t0 = A.data.Teachers.find(t => !ids.includes(t.ID));
+    ok(await A.run('saveTeacher', Object.assign({}, t0, { Phone: '01000000123' })));
+    await B.sync();
+    assert.strictEqual(B.data.Teachers.length, A.data.Teachers.length);
+    assert.strictEqual(B.data.Teachers.find(t => t.ID === t0.ID).Phone, '01000000123');
+    // سجل واحد أكبر من حد الجزء: يُرفض برسالة واضحة ولا يُحفظ شيء
+    fail(await A.call('saveTeacher', { Name: 'معلم ضخم', Notes: 'ب'.repeat(400000) }), /كبير جداً/);
+    // الحذف يصغّر المجموعة فتُحذف الأجزاء الزائدة
+    for (const id of ids) ok(await A.run('deleteTeacher', { id }));
+    assert.deepStrictEqual((await tb.get()).docs.map(d => d.id), ['all']);
+    assert.strictEqual((await tb.doc('all').get()).data().parts, undefined);
+    await B.sync(); await F.sync();
+    [B, F].forEach(c => { assert.strictEqual(c.data.Teachers.length, A.data.Teachers.length); assert(!c.data.Teachers.some(t => ids.includes(t.ID))); });
+    // قواعد الأمان: جزء حضور المعلمين (_T~1) محمي مثل الأصل
+    await denied(teacher.app.firestore().collection('data').doc('Attendance').collection('buckets').doc('2026-12_T~1').set({ v: 1, rows: {} }));
+  });
+
   await step('المزامنة بدون تغييرات لا تجلب أي بيانات', async () => {
     await A.sync();
     const before = await A.sync();

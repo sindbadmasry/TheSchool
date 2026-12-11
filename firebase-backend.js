@@ -48,6 +48,51 @@
   /** حقل m للفلترة بالتاريخ (الأرشفة): الشهر، أو 9999 لما ليس له تاريخ فيظهر دائماً */
   const bucketMonth = (name, bid) => (/^\d{4}-\d{2}/.test(bid) ? bid.slice(0, 7) : '9999');
 
+  /* ---- حجم المستندات: حد Firestore ‏1 ميجا للمستند، فالمجموعة الكبيرة تُقسَّم تلقائياً لأجزاء ---- */
+  const DOC_LIMIT = 1048576;
+  /** أقصى حجم لجزء واحد (هامش أمان تحت الحد) */
+  const PART_BYTES = 700 * 1024;
+  /** حجم الحقول الثابتة واسم المستند (تقدير بزيادة) */
+  const DOC_OVERHEAD = 1024;
+  /** أقصى حجم لكتابة واحدة (حد Firestore ‏10 ميجا للمعاملة) */
+  const TX_BYTES = 9 * 1024 * 1024;
+  /** الجزء رقم k من المجموعة bid: bid~k (الجزء الأول هو المستند الأصلي) */
+  const partId = (bid, k) => (k ? bid + '~' + k : bid);
+  const baseId = id => String(id).replace(/~\d+$/, '');
+  function utf8Len(str) {
+    let n = 0;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      if (c < 0x80) n += 1; else if (c < 0x800) n += 2; else if (c >= 0xD800 && c <= 0xDBFF) { n += 4; i++; } else n += 3;
+    }
+    return n;
+  }
+  /** حجم القيمة في تخزين Firestore (نص = بايتات UTF-8 + 1، رقم 8، خريطة = مفاتيحها وقيمها) */
+  function valueBytes(v) {
+    if (v === null || v === undefined || typeof v === 'boolean') return 1;
+    if (typeof v === 'string') return utf8Len(v) + 1;
+    if (typeof v !== 'object' || v instanceof Date) return 8;
+    if (Array.isArray(v)) { let n = 0; for (const x of v) n += valueBytes(x); return n; }
+    let n = 0; for (const k of Object.keys(v)) n += utf8Len(k) + 1 + valueBytes(v[k]); return n;
+  }
+  /** حجم صف داخل المستند (مع مفتاحه في خريطة الصفوف) */
+  const rowBytes = (id, row) => (id === undefined ? 0 : utf8Len(String(id)) + 1) + valueBytes(row);
+  /** تقسيم الصفوف [مفتاح، صف] على أجزاء لا يتجاوز كل منها PART_BYTES */
+  function chunkRows(entries) {
+    const parts = [[]];
+    let size = DOC_OVERHEAD;
+    entries.forEach(e => {
+      const b = rowBytes(e[0], e[1]);
+      if (b + DOC_OVERHEAD > PART_BYTES) {
+        const err = new Error('سجل واحد كبير جداً (' + Math.round(b / 1024) + ' ك.ب) ولا يمكن حفظه — الحد للسجل الواحد ' + Math.round(PART_BYTES / 1024) + ' ك.ب. قلّل النص الطويل فيه.');
+        err.tooBig = true; throw err;
+      }
+      if (size + b > PART_BYTES && parts[parts.length - 1].length) { parts.push([]); size = DOC_OVERHEAD; }
+      parts[parts.length - 1].push(e); size += b;
+    });
+    return parts;
+  }
+
   function friendlyError(e) {
     const code = e && e.code;
     if (code && NETWORK_CODES[code]) return { success: false, network: true, error: 'فشل الاتصال بالخادم. تأكد من الإنترنت.' };
@@ -127,7 +172,9 @@
 
     function rowsOfDocs(name, docs) {
       const out = [];
-      docs.forEach(d => {
+      // أجزاء المجموعة الواحدة بترتيبها (bid ثم bid~1 ثم bid~2 ...)
+      const key = d => [baseId(d.id), Number((d.data() || {}).part) || 0];
+      docs.slice().sort((a, b) => { const x = key(a), y = key(b); return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1]; }).forEach(d => {
         const x = d.data();
         if (Array.isArray(x.list)) x.list.forEach(r => out.push(r));
         else Object.keys(x.rows || {}).forEach(k => out.push(x.rows[k]));
@@ -164,7 +211,7 @@
         } else {
           const s = await buckets(n).where('v', '>', Number(known[n]) || 0).get();
           const changed = {};
-          s.docs.forEach(d => { changed[d.id] = 1; });
+          s.docs.forEach(d => { changed[baseId(d.id)] = 1; });
           rows = prev.filter(r => !changed[bucketOf(n, r)]).concat(rowsOfDocs(n, s.docs));
         }
         if (core.DATED_SHEETS[n] && sinceDay) rows = rows.filter(r => { const d = String(r.Date || '').slice(0, 10); return !d || d >= sinceDay; });
@@ -236,16 +283,33 @@
           else Object.keys(plan[n].buckets).forEach(bid => refs.push({ n, bid, ref: buckets(n).doc(bid) }));
         });
         const snaps = await Promise.all(refs.map(x => tx.get(x.ref)));
+        // المجموعة المقسّمة: نقرأ باقي أجزائها (كل القراءات قبل أي كتابة)
+        const extra = await Promise.all(refs.map((x, i) => {
+          const parts = snaps[i].exists ? Number(snaps[i].data().parts) || 1 : 1;
+          return Promise.all(Array.from({ length: parts - 1 }, (_, k) => tx.get(buckets(x.n).doc(partId(x.bid, k + 1)))));
+        }));
         const meta = metaSnap.data();
         const counter = (Number(meta.counter) || 0) + 1;
         const before = fullVersions(meta.versions);
         const versions = Object.assign({}, meta.versions || {});
         let dupRow = false;
         const merged = {};
+        const writes = [];
         refs.forEach((x, i) => {
           const p = plan[x.n];
-          if (p.list) { tx.set(x.ref, { v: counter, m: '9999', list: p.list }); return; }
-          const rows = Object.assign({}, snaps[i].exists ? snaps[i].data().rows : {});
+          const oldParts = 1 + extra[i].length;
+          // الكتابة بأجزاء: الأول في المستند الأصلي (ومعه عدد الأجزاء)، والباقي bid~k، والأجزاء الزائدة تُحذف
+          const put = (chunks, field, m) => {
+            chunks.forEach((c, k) => {
+              const doc = { v: counter, m, [field]: field === 'list' ? c.map(e => e[1]) : Object.fromEntries(c) };
+              if (k) doc.part = k; else if (chunks.length > 1) doc.parts = chunks.length;
+              writes.push({ ref: k ? buckets(x.n).doc(partId(x.bid, k)) : x.ref, doc });
+            });
+            for (let k = chunks.length; k < oldParts; k++) writes.push({ ref: buckets(x.n).doc(partId(x.bid, k)), del: true });
+          };
+          if (p.list) { put(chunkRows(p.list.map(r => [undefined, r])), 'list', '9999'); return; }
+          const rows = {};
+          [snaps[i]].concat(extra[i]).forEach(sn => { if (sn.exists) Object.assign(rows, sn.data().rows || {}); });
           const b = p.buckets[x.bid];
           Object.keys(b.del).forEach(id => { delete rows[id]; });
           Object.keys(b.set).forEach(id => {
@@ -254,8 +318,11 @@
             const v = mergeRow(rows[id], ctx.base[x.n] && ctx.base[x.n][id], b.set[id]);
             rows[id] = v; merged[x.n + '\u0000' + id] = v;
           });
-          tx.set(x.ref, { v: counter, m: bucketMonth(x.n, x.bid), rows });
+          put(chunkRows(Object.keys(rows).map(id => [id, rows[id]])), 'rows', bucketMonth(x.n, x.bid));
         });
+        if (writes.length > MAX_DOCS) throw Object.assign(new Error('العملية كبيرة جداً لمرة واحدة (' + writes.length + ' مستند). قسّم الملف إلى أكثر من ملف.'), { tooBig: true });
+        if (writes.reduce((n, w) => n + (w.del ? 0 : valueBytes(w.doc)), 0) > TX_BYTES) throw Object.assign(new Error('حجم العملية أكبر من المسموح في كتابة واحدة. قسّم الملف إلى أكثر من ملف — مثلاً لكل ترم أو لكل صف.'), { tooBig: true });
+        writes.forEach(w => { if (w.del) tx.delete(w.ref); else tx.set(w.ref, w.doc); });
         names.forEach(n => { versions[n] = counter; });
         tx.update(metaRef, { counter, versions });
         if (reqRef) tx.set(reqRef, { at: new Date().toISOString(), action: ctx.action, result: ctx.small || {} });
@@ -276,7 +343,9 @@
       const nDocs = Object.keys(plan).reduce((n, k) => n + (plan[k].list ? 1 : Object.keys(plan[k].buckets).length), 0);
       if (nDocs > MAX_DOCS) return { success: false, error: 'العملية كبيرة جداً لمرة واحدة (' + nDocs + ' مستند). قسّم الملف إلى أكثر من ملف — مثلاً الحضور أو الدرجات لكل ترم على حدة.' };
       const small = result.id ? { id: result.id } : {};
-      const c = await commit(plan, { requestId: ctx.requestId, action, base: out.base, small });
+      let c;
+      try { c = await commit(plan, { requestId: ctx.requestId, action, base: out.base, small }); }
+      catch (e) { if (e && e.tooBig) return { success: false, error: e.message }; throw e; }
       if (c.duplicate) return Object.assign({ success: true, duplicate: true, changes: {} }, c.result);
       const changes = {}, versions = {};
       Object.keys(plan).forEach(n => {
@@ -481,12 +550,14 @@
           const cnt = Array.isArray(x.list) ? x.list.length : Object.keys(x.rows || {}).length;
           if (!cnt) return;
           rowsDeleted += cnt;
-          refs.push({ ref: d.ref, doc: core.FULL_SHEETS[n] ? { v, m: '9999', list: [] } : { v, m: bucketMonth(n, d.id), rows: {} } });
+          // أجزاء المجموعات المقسّمة تُحذف (المستند الأصلي يُفرَّغ برقم إصدار جديد)
+          if (baseId(d.id) !== d.id) refs.push({ ref: d.ref, del: true });
+          else refs.push({ ref: d.ref, doc: core.FULL_SHEETS[n] ? { v, m: '9999', list: [] } : { v, m: bucketMonth(n, d.id), rows: {} } });
         });
       }
       for (let i = 0; i < refs.length; i += MAX_DOCS) {
         const b = db.batch();
-        refs.slice(i, i + MAX_DOCS).forEach(x => b.set(x.ref, x.doc));
+        refs.slice(i, i + MAX_DOCS).forEach(x => { if (x.del) b.delete(x.ref); else b.set(x.ref, x.doc); });
         await b.commit();
       }
       const counter = await db.runTransaction(async tx => {
@@ -532,7 +603,7 @@
     return { call, logout, authReady, app, db, auth, bucketOf };
   }
 
-  const api = { create, bucketOf };
+  const api = { create, bucketOf, rowBytes, DOC_LIMIT, PART_BYTES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SchoolFirebase = api;
 })(typeof window !== 'undefined' ? window : globalThis);
