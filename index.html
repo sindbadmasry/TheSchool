@@ -20,6 +20,7 @@
 <script src="tools.js"></script>
 <script src="control.js"></script>
 <script src="printxlsx.js"></script>
+<script src="ux.js"></script>
 <script src="app.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
@@ -27,6 +28,9 @@
 <style>
 body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparent; }
 [x-cloak] { display: none !important; }
+.tt-flash { outline: 3px solid #6366f1; outline-offset: 2px; animation: ttflash .6s ease-in-out 5 alternate; position: relative; z-index: 2; }
+@keyframes ttflash { from { outline-color: #6366f1; transform: scale(1); } to { outline-color: rgba(99,102,241,.25); transform: scale(1.06); } }
+.tt-drop { outline: 3px dashed #6366f1; outline-offset: 1px; }
 .custom-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; }
 .custom-scrollbar::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 10px; }
 :where(.inp) { width: 100%; }
@@ -57,6 +61,12 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   .side-link:hover { background: rgba(255,255,255,.07); color: #fff; }
   .side-link.on { background: #4f46e5; color: #fff; box-shadow: 0 8px 20px -6px rgba(79,70,229,.6); }
   .side-link i { width: 1.25rem; text-align: center; }
+  .side-group { padding: .35rem 1rem .3rem; font-size: 10.5px; font-weight: 900; color: #64748b; letter-spacing: .02em; }
+  .side-subs { display: flex; flex-direction: column; gap: 2px; margin: .3rem 1.6rem .4rem 0; padding-right: .6rem; border-right: 2px solid rgba(255,255,255,.08); }
+  .side-sub { display: flex; align-items: center; gap: .55rem; width: 100%; padding: .42rem .7rem; border-radius: .7rem; font-size: 12.5px; font-weight: 700; color: #94a3b8; text-align: right; transition: all .15s; }
+  .side-sub:hover { color: #fff; background: rgba(255,255,255,.06); }
+  .side-sub.on { color: #fff; background: rgba(99,102,241,.28); }
+  .side-sub i { width: 1rem; text-align: center; font-size: 11px; opacity: .85; }
   #homeGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; align-items: start; }
   #homeGrid > * { grid-column: 1 / -1; margin: 0 !important; }
   #homeGrid > .lg-half { grid-column: auto; }
@@ -102,15 +112,32 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
 <template x-if="isLoggedIn">
 <div class="max-w-5xl mx-auto lg:max-w-none lg:mr-64">
-  <!-- قائمة جانبية (الكمبيوتر فقط) -->
+  <!-- قائمة جانبية (الكمبيوتر فقط: لا تُرسم في الموبايل) -->
+  <template x-if="wide">
   <aside class="hidden lg:flex fixed inset-y-0 right-0 w-64 z-50 flex-col bg-slate-900 text-white" data-sidebar>
     <div class="flex items-center gap-3 px-5 py-5 border-b border-white/10">
       <img src="icon-192.png" alt="" class="w-11 h-11 rounded-2xl shadow-lg">
       <div class="min-w-0"><p class="font-black leading-tight truncate" x-text="schoolName"></p><p class="text-[11px] font-bold text-slate-400">إدارة المدرسة</p></div>
     </div>
-    <div role="navigation" class="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-1">
-      <template x-for="t in tabs" :key="t.id">
-        <button @click="goTab(t.id)" class="side-link" :class="currentTab === t.id ? 'on' : ''" :data-side-tab="t.id"><i :class="t.icon"></i><span x-text="t.name"></span></button>
+    <div role="navigation" class="flex-1 overflow-y-auto custom-scrollbar p-3" data-side-nav>
+      <template x-for="g in navGroups" :key="g.key">
+        <div class="mb-2" :data-side-group="g.key">
+          <p x-show="g.name" class="side-group" x-text="g.name"></p>
+          <div class="space-y-1">
+            <template x-for="t in g.tabs" :key="t.id">
+              <div>
+                <button @click="goTab(t.id)" class="side-link" :class="currentTab === t.id ? 'on' : ''" :data-side-tab="t.id"><i :class="t.icon"></i><span x-text="t.name"></span></button>
+                <template x-if="currentTab === t.id && subLinks(t.id).length">
+                  <div class="side-subs">
+                    <template x-for="s in subLinks(t.id)" :key="s.k">
+                      <button @click="goSub(t.id, s.k)" class="side-sub" :class="s.on ? 'on' : ''" :data-side-sub="t.id + ':' + s.k"><i class="fa-solid" :class="s.icon"></i><span x-text="s.name"></span></button>
+                    </template>
+                  </div>
+                </template>
+              </div>
+            </template>
+          </div>
+        </div>
       </template>
     </div>
     <div class="p-4 border-t border-white/10 flex items-center gap-3">
@@ -119,6 +146,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <button @click="logout()" class="p-2 rounded-xl text-rose-300 hover:bg-white/10" title="خروج"><i class="fa-solid fa-power-off"></i></button>
     </div>
   </aside>
+  </template>
   <!-- الهيدر -->
   <header class="bg-white/90 backdrop-blur-md sticky top-0 z-40 border-b px-5 lg:px-8 py-3 flex justify-between items-center shadow-sm">
     <div class="hidden lg:flex items-center gap-3 min-w-0" data-top-title>
@@ -134,6 +162,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
     </div>
     <div class="flex gap-2 items-center">
+      <button @click="openQs()" class="p-2 bg-slate-100 text-slate-600 rounded-xl lg:flex lg:items-center lg:gap-3 lg:px-4 lg:w-80 lg:bg-slate-100/80 lg:hover:bg-slate-200/70 lg:ml-2" title="بحث سريع (Ctrl+K)" data-qs-open>
+        <i class="fa-solid fa-magnifying-glass"></i>
+        <span class="hidden lg:inline flex-1 text-right text-sm font-bold text-slate-400">ابحث: طالب، معلم، فصل، صفحة…</span>
+        <kbd class="hidden lg:inline text-[10px] font-black text-slate-500 bg-white border rounded-md px-1.5 py-0.5" dir="ltr">Ctrl K</kbd>
+      </button>
       <button x-show="outbox.length || !online" x-cloak @click="flush()" class="p-2 rounded-xl text-xs font-black flex items-center gap-1 shrink-0" :class="outbox.length ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-500'" :title="outbox.length ? pendingText : 'لا يوجد اتصال بالإنترنت'">
         <i class="fa-solid" :class="online ? 'fa-cloud-arrow-up animate-pulse' : 'fa-wifi opacity-50'"></i>
         <span x-show="outbox.length" x-text="outbox.length" class="tabular-nums"></span>
@@ -151,16 +184,6 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
     <!-- ===================== الرئيسية ===================== -->
     <template x-if="currentTab === 'home'"><div class="space-y-5" id="homeGrid">
-      <div x-show="backupDue" class="card p-3 flex items-center gap-3 bg-amber-50 border border-amber-200">
-        <i class="fa-solid fa-shield-halved text-amber-600 text-xl"></i>
-        <div class="flex-1"><p class="font-black text-sm text-amber-900">حان وقت النسخة الاحتياطية الأسبوعية</p><p class="text-[11px] font-bold text-amber-700" x-text="backupText"></p></div>
-        <button @click="doBackup()" class="chip bg-amber-600 text-white"><i class="fa-solid fa-download ml-1"></i>تنزيل</button>
-      </div>
-      <div x-show="sizeWarn" class="card p-3 flex items-center gap-3 bg-rose-50 border border-rose-200" data-size-warn>
-        <i class="fa-solid fa-database text-rose-600 text-xl"></i>
-        <div class="flex-1 min-w-0"><p class="font-black text-sm text-rose-900">تحذير: حجم البيانات يقترب من الحد</p><p class="text-[11px] font-bold text-rose-700 break-words" x-text="(sizeWarn || [])[0]"></p></div>
-        <button @click="goTab('admin'); admView = 'settings'; setSec = 'size'" class="chip bg-rose-600 text-white">التفاصيل</button>
-      </div>
       <!-- جدول المعلم المسجل -->
       <div x-show="user.role === 'teacher' && !user.teacherId" class="card p-4 text-xs font-bold text-amber-800 bg-amber-50">حسابك غير مرتبط باسمك في قائمة المعلمين، لذلك لا يظهر جدولك. اطلب من المدير ربطه من: الإدارة ← المستخدمين.</div>
       <!-- بداية سريعة -->
@@ -174,6 +197,26 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <li>أضف الطلاب (أو استوردهم من Excel) وابدأ تسجيل الحضور.</li>
         </ol>
         <button @click="loadDemo()" class="btn btn-s mt-3 text-xs"><i class="fa-solid fa-flask ml-1"></i> أو جرّب ببيانات تجريبية</button>
+      </div>
+      <!-- مطلوب اليوم: كل بند يفتح مكان الحل مباشرة -->
+      <div x-show="todoShow" class="card p-4" id="todoCard" data-todo>
+        <div class="flex items-center justify-between gap-2 mb-3">
+          <p class="font-black text-sm shrink-0"><i class="fa-solid fa-list-check text-indigo-500 ml-1"></i> مطلوب اليوم <span x-show="todoItems.length" class="chip bg-slate-100 text-slate-600 mr-1 tabular-nums" x-text="todoItems.length"></span></p>
+          <span class="text-[11px] font-bold text-slate-400 truncate" x-text="todayText"></span>
+        </div>
+        <div x-show="!todoItems.length" class="flex items-center gap-3 p-3 rounded-2xl border bg-emerald-50 border-emerald-200 text-emerald-900" data-todo-ok>
+          <span class="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center bg-emerald-600 text-white"><i class="fa-solid fa-check"></i></span>
+          <div><p class="font-black text-sm">كله تمام</p><p class="text-[11px] font-bold opacity-80">لا يوجد شيء مطلوب الآن</p></div>
+        </div>
+        <div class="grid grid-cols-1 gap-2 lg:grid-cols-2">
+          <template x-for="t in todoItems" :key="t.key">
+            <button @click="t.go()" class="w-full flex items-center gap-3 p-3 rounded-2xl border text-right transition active:scale-[.99]" :class="lvl(t.lvl)" :data-todo-item="t.key">
+              <span class="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center" :class="lvl(t.lvl, 'icon')"><i class="fa-solid" :class="t.icon"></i></span>
+              <span class="flex-1 min-w-0"><span class="block font-black text-sm leading-snug" x-text="t.title"></span><span x-show="t.hint" class="block text-[11px] font-bold opacity-75 truncate" x-text="t.hint"></span></span>
+              <span class="chip shrink-0" :class="lvl(t.lvl, 'btn')" x-text="t.btn"></span>
+            </button>
+          </template>
+        </div>
       </div>
       <div x-show="myDay" id="myDay" class="card p-4 border-2 border-indigo-100">
         <div class="flex items-center justify-between mb-3">
@@ -289,7 +332,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
 
       <!-- تنبيهات الغياب -->
-      <div x-show="alertStudents.length" class="card p-4 lg-half">
+      <div x-show="alertStudents.length" class="card p-4 lg-half" id="absAlerts">
         <p class="font-black text-sm mb-3"><i class="fa-solid fa-bell text-rose-500 ml-1"></i> تجاوزوا <span x-text="absenceAlert"></span> أيام غياب هذا الشهر</p>
         <div class="divide-y">
           <template x-for="x in alertStudents" :key="x.s.ID">
@@ -618,6 +661,20 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <button :class="ttView === 'duty' ? 'on' : ''" @click="ttView = 'duty'; loadDuty()">الإشراف</button>
         <button x-show="can('plan')" :class="ttView === 'quota' ? 'on' : ''" @click="ttView = 'quota'">النصاب</button>
       </div>
+      <!-- خطوات العمل: الخطة ← التوليد ← المراجعة والحفظ -->
+      <div x-show="can('timetable', 'e') && (ttView === 'grid' || ttView === 'plan')" class="card p-1.5" data-tt-steps>
+        <div class="flex items-center gap-1">
+          <template x-for="(s, i) in ttSteps" :key="s.k">
+            <div class="flex items-center gap-1 flex-1 min-w-0">
+              <button @click="ttStepGo(s.k)" class="flex-1 min-w-0 flex items-center gap-2 p-1.5 sm:p-2 rounded-xl text-right transition hover:bg-slate-50" :class="(s.k === 'plan') === (ttView === 'plan') && s.k !== 'gen' ? 'bg-slate-50' : ''" :data-tt-step="s.k" :data-st="s.st">
+                <span class="w-7 h-7 sm:w-8 sm:h-8 shrink-0 rounded-full flex items-center justify-center text-xs font-black" :class="lvl(s.st, 'icon')"><i x-show="lvl(s.st, 'mark')" class="fa-solid" :class="lvl(s.st, 'mark')"></i><span x-show="!lvl(s.st, 'mark')" x-text="s.n"></span></span>
+                <span class="min-w-0"><span class="block text-[11px] sm:text-xs font-black truncate" x-text="s.name"></span><span class="block text-[10px] font-bold truncate" :class="lvl(s.st, 'txt')" x-text="s.sub"></span></span>
+              </button>
+              <i x-show="i < 2" class="fa-solid fa-chevron-left text-[9px] text-slate-300 shrink-0"></i>
+            </div>
+          </template>
+        </div>
+      </div>
       <!-- وضع عدد الحصص: الافتراضي (للجميع) والمخصص (للمدير فقط) -->
       <div x-show="isAdmin && ttView !== 'duty'" class="card p-3 space-y-2" :class="custom ? 'border-2 border-violet-300' : ''" id="modeCard">
         <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -737,9 +794,25 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <!-- مشاكل الجدول: تفصيل + إصلاح تلقائي + إكمال الناقص -->
         <div x-show="ttIssueList.length || (ttMissingTotal && tt.length)" class="p-3 rounded-2xl border text-xs font-bold space-y-2" :class="ttConflicts ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-800'" data-tt-issues>
           <template x-for="x in ttIssueList" :key="x.k">
-            <p><i class="fa-solid ml-1" :class="x.hard ? 'fa-triangle-exclamation text-rose-600' : 'fa-circle-exclamation text-amber-600'"></i><span x-text="x.text"></span>: <b x-text="x.n"></b></p>
+            <div :data-issue-kind="x.k">
+              <p><i class="fa-solid ml-1" :class="x.hard ? 'fa-triangle-exclamation text-rose-600' : 'fa-circle-exclamation text-amber-600'"></i><span x-text="x.text"></span>: <b x-text="x.n"></b></p>
+              <div class="flex flex-wrap gap-1 mt-1">
+                <template x-for="(e, i) in (ttIssueCells[x.k] || []).slice(0, ttIssueMore[x.k] ? 300 : 8)" :key="i">
+                  <button @click="goCell(e)" class="chip bg-white border font-bold hover:shadow" :class="x.hard ? 'border-rose-200 text-rose-700' : 'border-amber-200 text-amber-800'" x-text="ttCellLabel(e)" data-issue-cell></button>
+                </template>
+                <button x-show="(ttIssueCells[x.k] || []).length > 8 && !ttIssueMore[x.k]" @click="ttIssueMore = Object.assign({}, ttIssueMore, { [x.k]: 1 })" class="chip bg-white/60 border border-dashed text-slate-600" x-text="'+ ' + ((ttIssueCells[x.k] || []).length - 8) + ' أخرى'"></button>
+              </div>
+            </div>
           </template>
-          <p x-show="ttMissingTotal && tt.length"><i class="fa-solid fa-circle-exclamation ml-1 text-amber-600"></i>حصص في الخطة لم توزع: <b x-text="ttMissingTotal"></b></p>
+          <div x-show="ttMissingTotal && tt.length">
+            <p><i class="fa-solid fa-circle-exclamation ml-1 text-amber-600"></i>حصص في الخطة لم توزع: <b x-text="ttMissingTotal"></b></p>
+            <div class="flex flex-wrap gap-1 mt-1">
+              <template x-for="m in ttMissing.slice(0, ttIssueMore.missing ? 300 : 8)" :key="m.a.ID">
+                <button @click="goClassTT(m.a.Class_ID)" class="chip bg-white border border-amber-200 text-amber-800 font-bold hover:shadow" x-text="className(m.a.Class_ID) + ' • ' + subjectName(m.a.Subject_ID) + ': ' + m.n" data-missing-cell></button>
+              </template>
+              <button x-show="ttMissing.length > 8 && !ttIssueMore.missing" @click="ttIssueMore = Object.assign({}, ttIssueMore, { missing: 1 })" class="chip bg-white/60 border border-dashed text-slate-600" x-text="'+ ' + (ttMissing.length - 8) + ' أخرى'"></button>
+            </div>
+          </div>
           <div x-show="can('timetable', 'e')" class="flex flex-wrap gap-2">
             <button x-show="ttIssueCounts.prio" @click="openGenerate()" class="btn bg-amber-500 text-white text-xs" data-tt-prio-regen><i class="fa-solid fa-star ml-1"></i> إعادة التوليد بقاعدة الأولوية</button>
             <button x-show="ttConflictsFixable" @click="fixTT()" class="btn bg-rose-600 text-white text-xs" data-tt-fix><i class="fa-solid fa-screwdriver-wrench ml-1"></i> إصلاح تلقائي</button>
@@ -767,7 +840,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
         </div>
 
-        <div class="card p-2 overflow-x-auto custom-scrollbar">
+        <div class="card p-2 overflow-x-auto custom-scrollbar" data-tt-grid>
           <table class="border-separate lg:w-full" style="border-spacing:3px">
             <tr>
               <th class="text-[10px] font-black text-slate-400 px-1"></th>
@@ -782,8 +855,9 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                   <td class="p-0">
                     <template x-if="ttMode === 'class'">
                       <button @click="clickCell(ttClass, d, p)" class="tt-cell w-full rounded-xl text-[11px] font-black leading-tight p-1 relative transition-all"
-                        :title="p >= classDayP(ttClass, d) ? 'خارج اليوم الدراسي لهذا الفصل' : ''"
-                        :class="[p >= classDayP(ttClass, d) ? 'opacity-30 !bg-slate-300' : '', cellAt(ttClass, d, p) ? 'text-white' : 'bg-slate-50 text-slate-300 border border-dashed border-slate-200', isConflict(cellAt(ttClass, d, p)) ? 'ring-4 ring-rose-500' : (isTTWarn(cellAt(ttClass, d, p)) ? 'ring-4 ring-amber-400' : ''), swapFrom && swapFrom.day === d && swapFrom.period === p ? 'ring-4 ring-indigo-400 scale-95' : '']"
+                        :title="p >= classDayP(ttClass, d) ? 'خارج اليوم الدراسي لهذا الفصل' : ''" :data-cell="ttClass + '|' + d + '|' + p"
+                        :draggable="ttCanDrag(d, p) ? 'true' : 'false'" @dragstart="ttDragStart($event, d, p)" @dragover.prevent="ttDragEnter(d, p)" @drop.prevent="ttDropOn(d, p)" @dragend="ttDragEnd()"
+                        :class="[p >= classDayP(ttClass, d) ? 'opacity-30 !bg-slate-300' : '', cellAt(ttClass, d, p) ? 'text-white' : 'bg-slate-50 text-slate-300 border border-dashed border-slate-200', isConflict(cellAt(ttClass, d, p)) ? 'ring-4 ring-rose-500' : (isTTWarn(cellAt(ttClass, d, p)) ? 'ring-4 ring-amber-400' : ''), swapFrom && swapFrom.day === d && swapFrom.period === p ? 'ring-4 ring-indigo-400 scale-95' : '', ttFlash === ttClass + '|' + d + '|' + p ? 'tt-flash' : '', ttDrag && ttDragOver === d + '|' + p ? 'tt-drop' : '', ttDrag && ttDrag.d === d && ttDrag.p === p ? 'opacity-40' : '', ttCanDrag(d, p) ? 'cursor-grab' : '']"
                         :style="cellAt(ttClass, d, p) ? 'background:' + subjectColor(cellAt(ttClass, d, p)?.subjectId) : ''">
                         <template x-if="cellAt(ttClass, d, p)">
                           <span><span class="block" x-text="subjectName(cellAt(ttClass, d, p)?.subjectId)"></span><span class="block text-[9px] font-bold opacity-90 truncate" x-text="teacherName(cellAt(ttClass, d, p)?.teacherId)"></span></span>
@@ -826,7 +900,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button @click="printTT('allClasses')" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة جداول كل الفصول</button><button @click="toXlsx(() => printTT('allClasses'))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printTT"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           <button @click="printTT('allTeachers')" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print ml-1"></i>طباعة جداول كل المعلمين</button><button @click="toXlsx(() => printTT('allTeachers'))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printTT"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
         </div>
-        <p x-show="can('timetable', 'e')" class="text-[11px] text-slate-400 font-bold"><i class="fa-solid fa-circle-info ml-1"></i> اضغط على أي حصة لتغييرها أو تبديلها أو تثبيتها. الحصص المثبتة <i class="fa-solid fa-lock"></i> لا يغيرها التوليد التلقائي.</p>
+        <p x-show="can('timetable', 'e')" class="text-[11px] text-slate-400 font-bold"><i class="fa-solid fa-circle-info ml-1"></i> اضغط على أي حصة لتغييرها أو تبديلها أو تثبيتها<span x-show="wide && ttMode === 'class'">، أو اسحبها وأفلتها على خانة أخرى للتبديل</span>. الحصص المثبتة <i class="fa-solid fa-lock"></i> لا يغيرها التوليد التلقائي.</p>
       </div></template>
 
       <!-- خطة الحصص -->
@@ -1975,14 +2049,67 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   </main>
 
   <!-- شريط التنقل -->
-  <nav class="lg:hidden fixed bottom-0 inset-x-0 max-w-5xl mx-auto bg-white/95 backdrop-blur-md border-t z-50 py-3 flex justify-around px-1 shadow-[0_-10px_40px_rgba(0,0,0,0.05)]">
-    <template x-for="t in tabs" :key="t.id">
-      <button @click="goTab(t.id)" :class="currentTab === t.id ? 'text-indigo-600 -translate-y-1' : 'text-slate-400'" class="flex flex-col items-center flex-1 transition-all transform min-w-0">
+  <!-- «المزيد»: باقي الأقسام في الموبايل -->
+  <template x-if="moreOpen"><div>
+  <div @click="moreOpen = false" class="lg:hidden fixed inset-0 z-[48] bg-black/40 backdrop-blur-[2px]"></div>
+  <div class="lg:hidden fixed inset-x-0 bottom-[76px] z-[49] max-w-5xl mx-auto px-3" data-more-sheet>
+    <div class="bg-white rounded-3xl shadow-2xl p-3 space-y-3">
+      <div class="grid grid-cols-3 gap-2">
+        <template x-for="t in moreTabs" :key="t.id">
+          <button @click="navTo(t.id)" class="min-h-[72px] rounded-2xl flex flex-col items-center justify-center gap-1.5 font-black text-xs border" :class="currentTab === t.id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 text-slate-700 border-slate-100'" :data-more-tab="t.id">
+            <i :class="t.icon" class="text-xl"></i><span x-text="t.name"></span>
+          </button>
+        </template>
+      </div>
+      <button @click="openQs()" class="w-full min-h-[44px] rounded-2xl bg-slate-100 text-slate-600 font-black text-sm flex items-center justify-center gap-2"><i class="fa-solid fa-magnifying-glass"></i> بحث سريع: طالب، معلم، فصل</button>
+    </div>
+  </div>
+  </div></template>
+  <!-- شريط التنقل (الموبايل): أهم 4 أقسام + المزيد -->
+  <nav class="lg:hidden fixed bottom-0 inset-x-0 max-w-5xl mx-auto bg-white/95 backdrop-blur-md border-t z-50 pt-2.5 flex justify-around px-1 shadow-[0_-10px_40px_rgba(0,0,0,0.05)]" style="padding-bottom: max(.75rem, env(safe-area-inset-bottom))" data-bottom-nav>
+    <template x-for="t in bottomTabs" :key="t.id">
+      <button @click="navTo(t.id)" :class="currentTab === t.id && !moreOpen ? 'text-indigo-600 -translate-y-1' : 'text-slate-400'" class="flex flex-col items-center flex-1 min-h-[48px] justify-center transition-all transform min-w-0" :data-nav-tab="t.id">
         <i :class="t.icon" class="text-lg mb-1"></i>
         <span class="text-[10px] font-black truncate" x-text="t.name"></span>
       </button>
     </template>
+    <button x-show="moreTabs.length" @click="moreOpen = !moreOpen" :class="moreOpen || moreActive ? 'text-indigo-600 -translate-y-1' : 'text-slate-400'" class="relative flex flex-col items-center flex-1 min-h-[48px] justify-center transition-all transform min-w-0" data-more-btn>
+      <i class="fa-solid text-lg mb-1" :class="moreOpen ? 'fa-xmark' : 'fa-grip'"></i>
+      <span class="text-[10px] font-black truncate" x-text="moreActive && !moreOpen ? (moreTabs.find(t => t.id === currentTab) || {}).name : 'المزيد'"></span>
+    </button>
   </nav>
+  <!-- البحث السريع (Ctrl+K) -->
+  <template x-if="qs.show">
+  <div class="fixed inset-0 z-[600] bg-black/50 backdrop-blur-sm flex items-start justify-center p-3 pt-[8vh] sm:pt-[12vh]" @click.self="closeQs()" data-qs>
+    <div class="bg-white w-full max-w-xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh]">
+      <div class="flex items-center gap-3 px-4 border-b">
+        <i class="fa-solid fa-magnifying-glass text-slate-400"></i>
+        <input type="search" :value="qs.q" @input="setQs($event.target.value)" placeholder="اسم طالب أو كوده، معلم، فصل، صفحة…" class="flex-1 py-4 outline-none font-bold text-base bg-transparent" data-qs-input autocomplete="off">
+        <button @click="closeQs()" class="text-slate-400 text-xs font-black px-2 py-1 rounded-lg bg-slate-100">Esc</button>
+      </div>
+      <div class="overflow-y-auto custom-scrollbar p-2" data-qs-list>
+        <template x-for="(r, i) in qsResults" :key="r.key">
+          <div class="flex items-center gap-1 rounded-2xl" :class="i === qs.i ? 'bg-indigo-50' : ''" data-qs-row :data-on="i === qs.i ? 1 : 0" :data-kind="r.kind" @mousemove="qs.i = i">
+            <button @click="qsGo(r)" class="flex-1 min-w-0 flex items-center gap-3 p-2.5 text-right">
+              <span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center" :class="{ student: 'bg-indigo-100 text-indigo-600', teacher: 'bg-emerald-100 text-emerald-700', class: 'bg-amber-100 text-amber-700', page: 'bg-slate-100 text-slate-600', cmd: 'bg-violet-100 text-violet-700' }[r.kind]"><i :class="r.icon"></i></span>
+              <span class="min-w-0 flex-1"><span class="block font-black text-sm truncate" x-text="r.name"></span><span class="block text-[11px] font-bold text-slate-400 truncate" x-text="r.hint"></span></span>
+              <span class="chip bg-slate-100 text-slate-500 hidden sm:inline" x-text="qsKindName(r.kind)"></span>
+            </button>
+            <template x-for="a in (r.acts || [])" :key="a.icon">
+              <button @click="qsGo(r, a)" class="w-10 h-10 shrink-0 rounded-xl bg-white border text-slate-500 hover:text-indigo-600" :title="a.title"><i class="fa-solid" :class="a.icon"></i></button>
+            </template>
+          </div>
+        </template>
+        <div x-show="!qsResults.length" class="p-8 text-center text-slate-400">
+          <i class="fa-solid fa-magnifying-glass text-3xl mb-2 opacity-40"></i>
+          <p class="font-black text-sm">لا توجد نتائج لـ «<span x-text="qs.q"></span>»</p>
+          <p class="text-[11px] font-bold mt-1">جرّب جزءاً من الاسم، أو كود الطالب، أو رقم هاتف ولي الأمر</p>
+        </div>
+      </div>
+      <p class="px-4 py-2 border-t text-[10px] font-bold text-slate-400 hidden sm:block">↑ ↓ للتنقل • Enter للفتح • Esc للإغلاق</p>
+    </div>
+  </div>
+  </template>
 </div>
 </template>
 
@@ -2377,9 +2504,16 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <p x-text="ttOverloaded.list.slice(0, 6).map(x => x.c.Name + ': ' + x.load).join('، ') + (ttOverloaded.list.length > 6 ? '…' : '')"></p>
         <p>الحل: زِد «عدد الحصص اليومية» في الإعدادات إلى <b x-text="ttOverloaded.need"></b> (الحالي <span x-text="periodsPerDay"></span>) أو قلّل حصص هذه الفصول.</p>
       </div>
+      <!-- الخيارات المتقدمة: مطوية مع ملخص لما هو مفعّل -->
+      <button type="button" @click="genAdv = !genAdv" class="w-full flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50 border border-slate-100 text-sm font-black text-slate-700" data-gen-adv>
+        <span class="shrink-0"><i class="fa-solid fa-sliders ml-1 text-slate-400"></i> خيارات متقدمة</span>
+        <span class="flex items-center gap-2 min-w-0"><span class="text-[11px] font-bold text-slate-500 truncate" x-text="genAdvText"></span><i class="fa-solid text-xs text-slate-400" :class="genAdv ? 'fa-chevron-up' : 'fa-chevron-down'"></i></span>
+      </button>
+      <div x-show="genAdv" class="space-y-3 px-1" data-gen-adv-body>
       <label x-show="genModal.mode !== 'fill'" class="flex items-center gap-2 text-sm font-black"><input type="checkbox" x-model="genModal.keepLocked" class="w-4 h-4 accent-indigo-600"> الإبقاء على الحصص المثبتة (<span x-text="tt.filter(e => e.locked).length"></span>)</label>
       <label class="flex items-center gap-2 text-sm font-black"><input type="checkbox" x-model="genModal.thorough" class="w-4 h-4 accent-indigo-600"> بحث أعمق (أبطأ لكن نتيجة أفضل)</label>
       <label x-show="priorityActive" class="flex items-start gap-2 text-sm font-black" data-gen-star-balance><input type="checkbox" x-model="genModal.starBalance" class="w-4 h-4 mt-0.5 accent-amber-500"> <span>كسر قاعدة النجمة ★ لتقليل فرق الحصص بين الأيام فقط<span class="block text-[11px] font-bold text-slate-500">لا تُكسر إلا لو قلّ الفرق فعلاً، وبأقل عدد: كل نجمة تتأخر يقابلها نقص حصة على الأقل في الفرق.</span></span></label>
+      </div>
       <div class="text-[11px] font-bold text-slate-500 bg-slate-50 rounded-2xl p-3 space-y-1">
         <p>✓ لا يدرّس المعلم فصلين في نفس الوقت، ويحترم أوقات عدم تواجده وحده اليومي.</p>
         <p>✓ توزيع المادة على أيام الأسبوع، وحصص المادة في نفس اليوم متتالية دائماً (فترة) وليست متفرقة.</p>

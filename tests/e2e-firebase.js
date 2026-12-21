@@ -62,9 +62,18 @@ function del(url) {
   await ctx.route('https://wa.me/**', r => r.fulfill({ contentType: 'text/html', body: '<p>wa</p>' }));
 
   const shot = async name => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name + '.png') }); };
-  const step = async (name, fn) => { process.stdout.write('• ' + name + ' ... '); await fn(); console.log('ok'); };
+  // E2E_ONLY=regex: تشغيل خطوات محددة فقط (أول 3 خطوات — الاتصال والدخول والبيانات التجريبية — تعمل دائماً)
+  const ONLY = process.env.E2E_ONLY ? new RegExp(process.env.E2E_ONLY) : null;
+  let stepNo = 0;
+  const step = async (name, fn) => { stepNo++; if (ONLY && stepNo > 3 && !ONLY.test(name)) return; process.stdout.write('• ' + name + ' ... '); await fn(); console.log('ok'); };
   const app = (fn, arg) => page.evaluate(fn, arg);
-  const tab = async name => { await page.locator('nav button', { hasText: name }).click(); await page.waitForTimeout(150); };
+  // شريط الموبايل يعرض أهم 4 أقسام، والباقي داخل «المزيد»
+  const tab = async name => {
+    const b = page.locator('nav[data-bottom-nav] button[data-nav-tab]', { hasText: name });
+    if (await b.count()) await b.first().click();
+    else { await page.click('[data-more-btn]'); await page.locator('[data-more-sheet] button', { hasText: name }).first().click(); }
+    await page.waitForTimeout(150);
+  };
   const idle = () => page.waitForFunction(() => !document.body._x_dataStack[0].loading);
   const sent = () => page.waitForFunction(() => { const a = document.body._x_dataStack[0]; return !a.outbox.length && !a.flushing && !a.syncing; }, null, { timeout: 15000 });
   const synced = () => page.waitForFunction(() => { const a = document.body._x_dataStack[0]; return !a.syncing && a.lastSync > 0; }, null, { timeout: 15000 });
@@ -1796,6 +1805,8 @@ function del(url) {
     assert(man.okBefore === 0 && /قاعدة الأولوية/.test(man.swapMsg) && man.stayed && /قاعدة الأولوية.*لا توضع بعد/.test(man.block) && /قاعدة الأولوية.*لا توضع قبل/.test(man.block2), JSON.stringify(man));
     // خيار «كسر النجمة لتوازن الأيام»: يظهر مع القاعدة، نتيجته في نافذة التوليد، ويُحفظ مع الجدول
     await page.click('button:has-text("توليد تلقائي")');
+    // الخيار داخل «خيارات متقدمة» (مطوية افتراضياً)
+    if (!(await page.isVisible('[data-gen-adv-body]'))) await page.click('[data-gen-adv]');
     await page.waitForSelector('[data-gen-star-balance]', { state: 'visible' });
     assert(!(await page.isChecked('[data-gen-star-balance] input')), 'option off by default');
     await page.check('[data-gen-star-balance] input');
@@ -1844,6 +1855,165 @@ function del(url) {
     await idle();
     assert(!(await app(() => document.body._x_dataStack[0].priorityOn)), 'priority off');
     assert(!(await app(() => document.body._x_dataStack[0].ttIssueCounts.prio)), 'no priority flags when off');
+  });
+
+  await step('الجدول: خطوات العمل + التعارض يفتح خانته + خيارات متقدمة مطوية + السحب والإفلات', async () => {
+    await D(() => { const a = document.body._x_dataStack[0]; a.loadTT(); a.goTab('timetable'); a.ttView = 'grid'; a.ttMode = 'class'; a.ttClass = a.classes[0].ID; });
+    await page.waitForSelector('[data-tt-steps]', { state: 'visible' });
+    const steps = () => D(() => [...document.querySelectorAll('[data-tt-step]')].map(e => e.dataset.ttStep + ':' + e.dataset.st));
+    const st0 = await steps();
+    assert(st0.length === 3 && /^gen:(ok|warn)$/.test(st0[1]) && /^rev:(ok|warn)$/.test(st0[2]), JSON.stringify(st0));
+    // تعارض معلم: ننقل حصة لخانة المعلم فيها مشغول في فصل آخر
+    const cf = await D(() => {
+      const a = document.body._x_dataStack[0];
+      for (const e of a.tt) {
+        if (e.locked) continue;
+        const o = a.tt.find(y => y.teacherId === e.teacherId && y.classId !== e.classId && !(y.day === e.day && y.period === e.period) && y.period < a.classDayP(e.classId, y.day));
+        if (!o) continue;
+        const other = a.cellAt(e.classId, o.day, o.period);
+        if (other && other.locked) continue;
+        if (other) { other.day = e.day; other.period = e.period; }
+        e.day = o.day; e.period = o.period;
+        a.tt = a.tt.slice(); a.ttDirty = true; a.reindexTT();
+        a.ttClass = a.classes.find(c => c.ID !== e.classId && c.ID !== o.classId).ID;
+        return { key: e.classId + '|' + e.day + '|' + e.period, conf: a.ttConflicts };
+      }
+      return null;
+    });
+    assert(cf && cf.conf >= 2, JSON.stringify(cf));
+    assert((await steps())[2] === 'rev:danger', JSON.stringify(await steps()));
+    await page.waitForSelector('[data-issue-kind="teacher"] [data-issue-cell]', { state: 'visible' });
+    await page.locator('[data-issue-kind="teacher"] [data-issue-cell]').first().click();
+    await page.waitForTimeout(150);
+    const fl = await D(() => { const a = document.body._x_dataStack[0], el = document.querySelector('[data-cell="' + a.ttFlash + '"]'); return { flash: a.ttFlash, cls: a.ttClass, has: !!el && el.classList.contains('tt-flash'), red: !!el && /ring-rose-500/.test(el.className) }; });
+    assert(fl.flash && fl.flash.startsWith(fl.cls + '|') && fl.has && fl.red, JSON.stringify(fl));
+    await shot('n05-tt-issue-flash');
+    await D(() => { document.body._x_dataStack[0].loadTT(); });
+    // نافذة التوليد: الأساسي ظاهر والمتقدم مطوي بملخص لما هو مفعّل
+    await page.click('button:has-text("توليد تلقائي")');
+    await page.waitForSelector('[data-gen-adv]', { state: 'visible' });
+    assert(!(await page.isVisible('[data-gen-adv-body]')), 'advanced collapsed by default');
+    await page.click('[data-gen-adv]');
+    await page.waitForSelector('[data-gen-adv-body]', { state: 'visible' });
+    await page.check('[data-gen-adv-body] input[x-model="genModal.thorough"]');
+    assert(/بحث أعمق/.test(await page.textContent('[data-gen-adv]')), 'summary shows thorough');
+    await D(() => { const a = document.body._x_dataStack[0]; a.genModal.show = false; a.genAdv = false; });
+    // السحب والإفلات في الكمبيوتر: تبديل حصتين بنفس قواعد التبديل
+    await page.setViewportSize({ width: 1366, height: 860 });
+    const pr = await D(() => {
+      const a = document.body._x_dataStack[0], c = a.ttClass;
+      const free = (e, d, p) => !e || (!a.teacherCells(e.teacherId, d, p).some(o => o.classId !== c) && !a.isUnavailable(a.teacherById(e.teacherId), d, p));
+      const cells = a.tt.filter(e => e.classId === c && !e.locked);
+      for (const x of cells) for (const y of cells) {
+        if (x === y || x.teacherId === y.teacherId || x.day === y.day) continue;
+        if (free(x, y.day, y.period) && free(y, x.day, x.period)) return { c, a: [x.day, x.period], b: [y.day, y.period], ax: x.assignmentId, by: y.assignmentId };
+      }
+      return null;
+    });
+    assert(pr, 'no valid drag pair');
+    await page.dragAndDrop('[data-cell="' + pr.c + '|' + pr.a.join('|') + '"]', '[data-cell="' + pr.c + '|' + pr.b.join('|') + '"]');
+    const dd = await D(pr => { const a = document.body._x_dataStack[0]; return { at: (a.cellAt(pr.c, pr.b[0], pr.b[1]) || {}).assignmentId, back: (a.cellAt(pr.c, pr.a[0], pr.a[1]) || {}).assignmentId, dirty: a.ttDirty, drag: a.ttDrag }; }, pr);
+    assert(dd.at === pr.ax && dd.back === pr.by && dd.dirty && !dd.drag, JSON.stringify(dd));
+    await shot('n06-tt-drag-drop');
+    await D(() => { const a = document.body._x_dataStack[0]; a.loadTT(); a.goTab('home'); });
+    await page.setViewportSize({ width: 390, height: 844 });
+  });
+
+  await step('الرئيسية «مطلوب اليوم»: كل بند يفتح مكان الحل', async () => {
+    await D(() => { const a = document.body._x_dataStack[0]; a.profile.show = false; a.goTab('home'); });
+    await page.waitForSelector('[data-todo]', { state: 'visible' });
+    const t0 = await D(() => {
+      const a = document.body._x_dataStack[0];
+      return { keys: a.todoItems.map(t => t.key), shown: [...document.querySelectorAll('[data-todo-item]')].map(e => e.dataset.todoItem), lv: a.todoItems.map(t => t.lvl),
+        unpaid: a.isGovFees ? a.activeStudents.filter(s => a.feeStatus(s) === 'لم يسدد').length : -1, att: !!(a.schoolDay && a.schoolDay.isToday && a.missingClasses.length), conf: a.ttConflicts };
+    });
+    assert(t0.keys.length && JSON.stringify(t0.keys) === JSON.stringify(t0.shown), JSON.stringify(t0));
+    assert(t0.keys.includes('att') === t0.att && t0.keys.includes('ttConf') === !!t0.conf, JSON.stringify(t0));
+    // الأحمر أولاً ثم البرتقالي ثم خطوات الإعداد
+    const rk = { danger: 0, warn: 1, info: 2 };
+    assert(t0.lv.every((l, i) => !i || rk[t0.lv[i - 1]] <= rk[l]), 'order ' + JSON.stringify(t0.lv));
+    if (t0.unpaid > 0) {
+      assert(t0.keys.includes('fees'), 'fees item');
+      await page.click('[data-todo-item="fees"]');
+      const f = await D(() => { const a = document.body._x_dataStack[0]; return { tab: a.currentTab, flt: a.feeFilter, n: a.feeStudents.length }; });
+      assert(f.tab === 'finance' && f.flt === 'لم يسدد' && f.n === t0.unpaid, JSON.stringify(f));
+      await D(() => { const a = document.body._x_dataStack[0]; a.feeFilter = ''; a.goTab('home'); });
+    }
+    // تعديل على الجدول لم يُحفظ ← بند برتقالي يفتح الجدول
+    await D(() => { document.body._x_dataStack[0].ttDirty = true; });
+    await page.waitForSelector('[data-todo-item="ttDirty"]', { state: 'visible' });
+    await shot('n04-home-todo');
+    await page.click('[data-todo-item="ttDirty"]');
+    const g = await D(() => { const a = document.body._x_dataStack[0]; return { tab: a.currentTab, v: a.ttView }; });
+    assert(g.tab === 'timetable' && g.v === 'grid', JSON.stringify(g));
+    await D(() => { const a = document.body._x_dataStack[0]; a.ttDirty = false; a.loadTT(); a.goTab('home'); });
+    await page.waitForSelector('[data-todo-item="ttDirty"]', { state: 'detached' });
+  });
+
+  await step('التنقل: شريط الموبايل + «المزيد» + القائمة الجانبية المجمّعة + البحث السريع Ctrl+K', async () => {
+    await D(() => { const a = document.body._x_dataStack[0]; a.profile.show = false; a.goTab('home'); });
+    // الموبايل: المدير عنده 7 أقسام ← أهم 4 + «المزيد»
+    const nb = await D(() => [...document.querySelectorAll('[data-bottom-nav] [data-nav-tab]')].map(e => e.dataset.navTab));
+    assert(JSON.stringify(nb) === JSON.stringify(['home', 'attendance', 'timetable', 'students']), JSON.stringify(nb));
+    await page.click('[data-more-btn]');
+    await page.waitForSelector('[data-more-sheet]', { state: 'visible' });
+    const more = await D(() => [...document.querySelectorAll('[data-more-sheet] [data-more-tab]')].map(e => e.dataset.moreTab));
+    assert(JSON.stringify(more) === JSON.stringify(['grades', 'finance', 'admin']), JSON.stringify(more));
+    await shot('n01-more-sheet');
+    await page.click('[data-more-tab="finance"]');
+    await page.waitForSelector('[data-more-sheet]', { state: 'hidden' });
+    const m1 = await D(() => { const a = document.body._x_dataStack[0]; return { tab: a.currentTab, more: a.moreOpen, label: document.querySelector('[data-more-btn]').textContent.trim() }; });
+    assert(m1.tab === 'finance' && !m1.more && /المالية|المصروفات/.test(m1.label), JSON.stringify(m1));
+    // البحث السريع: طالب بجزء من اسمه بدون همزات ← Enter يفتح ملفه
+    await page.keyboard.press('Control+k');
+    await page.waitForSelector('[data-qs-input]', { state: 'visible' });
+    const stu = await D(() => { const a = document.body._x_dataStack[0]; return a.activeStudents.find(s => s.Name.trim().split(' ').length >= 2) || a.activeStudents[0]; });
+    await page.fill('[data-qs-input]', stu.Name.trim().split(' ').slice(0, 2).join(' ').replace(/[أإآ]/g, 'ا'));
+    const k1 = await D(() => ({ kinds: [...document.querySelectorAll('[data-qs-row]')].map(e => e.dataset.kind), first: document.body._x_dataStack[0].qsResults[0].key }));
+    assert(k1.kinds[0] === 'student' && k1.first.startsWith('s:'), JSON.stringify(k1));
+    await shot('n02-quick-search');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-qs]', { state: 'hidden' });
+    const p1 = await D(() => { const a = document.body._x_dataStack[0]; return { tab: a.currentTab, show: a.profile.show, id: a.profile.id }; });
+    assert(p1.tab === 'students' && p1.show && 's:' + p1.id === k1.first, JSON.stringify(p1));
+    await D(() => { document.body._x_dataStack[0].profile.show = false; });
+    // فصل ← قائمة طلابه، وصفحة فرعية بالاسم ← تفتح مباشرة، والأسهم تنقل الاختيار
+    const cls = await D(() => document.body._x_dataStack[0].classes[1]);
+    await page.click('[data-qs-open]');
+    await page.fill('[data-qs-input]', cls.Name);
+    const k2 = await D(() => [...document.querySelectorAll('[data-qs-row]')].map(e => e.dataset.kind));
+    const ci = k2.indexOf('class');
+    assert(ci >= 0, JSON.stringify(k2));
+    for (let i = 0; i < ci; i++) await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    const c1 = await D(() => { const a = document.body._x_dataStack[0]; return { tab: a.currentTab, cls: a.stuClass }; });
+    assert(c1.tab === 'students' && c1.cls === String(cls.ID), JSON.stringify(c1));
+    await page.keyboard.press('Control+k');
+    await page.fill('[data-qs-input]', 'الانذارات');
+    await page.keyboard.press('Enter');
+    const w1 = await D(() => { const a = document.body._x_dataStack[0]; return { tab: a.currentTab, v: a.attView, q: a.qs.show }; });
+    assert(w1.tab === 'attendance' && w1.v === 'warn' && !w1.q, JSON.stringify(w1));
+    await page.keyboard.press('Control+k');
+    await page.fill('[data-qs-input]', 'zzzz لا يوجد');
+    assert(!(await page.locator('[data-qs-row]').count()), 'no results');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-qs]', { state: 'hidden' });
+    await D(() => { const a = document.body._x_dataStack[0]; a.stuClass = ''; a.attView = 'take'; });
+    // الكمبيوتر: مجموعات القائمة الجانبية والأقسام الفرعية للصفحة الحالية
+    await page.setViewportSize({ width: 1366, height: 860 });
+    const g = await D(() => [...document.querySelectorAll('[data-side-group]')].map(e => e.dataset.sideGroup + ':' + [...e.querySelectorAll('[data-side-tab]')].map(b => b.dataset.sideTab).join(',')));
+    assert(JSON.stringify(g) === JSON.stringify(['main:home', 'daily:attendance,timetable', 'academic:students,grades', 'manage:finance,admin']), JSON.stringify(g));
+    await page.click('[data-side-tab="timetable"]');
+    await page.click('[data-side-sub="timetable:duty"]');
+    assert(await D(() => document.body._x_dataStack[0].ttView) === 'duty', 'side sub duty');
+    await page.click('[data-side-tab="admin"]');
+    await page.click('[data-side-sub="admin:teachers"]');
+    const s1 = await D(() => { const a = document.body._x_dataStack[0]; return { tab: a.currentTab, v: a.admView, subs: document.querySelectorAll('[data-side-sub]').length, on: document.querySelector('[data-side-sub].on')?.dataset.sideSub }; });
+    assert(s1.tab === 'admin' && s1.v === 'teachers' && s1.subs === 6 && s1.on === 'admin:teachers', JSON.stringify(s1));
+    await page.mouse.move(5, 5); await page.waitForTimeout(300);
+    await shot('n03-desktop-sidebar');
+    await D(() => { const a = document.body._x_dataStack[0]; a.ttView = 'grid'; a.admView = 'classes'; a.goTab('home'); });
+    await page.setViewportSize({ width: 390, height: 844 });
   });
 
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {

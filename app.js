@@ -326,6 +326,7 @@ function schoolApp() {
     init() {
       this.fbConfig = parseFbConfig(this.storageGet(FB_CONFIG_KEY)) || defaultFbConfig();
       this.initTools();
+      if (this.initUx) this.initUx();
       const t = this.today();
       this.attForm.date = t;
       this.rep.day = t;

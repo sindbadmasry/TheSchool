@@ -1,0 +1,340 @@
+/**
+ * تجربة الاستخدام (تُدمج في المكوّن عبر withTools في tools.js):
+ *  - التنقل: شريط الموبايل (4 أقسام + «المزيد») والقائمة الجانبية المجمّعة في الكمبيوتر مع الأقسام الفرعية.
+ *  - البحث السريع (Ctrl+K): طالب / معلم / فصل / صفحة، ويفتح المكان المناسب مباشرة.
+ */
+/** ترتيب الأقسام في القائمة الجانبية وشريط الموبايل (الأهم أولاً؛ ما بعد الرابع يذهب لـ«المزيد» في الموبايل) */
+const UX_ORDER = ['home', 'attendance', 'timetable', 'students', 'grades', 'finance', 'admin'];
+const UX_BOTTOM_MAX = 5;
+/** مجموعات القائمة الجانبية */
+const UX_GROUPS = [['main', '', ['home']], ['daily', 'اليومي', ['attendance', 'timetable']], ['academic', 'الأكاديمي', ['students', 'grades']], ['manage', 'الإدارة', ['finance', 'admin']]];
+const UX_QS_MAX = 6;
+/** حالة غير تفاعلية (مؤقتات وأعلام) خارج بيانات Alpine */
+const UX_STATE = { init: false, flashT: 0 };
+
+function uxTools() {
+  return {
+    moreOpen: false,
+    qs: { show: false, q: '', i: 0 },
+    /** شاشة كمبيوتر (1024 فأكثر): القائمة الجانبية لا تُرسم إلا فيها */
+    wide: false,
+    // الجدول: خيارات التوليد المتقدمة، الخانة المضيئة، السحب والإفلات، و«المزيد» في قائمة التعارضات
+    genAdv: false, ttFlash: '', ttDrag: null, ttDragOver: '', ttIssueMore: {},
+
+    initUx() {
+      // Alpine يستدعي init() تلقائياً ومن x-init أيضاً: نسجّل المستمعين مرة واحدة فقط
+      if (UX_STATE.init) return;
+      UX_STATE.init = true;
+      window.addEventListener('keydown', e => this.uxKey(e));
+      const mq = window.matchMedia ? window.matchMedia('(min-width: 1024px)') : null;
+      this.wide = !!(mq && mq.matches);
+      if (mq) {
+        const f = e => { this.wide = e.matches; if (e.matches) this.moreOpen = false; };
+        if (mq.addEventListener) mq.addEventListener('change', f); else if (mq.addListener) mq.addListener(f);
+      }
+    },
+    /** اختصارات لوحة المفاتيح: Ctrl/⌘+K للبحث، والأسهم و Enter و Esc داخل نافذة البحث */
+    uxKey(e) {
+      if (!this.isLoggedIn) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyK' || String(e.key).toLowerCase() === 'k')) {
+        e.preventDefault();
+        if (this.qs.show) this.closeQs(); else this.openQs();
+        return;
+      }
+      if (!this.qs.show) return;
+      const k = e.key;
+      if (k === 'Escape') { e.preventDefault(); this.closeQs(); }
+      else if (k === 'ArrowDown' || k === 'ArrowUp') {
+        e.preventDefault();
+        const n = this.qsResults.length;
+        if (n) this.qs.i = (this.qs.i + (k === 'ArrowDown' ? 1 : n - 1)) % n;
+        this.$nextTick(() => { const el = document.querySelector('[data-qs-row][data-on="1"]'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); });
+      } else if (k === 'Enter') {
+        const r = this.qsResults[this.qs.i];
+        if (r) { e.preventDefault(); this.qsGo(r); }
+      }
+    },
+
+    /* ================= التنقل ================= */
+    /** الأقسام المتاحة بترتيب الأهمية */
+    get navTabs() { const t = this.tabs; return UX_ORDER.map(id => t.find(x => x.id === id)).filter(Boolean).concat(t.filter(x => !UX_ORDER.includes(x.id))); },
+    /** مجموعات القائمة الجانبية (المجموعة الفارغة لا تظهر) */
+    get navGroups() {
+      const t = this.navTabs, used = new Set();
+      const out = UX_GROUPS.map(([key, name, ids]) => {
+        const tabs = ids.map(id => t.find(x => x.id === id)).filter(Boolean);
+        tabs.forEach(x => used.add(x.id));
+        return { key, name, tabs };
+      });
+      const rest = t.filter(x => !used.has(x.id));
+      if (rest.length) out.push({ key: 'other', name: 'أخرى', tabs: rest });
+      return out.filter(g => g.tabs.length);
+    },
+    /** شريط الموبايل: كل الأقسام لو 5 أو أقل، وإلا أهم 4 + «المزيد» */
+    get bottomTabs() { const t = this.navTabs; return t.length <= UX_BOTTOM_MAX ? t : t.slice(0, UX_BOTTOM_MAX - 1); },
+    get moreTabs() { const t = this.navTabs; return t.length <= UX_BOTTOM_MAX ? [] : t.slice(UX_BOTTOM_MAX - 1); },
+    get moreActive() { return this.moreTabs.some(t => t.id === this.currentTab); },
+    navTo(id) { this.moreOpen = false; this.goTab(id); },
+    /** الأقسام الفرعية لكل صفحة (نفس أزرار أعلى الصفحة بنفس الصلاحيات) */
+    subLinks(id) {
+      let l = [], cur = '';
+      if (id === 'attendance') {
+        cur = this.attView;
+        l = [['take', 'تسجيل الحضور', 'fa-clipboard-check'], ['report', 'التقارير', 'fa-chart-pie'], this.can('subs') && ['subs', 'الاحتياط', 'fa-people-arrows'], this.can('warn') && ['warn', 'الإنذارات', 'fa-triangle-exclamation']];
+      } else if (id === 'timetable') {
+        cur = this.ttView;
+        l = [['grid', 'الجدول', 'fa-table-cells'], this.can('plan') && ['plan', 'خطة الحصص', 'fa-list-check'], ['duty', 'الإشراف', 'fa-person-chalkboard'], this.can('plan') && ['quota', 'النصاب', 'fa-scale-balanced']];
+      } else if (id === 'grades') {
+        cur = this.ctl && this.ctl.view;
+        l = (this.ctlViews || []).map(v => [v.id, v.name, v.icon]);
+      } else if (id === 'finance') {
+        if (this.isGovFees) return [];
+        cur = this.finView;
+        l = [['collect', 'التحصيل', 'fa-money-bill-wave'], ['expenses', 'المصروفات', 'fa-receipt'], this.can('finance', 'e') && ['plans', 'بنود الرسوم', 'fa-list-ul']];
+      } else if (id === 'admin') {
+        if (!(this.isAdmin || this.can('data'))) return [];
+        cur = this.admView;
+        l = [['classes', 'الفصول', 'fa-door-open'], ['subjects', 'المواد', 'fa-book'], ['teachers', 'المعلمين', 'fa-chalkboard-user'], this.isAdmin && ['users', 'المستخدمين', 'fa-users'], ['settings', 'الإعدادات', 'fa-sliders'], this.isAdmin && ['yearEnd', 'نهاية العام', 'fa-graduation-cap']];
+      }
+      return l.filter(Boolean).map(x => ({ k: x[0], name: x[1], icon: x[2], on: this.currentTab === id && cur === x[0] }));
+    },
+    goSub(id, k) {
+      this.moreOpen = false;
+      if (this.currentTab !== id) this.goTab(id);
+      if (id === 'attendance') { this.attView = k; if (k === 'subs') this.loadSubs(); }
+      else if (id === 'timetable') { this.ttView = k; if (k === 'duty') this.loadDuty(); }
+      else if (id === 'grades') this.ctlGo(k);
+      else if (id === 'finance') this.finView = k;
+      else if (id === 'admin') { if (k === 'yearEnd') this.openPromotion(); else this.admView = k; }
+    },
+
+    /* ================= البحث السريع ================= */
+    openQs() { this.moreOpen = false; this.qs = { show: true, q: '', i: 0 }; this.$nextTick(() => { const el = document.querySelector('[data-qs-input]'); if (el) el.focus(); }); },
+    closeQs() { this.qs.show = false; },
+    setQs(v) { this.qs.q = v; this.qs.i = 0; },
+    /** الصفحات والأقسام الفرعية والأوامر السريعة (حسب الصلاحيات) */
+    get qsPages() {
+      const out = [];
+      this.navTabs.forEach(t => {
+        out.push({ key: 'p:' + t.id, kind: 'page', name: t.name, hint: 'صفحة', icon: t.icon, go: () => this.navTo(t.id) });
+        this.subLinks(t.id).forEach(s => out.push({ key: 'p:' + t.id + ':' + s.k, kind: 'page', name: s.name, hint: t.name, icon: 'fa-solid ' + s.icon, go: () => this.goSub(t.id, s.k) }));
+      });
+      const cmd = (ok, key, name, icon, go) => { if (ok) out.push({ key: 'c:' + key, kind: 'cmd', name, hint: 'أمر', icon: 'fa-solid ' + icon, go }); };
+      cmd(this.can('students', 'e'), 'stu', 'طالب جديد', 'fa-user-plus', () => { this.goTab('students'); this.openStudentModal(); });
+      cmd(this.can('timetable', 'e'), 'gen', 'توليد الجدول تلقائياً', 'fa-wand-magic-sparkles', () => { this.goTab('timetable'); this.ttView = 'grid'; this.openGenerate(); });
+      cmd(this.can('attendance', 'e'), 'att', 'تسجيل حضور اليوم', 'fa-clipboard-check', () => this.openAttFor(this.attForm.classId));
+      cmd(this.can('finance', 'e') && !this.isGovFees, 'pay', 'تحصيل مصروفات', 'fa-money-bill-wave', () => { this.goTab('finance'); this.openPayModal(); });
+      cmd(this.isAdmin, 'backup', 'تنزيل نسخة احتياطية', 'fa-download', () => this.doBackup());
+      cmd(true, 'sync', 'تحديث البيانات الآن', 'fa-sync', () => this.fetchData());
+      return out;
+    },
+    /** نتائج البحث: الكلمات كلها لازم تكون موجودة (بدون همزات أو تشكيل) */
+    get qsResults() {
+      const raw = String(this.qs.q || ''), words = nameKey(raw).split(' ').filter(Boolean);
+      const pages = this.qsPages;
+      if (!words.length) return pages.filter(p => p.kind === 'page' && !p.key.slice(2).includes(':')).concat(pages.filter(p => p.kind === 'cmd'));
+      const match = h => words.every(w => h.includes(w));
+      const out = [];
+      // الطلاب: الاسم أو الكود أو هاتف ولي الأمر
+      if (this.can('students')) {
+        const S = this.data.Students, keys = memo_(S, 'qsKey', () => S.map(s => nameKey(s.Name)));
+        const digits = nameKey(raw).replace(/\D/g, ''), code = nameKey(raw).replace(/\s/g, '');
+        const hit = [];
+        for (let i = 0; i < S.length && hit.length < 40; i++) {
+          const s = S[i];
+          if (match(keys[i]) || String(s.Code) === code || (digits.length >= 5 && String(s.Guardian_Phone || '').replace(/\D/g, '').includes(digits))) hit.push(s);
+        }
+        hit.sort((a, b) => (INACTIVE[a.Status] ? 1 : 0) - (INACTIVE[b.Status] ? 1 : 0) || this.byName(a, b)).slice(0, UX_QS_MAX).forEach(s => out.push({
+          key: 's:' + s.ID, kind: 'student', name: s.Name, hint: (this.classById(s.Class_ID) ? this.className(s.Class_ID) : this.studentGrade(s) || 'بدون فصل') + (s.Code ? ' • ' + s.Code : '') + (INACTIVE[s.Status] ? ' • ' + s.Status : ''),
+          icon: 'fa-solid fa-user-graduate', go: () => { this.goTab('students'); this.openProfile(s); }
+        }));
+      }
+      // المعلمون: جدوله (أو بياناته لمن يدير البيانات)
+      const tt = this.tabs.some(t => t.id === 'timetable'), editT = this.can('data', 'e');
+      if (tt || editT) {
+        this.teachers.filter(t => match(nameKey(t.Name + ' ' + (t.Specialty || '')))).slice(0, UX_QS_MAX).forEach(t => out.push({
+          key: 't:' + t.ID, kind: 'teacher', name: t.Name, hint: 'معلم' + (t.Specialty ? ' • ' + t.Specialty : ''), icon: 'fa-solid fa-chalkboard-user',
+          go: tt ? () => this.qsTeacherWeek(t.ID) : () => { this.goSub('admin', 'teachers'); this.openTeacherModal(t); },
+          acts: [tt && editT && { icon: 'fa-pen', title: 'بيانات المعلم', go: () => { this.goSub('admin', 'teachers'); this.openTeacherModal(t); } }].filter(Boolean)
+        }));
+      }
+      // الفصول: الطلاب، وجدول الفصل، وتسجيل حضوره
+      this.classes.filter(c => match(nameKey((c.Grade || '') + ' ' + c.Name)) || match(nameKey(c.Name))).slice(0, UX_QS_MAX).forEach(c => {
+        const n = this.activeStudents.filter(s => String(s.Class_ID) === String(c.ID)).length;
+        const acts = [tt && { icon: 'fa-calendar-days', title: 'جدول الفصل', go: () => this.qsClassWeek(c.ID) }, this.can('attendance', 'e') && { icon: 'fa-clipboard-check', title: 'تسجيل الحضور', go: () => this.openAttFor(c.ID) }].filter(Boolean);
+        const main = this.can('students') ? () => { this.goTab('students'); this.stuSearch = ''; this.stuStatus = 'نشط'; this.stuClass = String(c.ID); } : acts.length ? acts[0].go : null;
+        if (main) out.push({ key: 'c:' + c.ID, kind: 'class', name: 'فصل ' + c.Name, hint: (c.Grade ? c.Grade + ' • ' : '') + n + ' طالب', icon: 'fa-solid fa-door-open', go: main, acts: this.can('students') ? acts : acts.slice(1) });
+      });
+      pages.filter(p => match(nameKey(p.name + ' ' + (p.kind === 'page' ? p.hint : '')))).slice(0, 8).forEach(p => out.push(p));
+      return out;
+    },
+    qsTeacherWeek(id) { this.ttMode = 'teacher'; this.ttTeacher = id; this.goTab('timetable'); this.ttView = 'grid'; },
+    qsClassWeek(id) { this.ttMode = 'class'; this.ttClass = id; this.goTab('timetable'); this.ttView = 'grid'; },
+    qsGo(r, act) {
+      this.qs.show = false;
+      this.moreOpen = false;
+      const fn = act ? act.go : r.go;
+      if (fn) fn();
+    },
+    qsKindName(k) { return { student: 'طالب', teacher: 'معلم', class: 'فصل', page: 'صفحة', cmd: 'أمر' }[k] || ''; },
+
+    /* ================= الرئيسية: «مطلوب اليوم» ================= */
+    /** ألوان موحدة في كل التطبيق: أحمر = تعارض/خطأ، برتقالي = تنبيه، أخضر = تمام، رمادي = غير نشط، نيلي = خطوة إعداد */
+    lvl(l, part) { return (UX_LVL[l] || UX_LVL.info)[part || 'box']; },
+    /** كل ما يحتاج تصرفاً الآن، وكل بند يفتح مكان الحل مباشرة (حسب الصلاحيات) */
+    get todoItems() {
+      const out = [], add = (lvl, key, icon, title, hint, btn, go) => out.push({ lvl, key, icon, title, hint: hint || '', btn, go });
+      const list = (a, n) => a.slice(0, n).join('، ') + (a.length > n ? ' …' : '');
+      // البيانات والنسخة الاحتياطية (المدير)
+      if (this.sizeWarn) add('danger', 'size', 'fa-database', 'تحذير: حجم البيانات يقترب من الحد', this.sizeWarn[0], 'التفاصيل', () => { this.goTab('admin'); this.admView = 'settings'; this.setSec = 'size'; });
+      if (this.backupDue) add('warn', 'backup', 'fa-shield-halved', 'حان وقت النسخة الاحتياطية الأسبوعية', this.backupText, 'تنزيل', () => this.doBackup());
+      // الحضور والاحتياط (للإدارة والموظفين؛ المعلم يرى جدوله فقط)
+      const sd = this.schoolDay;
+      if (sd && sd.isToday && this.isStaff) {
+        if (this.can('attendance', 'e') && this.classes.length) {
+          const miss = this.missingClasses;
+          if (miss.length) add('warn', 'att', 'fa-clipboard-check', miss.length === this.classes.length ? 'لم يُسجَّل حضور أي فصل اليوم' : miss.length + ' فصل لم يُسجَّل حضورها اليوم', list(miss.map(c => c.Name), 6), 'سجّل الآن', () => this.openAttFor(miss[0].ID));
+        }
+        if (this.can('tattendance', 'e') && this.data.Teachers.length && !this.data.Attendance.some(r => r.Kind === 'معلمين' && r.Date === this.today()))
+          add('warn', 'tatt', 'fa-chalkboard-user', 'لم يُسجَّل حضور المعلمين اليوم', 'سجّل الغياب أولاً حتى يظهر الاحتياط المطلوب', 'سجّل الآن', () => this.openTeacherAtt());
+        const subs = this.todoSubs;
+        if (subs) add('warn', 'subs', 'fa-people-arrows', subs + ' حصة احتياط بدون بديل اليوم', 'حصص معلمين غائبين اليوم', 'وزّع الاحتياط', () => this.goSub('attendance', 'subs'));
+      }
+      // الجدول والخطة
+      if (this.tabs.some(t => t.id === 'timetable') && this.classes.length) {
+        const conf = this.ttConflicts, warn = this.ttWarnings;
+        if (this.ttDirty && this.can('timetable', 'e')) add('warn', 'ttDirty', 'fa-floppy-disk', 'تعديلات على الجدول لم تُحفظ', 'احفظ الجدول حتى يظهر للجميع', 'فتح الجدول', () => this.goSub('timetable', 'grid'));
+        if (!this.tt.length) { if (this.ttRequired && this.can('timetable', 'e')) add('info', 'ttNone', 'fa-wand-magic-sparkles', 'خطة الحصص جاهزة ولم يُولَّد الجدول بعد', this.ttRequired + ' حصة في الخطة', 'توليد الجدول', () => { this.goSub('timetable', 'grid'); this.openGenerate(); }); }
+        else if (conf) add('danger', 'ttConf', 'fa-triangle-exclamation', 'الجدول فيه ' + conf + ' حصة متعارضة', warn ? 'و' + warn + ' تنبيه آخر' : 'اضغط لعرض التعارضات وإصلاحها', 'عرض', () => this.goTtIssues());
+        else if (warn) add('warn', 'ttWarn', 'fa-circle-exclamation', 'الجدول فيه ' + warn + ' تنبيه', 'ليست تعارضات، لكن تستحق المراجعة', 'عرض', () => this.goTtIssues());
+        if (this.tt.length && this.ttMissingTotal) add('warn', 'ttMissing', 'fa-puzzle-piece', this.ttMissingTotal + ' حصة من الخطة غير موزعة في الجدول', 'أكملها دون تغيير الموجود', 'عرض', () => this.goTtIssues());
+        if (this.ttVacantPeriods && this.can('plan')) add('warn', 'vacant', 'fa-user-slash', this.ttVacantPeriods + ' حصة في الخطة «تحتاج مدرس»', 'لن تدخل الجدول حتى يُحدَّد لها معلم', 'خطة الحصص', () => this.goSub('timetable', 'plan'));
+      }
+      // الطلاب
+      if (this.can('students')) {
+        const none = this.activeStudents.filter(s => !this.classById(s.Class_ID)).length;
+        if (none) add('warn', 'noClass', 'fa-user-clock', none + ' طالب بدون فصل', 'وزّعهم على الفصول', 'عرض', () => { this.goTab('students'); this.stuSearch = ''; this.stuStatus = 'نشط'; this.stuClass = '__none'; });
+      }
+      if (this.can('attendance') && this.alertStudents.length) add('warn', 'absAlert', 'fa-bell', this.alertStudents.length + ' طالب تجاوزوا ' + this.absenceAlert + ' أيام غياب هذا الشهر', list(this.alertStudents.map(x => x.s.Name.split(' ').slice(0, 2).join(' ')), 3), 'عرض', () => this.scrollHome('#absAlerts'));
+      // المصروفات
+      if (this.can('finance')) {
+        if (this.isGovFees) {
+          const n = this.activeStudents.filter(s => this.feeStatus(s) === 'لم يسدد').length;
+          if (n) add('warn', 'fees', 'fa-wallet', 'مصروفات لم تُسدَّد: ' + n + ' طالب', this.academicYear ? 'العام الدراسي ' + this.academicYear : '', 'عرض', () => { this.goTab('finance'); this.finClass = ''; this.finSearch = ''; this.feeFilter = 'لم يسدد'; });
+        } else {
+          const n = this.activeStudents.filter(s => this.studentDue(s) - this.studentPaid(s) > 0).length;
+          if (n) add('warn', 'fees', 'fa-wallet', 'متأخرات مصروفات: ' + n + ' طالب', 'الإجمالي ' + this.fmt(this.finStats.outstanding), 'عرض', () => { this.goTab('finance'); this.finView = 'collect'; this.finClass = ''; this.finSearch = ''; });
+        }
+      }
+      const rank = { danger: 0, warn: 1, info: 2 };
+      return out.sort((a, b) => rank[a.lvl] - rank[b.lvl]);
+    },
+    /** يظهر للإدارة دائماً (حتى «كله تمام»)، وللمعلم فقط لو فيه مطلوب */
+    get todoShow() { return this.todoItems.length > 0 || (this.isStaff && this.data.Classes.length > 0); },
+    /** حصص المعلمين الغائبين اليوم التي لم يُحفظ لها بديل */
+    get todoSubs() {
+      if (!this.can('subs')) return 0;
+      const date = this.today(), d = this.dateDayIndex(date);
+      if (d < 0) return 0;
+      const absent = this.teacherAbsentOn(date).filter(id => this.teacherById(id));
+      if (!absent.length) return 0;
+      const covered = new Set(this.data.Substitutes.filter(r => r.Date === date && r.Sub_Teacher_ID).map(r => r.Class_ID + '|' + r.Period));
+      const seen = {};
+      let need = 0;
+      absent.forEach(tid => this.basePeriodList.forEach(p => this.savedCells(tid, d, p).forEach(r => {
+        const k = r.Class_ID + '|' + p;
+        if (seen[k]) return;
+        seen[k] = 1;
+        if (!covered.has(k)) need++;
+      })));
+      return need;
+    },
+    openTeacherAtt() { this.attForm.kind = 'معلمين'; this.attForm.date = this.today(); this.attView = 'take'; this.loadAttForm(); this.goTab('attendance'); },
+    /** يفتح الجدول وينزل لقائمة التعارضات والتنبيهات */
+    goTtIssues() {
+      this.goSub('timetable', 'grid');
+      this.$nextTick(() => setTimeout(() => { const el = document.querySelector('[data-tt-issues]'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 60));
+    },
+    /* ================= الجدول: خطوات العمل + تعارضات قابلة للضغط + سحب وإفلات ================= */
+    /** الخطة ← التوليد ← المراجعة والحفظ، ولكل خطوة حالتها (تمام / تنبيه / تعارض / مطلوبة / لاحقاً) */
+    get ttSteps() {
+      const req = this.ttRequired, vac = this.ttVacantPeriods, over = this.ttOverloaded.list.length;
+      const st = (o, s, sub) => Object.assign(o, { st: s, sub });
+      const plan = { k: 'plan', n: 1, name: 'الخطة' }, gen = { k: 'gen', n: 2, name: 'التوليد' }, rev = { k: 'rev', n: 3, name: 'المراجعة والحفظ' };
+      if (!req) st(plan, 'info', 'اكتب حصص كل فصل');
+      else if (over) st(plan, 'danger', over + ' فصل حصصه أكثر من الخانات');
+      else if (vac) st(plan, 'warn', vac + ' حصة تحتاج مدرس');
+      else st(plan, 'ok', req + ' حصة');
+      if (!this.tt.length) st(gen, req ? 'info' : 'off', req ? 'لم يُولَّد بعد' : 'بعد الخطة');
+      else if (this.ttMissingTotal) st(gen, 'warn', 'ناقص ' + this.ttMissingTotal + ' حصة');
+      else st(gen, 'ok', this.tt.length + ' حصة موزعة');
+      if (!this.tt.length) st(rev, 'off', 'بعد التوليد');
+      else if (this.ttConflicts) st(rev, 'danger', this.ttConflicts + ' تعارض');
+      else if (this.ttDirty) st(rev, 'warn', 'لم يُحفظ بعد');
+      else if (this.ttWarnings) st(rev, 'warn', this.ttWarnings + ' تنبيه • محفوظ');
+      else st(rev, 'ok', 'محفوظ');
+      return [plan, gen, rev];
+    },
+    ttStepGo(k) {
+      if (k === 'plan') { this.ttView = 'plan'; return; }
+      if (k === 'gen') { this.ttView = 'grid'; this.openGenerate(this.tt.length && this.ttMissingTotal && !this.ttConflicts ? 'fill' : 'full'); return; }
+      this.goTtIssues();
+    },
+    /** ملخص الخيارات المتقدمة المفعّلة في نافذة التوليد */
+    get genAdvText() {
+      const g = this.genModal, l = [], locked = this.tt.filter(e => e.locked).length;
+      if (g.mode !== 'fill' && locked) l.push(g.keepLocked ? 'المثبتة تبقى (' + locked + ')' : 'المثبتة تتغير');
+      if (g.thorough) l.push('بحث أعمق');
+      if (this.priorityActive && g.starBalance) l.push('كسر ★ للتوازن');
+      return l.join(' • ') || 'الإعدادات العادية';
+    },
+    /** خانات كل نوع تعارض/تنبيه مرتبة بالفصل ثم اليوم ثم الحصة */
+    get ttIssueCells() {
+      const by = {};
+      rawOf_(this.tt).forEach(e => this.cellIssues(e).forEach(k => { (by[k] = by[k] || []).push(e); }));
+      Object.keys(by).forEach(k => by[k].sort((a, b) => AR_COLLATOR_.compare(String(this.className(a.classId)), String(this.className(b.classId))) || a.day - b.day || a.period - b.period));
+      return by;
+    },
+    ttCellLabel(e) { return this.className(e.classId) + ' • ' + (this.days[e.day] || 'يوم ' + (e.day + 1)) + ' ح' + (e.period + 1) + ' • ' + this.subjectName(e.subjectId); },
+    /** يفتح جدول فصل الخانة ويحددها بوميض */
+    goCell(e) {
+      this.ttView = 'grid'; this.ttMode = 'class'; this.ttClass = e.classId; this.swapFrom = null;
+      const key = e.classId + '|' + e.day + '|' + e.period;
+      this.ttFlash = key;
+      clearTimeout(UX_STATE.flashT);
+      UX_STATE.flashT = setTimeout(() => { if (this.ttFlash === key) this.ttFlash = ''; }, 3000);
+      this.$nextTick(() => setTimeout(() => { const el = document.querySelector('[data-cell="' + key + '"]'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }); }, 40));
+    },
+    goClassTT(classId) {
+      this.ttView = 'grid'; this.ttMode = 'class'; this.ttClass = classId;
+      this.$nextTick(() => { const el = document.querySelector('[data-tt-grid]'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+    },
+    /** السحب والإفلات (الكمبيوتر): نقل/تبديل حصتين في نفس الفصل بنفس قواعد التبديل */
+    ttCanDrag(d, p) { const e = this.wide && this.ttMode === 'class' && this.can('timetable', 'e') && this.cellAt(this.ttClass, d, p); return !!e && !e.locked; },
+    ttDragStart(ev, d, p) {
+      if (!this.ttCanDrag(d, p)) { ev.preventDefault(); return; }
+      this.ttDrag = { classId: this.ttClass, d, p }; this.swapFrom = null;
+      try { ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', d + '|' + p); } catch (x) {}
+    },
+    ttDragEnter(d, p) { if (this.ttDrag) this.ttDragOver = d + '|' + p; },
+    ttDropOn(d, p) {
+      const a = this.ttDrag;
+      this.ttDrag = null; this.ttDragOver = '';
+      if (!a || a.classId !== this.ttClass || (a.d === d && a.p === p) || p >= this.classDayP(this.ttClass, d)) return;
+      this.swapCells(this.ttClass, a.d, a.p, d, p);
+    },
+    ttDragEnd() { this.ttDrag = null; this.ttDragOver = ''; },
+    scrollHome(sel) {
+      if (this.currentTab !== 'home') this.goTab('home');
+      this.$nextTick(() => { const el = document.querySelector(sel); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+    }
+  };
+}
+/** ألوان المستويات (الصندوق، الأيقونة، الزر) */
+const UX_LVL = {
+  danger: { box: 'bg-rose-50 border-rose-200 text-rose-900', icon: 'bg-rose-600 text-white', btn: 'bg-rose-600 text-white', txt: 'text-rose-700', mark: 'fa-xmark' },
+  warn: { box: 'bg-amber-50 border-amber-200 text-amber-900', icon: 'bg-amber-500 text-white', btn: 'bg-amber-600 text-white', txt: 'text-amber-700', mark: 'fa-exclamation' },
+  ok: { box: 'bg-emerald-50 border-emerald-200 text-emerald-900', icon: 'bg-emerald-600 text-white', btn: 'bg-emerald-600 text-white', txt: 'text-emerald-700', mark: 'fa-check' },
+  off: { box: 'bg-slate-50 border-slate-200 text-slate-500', icon: 'bg-slate-200 text-slate-500', btn: 'bg-slate-200 text-slate-600', txt: 'text-slate-400', mark: '' },
+  info: { box: 'bg-indigo-50 border-indigo-100 text-indigo-900', icon: 'bg-indigo-600 text-white', btn: 'bg-indigo-600 text-white', txt: 'text-indigo-700', mark: '' }
+};
