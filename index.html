@@ -46,9 +46,27 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 .tt-cell { min-width: 70px; height: 56px; }
 .tbl th, .tbl td { padding: .5rem; font-size: 12px; border-bottom: 1px solid #f1f5f9; text-align: right; }
 .tbl th { color: #64748b; font-weight: 900; font-size: 11px; }
+/* ===== واجهة الكمبيوتر (شاشة 1024 فأكثر): قائمة جانبية ومحتوى أعرض ===== */
+@media (min-width: 1024px) {
+  body { background: #f1f5f9; }
+  .card { border-radius: 1.25rem; box-shadow: 0 1px 3px rgba(15,23,42,.05), 0 1px 2px rgba(15,23,42,.03); transition: box-shadow .2s; }
+  .card:hover { box-shadow: 0 6px 24px -8px rgba(15,23,42,.12); }
+  .tt-cell { min-width: 96px; height: 64px; font-size: 12px; }
+  .tbl th, .tbl td { padding: .65rem .75rem; font-size: 13px; }
+  .side-link { display: flex; align-items: center; gap: .75rem; width: 100%; padding: .7rem 1rem; border-radius: .9rem; font-weight: 800; font-size: 14px; color: #cbd5e1; transition: all .15s; }
+  .side-link:hover { background: rgba(255,255,255,.07); color: #fff; }
+  .side-link.on { background: #4f46e5; color: #fff; box-shadow: 0 8px 20px -6px rgba(79,70,229,.6); }
+  .side-link i { width: 1.25rem; text-align: center; }
+  #homeGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; align-items: start; }
+  #homeGrid > * { grid-column: 1 / -1; margin: 0 !important; }
+  #homeGrid > .lg-half { grid-column: auto; }
+  .lg-cards { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+  .lg-cards > * { margin: 0 !important; }
+}
+@media (min-width: 1536px) { .lg-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 </style>
 </head>
-<body x-data="schoolApp()" x-init="init()" class="bg-slate-50 text-slate-900 min-h-screen pb-28">
+<body x-data="schoolApp()" x-init="init()" class="bg-slate-50 text-slate-900 min-h-screen pb-28 lg:pb-10">
 
 <!-- شاشة التحميل -->
 <div x-show="loading" x-cloak class="fixed inset-0 z-[3000] bg-black/60 backdrop-blur-md flex flex-col items-center justify-center text-white">
@@ -83,10 +101,32 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 </div>
 
 <template x-if="isLoggedIn">
-<div class="max-w-5xl mx-auto">
+<div class="max-w-5xl mx-auto lg:max-w-none lg:mr-64">
+  <!-- قائمة جانبية (الكمبيوتر فقط) -->
+  <aside class="hidden lg:flex fixed inset-y-0 right-0 w-64 z-50 flex-col bg-slate-900 text-white" data-sidebar>
+    <div class="flex items-center gap-3 px-5 py-5 border-b border-white/10">
+      <img src="icon-192.png" alt="" class="w-11 h-11 rounded-2xl shadow-lg">
+      <div class="min-w-0"><p class="font-black leading-tight truncate" x-text="schoolName"></p><p class="text-[11px] font-bold text-slate-400">إدارة المدرسة</p></div>
+    </div>
+    <div role="navigation" class="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-1">
+      <template x-for="t in tabs" :key="t.id">
+        <button @click="goTab(t.id)" class="side-link" :class="currentTab === t.id ? 'on' : ''" :data-side-tab="t.id"><i :class="t.icon"></i><span x-text="t.name"></span></button>
+      </template>
+    </div>
+    <div class="p-4 border-t border-white/10 flex items-center gap-3">
+      <span class="w-10 h-10 shrink-0 rounded-full bg-indigo-500 flex items-center justify-center font-black" x-text="String(user.username || '?').charAt(0).toUpperCase()"></span>
+      <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="user.teacherId ? teacherName(user.teacherId) : user.username"></p><p class="text-[11px] font-bold text-slate-400" x-text="roleName"></p></div>
+      <button @click="logout()" class="p-2 rounded-xl text-rose-300 hover:bg-white/10" title="خروج"><i class="fa-solid fa-power-off"></i></button>
+    </div>
+  </aside>
   <!-- الهيدر -->
-  <header class="bg-white/90 backdrop-blur-md sticky top-0 z-40 border-b px-5 py-3 flex justify-between items-center shadow-sm">
-    <div class="flex items-center gap-3 min-w-0">
+  <header class="bg-white/90 backdrop-blur-md sticky top-0 z-40 border-b px-5 lg:px-8 py-3 flex justify-between items-center shadow-sm">
+    <div class="hidden lg:flex items-center gap-3 min-w-0" data-top-title>
+      <i class="text-indigo-600 text-lg" :class="(tabs.find(t => t.id === currentTab) || {}).icon"></i>
+      <h1 class="font-black text-lg" x-text="(tabs.find(t => t.id === currentTab) || {}).name"></h1>
+      <span class="text-xs font-bold text-slate-400" x-text="todayText"></span>
+    </div>
+    <div class="flex items-center gap-3 min-w-0 lg:hidden">
       <img src="icon-192.png" alt="" class="w-10 h-10 rounded-full shadow-lg">
       <div class="min-w-0">
         <h1 class="font-black text-lg leading-tight truncate" x-text="schoolName"></h1>
@@ -99,18 +139,18 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <span x-show="outbox.length" x-text="outbox.length" class="tabular-nums"></span>
       </button>
       <button @click="fetchData()" class="p-2 bg-indigo-50 text-indigo-600 rounded-xl" :title="lastSyncText"><i class="fa-solid fa-sync" :class="loading || syncing ? 'animate-spin' : ''"></i></button>
-      <button @click="logout()" class="p-2 bg-rose-50 text-rose-600 rounded-xl" title="خروج"><i class="fa-solid fa-power-off"></i></button>
+      <button @click="logout()" class="p-2 bg-rose-50 text-rose-600 rounded-xl lg:hidden" title="خروج"><i class="fa-solid fa-power-off"></i></button>
     </div>
   </header>
 
-  <main class="p-4 space-y-5">
+  <main class="p-4 lg:p-8 space-y-5 lg:max-w-7xl lg:mx-auto">
     <div x-show="pageHead" class="flex items-center gap-3 px-1" data-page-title>
       <span class="w-11 h-11 shrink-0 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-lg shadow-indigo-200"><i :class="pageHead && pageHead.icon"></i></span>
       <div class="min-w-0"><h2 class="font-black text-xl leading-tight" x-text="pageHead && pageHead.name"></h2><p class="text-[11px] font-bold text-slate-400 truncate" x-text="pageHead && pageHead.hint"></p></div>
     </div>
 
     <!-- ===================== الرئيسية ===================== -->
-    <template x-if="currentTab === 'home'"><div class="space-y-5">
+    <template x-if="currentTab === 'home'"><div class="space-y-5" id="homeGrid">
       <div x-show="backupDue" class="card p-3 flex items-center gap-3 bg-amber-50 border border-amber-200">
         <i class="fa-solid fa-shield-halved text-amber-600 text-xl"></i>
         <div class="flex-1"><p class="font-black text-sm text-amber-900">حان وقت النسخة الاحتياطية الأسبوعية</p><p class="text-[11px] font-bold text-amber-700" x-text="backupText"></p></div>
@@ -188,7 +228,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
 
       <!-- لوحة المدير: الحصة الحالية في كل الفصول -->
-      <div class="grid grid-cols-3 sm:grid-cols-4 gap-2" data-quick="1">
+      <div class="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2" data-quick="1">
         <button @click="openAttFor(attForm.classId)" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-emerald-600 text-white rounded-2xl font-black text-xs shadow-lg shadow-emerald-100"><i class="fa-solid fa-clipboard-check block text-xl mb-1"></i>تسجيل الحضور</button>
         <button @click="goTab('timetable')" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-indigo-600 text-white rounded-2xl font-black text-xs shadow-lg shadow-indigo-100"><i class="fa-solid fa-calendar-days block text-xl mb-1"></i>الجدول الدراسي</button>
         <button x-show="can('students', 'e')" @click="goTab('students'); openStudentModal()" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-white border rounded-2xl font-black text-xs text-slate-700"><i class="fa-solid fa-user-plus block text-xl mb-1 text-indigo-500"></i>طالب جديد</button>
@@ -239,7 +279,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
 
       <!-- فصول لم يسجل حضورها -->
-      <div x-show="classes.length && missingClasses.length" class="card p-4">
+      <div x-show="classes.length && missingClasses.length" class="card p-4 lg-half">
         <p class="font-black text-sm mb-3"><i class="fa-solid fa-hourglass-half text-amber-500 ml-1"></i> فصول لم يُسجَّل حضورها اليوم (<span x-text="missingClasses.length"></span>)</p>
         <div class="flex flex-wrap gap-2">
           <template x-for="c in missingClasses" :key="c.ID">
@@ -249,7 +289,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
 
       <!-- تنبيهات الغياب -->
-      <div x-show="alertStudents.length" class="card p-4">
+      <div x-show="alertStudents.length" class="card p-4 lg-half">
         <p class="font-black text-sm mb-3"><i class="fa-solid fa-bell text-rose-500 ml-1"></i> تجاوزوا <span x-text="absenceAlert"></span> أيام غياب هذا الشهر</p>
         <div class="divide-y">
           <template x-for="x in alertStudents" :key="x.s.ID">
@@ -309,7 +349,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <div class="flex items-center gap-2 flex-wrap"><span class="flex-1 text-xs font-black text-slate-600">الكشف الرسمي حسب الفصل</span><button @click="printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID))" class="chip bg-white border text-slate-600" title="كشف بأسماء الطلاب حسب الفصل (الشكل الرسمي)"><i class="fa-solid fa-file-lines ml-1"></i>كشف الفصل</button><button @click="toXlsx(() => printRoster(stuClass && stuClass !== '__none' ? [stuClass] : classes.map(c => c.ID)))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printRoster"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button></div>
             <div class="flex items-center gap-2 flex-wrap"><span class="flex-1 text-xs font-black text-slate-600">بطاقات الطلاب بالباركود</span><button @click="printIdCards(filteredStudents)" class="btn btn-s text-xs px-3" title="طباعة بطاقات الطلاب بالباركود"><i class="fa-solid fa-id-card ml-1"></i>طباعة</button><button @click="toXlsx(() => printIdCards(filteredStudents))" class="btn btn-s text-xs px-3" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printIdCards"><i class="fa-solid fa-file-excel text-emerald-600"></i></button></div>
       </div>
-      <div class="space-y-2">
+      <div class="space-y-2 lg-cards">
         <template x-for="s in filteredStudents.slice(0, stuLimit)" :key="s.ID">
           <div @click="openProfile(s)" class="card p-3 flex items-center gap-3 cursor-pointer active:bg-slate-50">
             <div class="w-11 h-11 rounded-full flex items-center justify-center font-black text-white shrink-0" :class="s.Gender === 'أنثى' ? 'bg-pink-400' : 'bg-indigo-400'" x-text="String(s.Name).charAt(0)"></div>
@@ -728,7 +768,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         </div>
 
         <div class="card p-2 overflow-x-auto custom-scrollbar">
-          <table class="border-separate" style="border-spacing:3px">
+          <table class="border-separate lg:w-full" style="border-spacing:3px">
             <tr>
               <th class="text-[10px] font-black text-slate-400 px-1"></th>
               <template x-for="p in periodList" :key="p">
@@ -1935,7 +1975,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   </main>
 
   <!-- شريط التنقل -->
-  <nav class="fixed bottom-0 inset-x-0 max-w-5xl mx-auto bg-white/95 backdrop-blur-md border-t z-50 py-3 flex justify-around px-1 shadow-[0_-10px_40px_rgba(0,0,0,0.05)]">
+  <nav class="lg:hidden fixed bottom-0 inset-x-0 max-w-5xl mx-auto bg-white/95 backdrop-blur-md border-t z-50 py-3 flex justify-around px-1 shadow-[0_-10px_40px_rgba(0,0,0,0.05)]">
     <template x-for="t in tabs" :key="t.id">
       <button @click="goTab(t.id)" :class="currentTab === t.id ? 'text-indigo-600 -translate-y-1' : 'text-slate-400'" class="flex flex-col items-center flex-1 transition-all transform min-w-0">
         <i :class="t.icon" class="text-lg mb-1"></i>

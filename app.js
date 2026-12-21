@@ -753,6 +753,8 @@ function schoolApp() {
     /** إدارة الكنترول (اللجان والرصد والنتيجة) وليس عرض الامتحانات فقط */
     get ctlStaff() { return this.can('control', 'e'); },
     get roleName() { return ROLE_NAMES[this.user.role] || ''; },
+    /** تاريخ اليوم للشريط العلوي في الكمبيوتر */
+    get todayText() { try { return new Date(this.clock || Date.now()).toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); } catch (e) { return ''; } },
     get tabs() {
       const t = [
         { id: 'home', name: 'الرئيسية', icon: 'fa-solid fa-house' },
