@@ -2209,6 +2209,52 @@ function del(url) {
     await D(() => { const a = document.body._x_dataStack[0]; a.distOpen = false; a.goTab('home'); });
   });
 
+  await step('الموبايل: أزرار لمس مريحة + جدول المالية بطاقات + أول عمود ثابت + الحفظ أسفل الشاشة', async () => {
+    const box = sel => D(sel => [...document.querySelectorAll(sel)].filter(e => e.offsetParent).map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }), sel);
+    // أزرار الأيقونات في القوائم (تعديل/حذف) 40×40 على الأقل
+    await D(() => { const a = document.body._x_dataStack[0]; a.goTab('admin'); a.admView = 'teachers'; });
+    await page.waitForSelector('[data-tch-row]', { state: 'visible' });
+    const ic = await box('[data-tch-row] button.p-2');
+    assert(ic.length && ic.every(([w, h]) => w >= 40 && h >= 40), JSON.stringify(ic.slice(0, 4)));
+    // زر غلق النافذة 44×44، وزر الحفظ في نافذة طويلة ظاهر أسفلها بدون تمرير
+    await D(() => document.body._x_dataStack[0].openStudentModal());
+    await page.waitForSelector('[data-fe="stu.Name"]', { state: 'visible' });
+    await page.waitForTimeout(200);
+    const md = await D(() => {
+      const x = [...document.querySelectorAll('button.text-slate-400.text-xl')].find(e => e.offsetParent), sv = [...document.querySelectorAll('.modal-act')].find(e => e.offsetParent);
+      const xr = x.getBoundingClientRect(), r = sv.getBoundingClientRect();
+      return { x: [Math.round(xr.width), Math.round(xr.height)], top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight, scroll: sv.closest('.overflow-y-auto').scrollHeight > sv.closest('.overflow-y-auto').clientHeight };
+    });
+    assert(md.x[0] >= 44 && md.x[1] >= 44 && md.scroll && md.bottom <= md.vh && md.top > md.vh * 0.6, JSON.stringify(md));
+    await shot('m01-modal-sticky-save');
+    await D(() => { document.body._x_dataStack[0].stuModal.show = false; });
+    // أزرار حالة الحضور 40px
+    await D(() => { const a = document.body._x_dataStack[0]; a.goTab('attendance'); a.attView = 'take'; });
+    await page.waitForSelector('.att-st', { state: 'visible' });
+    const at = await box('.att-st');
+    assert(at.length && at.every(([, h]) => h >= 40), JSON.stringify(at.slice(0, 3)));
+    // جدول المالية (مدرسة خاصة) بطاقات على الموبايل
+    if (await D(() => !document.body._x_dataStack[0].isGovFees)) {
+      await D(() => { const a = document.body._x_dataStack[0]; a.goTab('finance'); a.finView = 'collect'; });
+      await page.waitForSelector('[data-fin-table] tr td', { state: 'visible' });
+      const fc = await D(() => { const t = document.querySelector('[data-fin-table]'), rows = [...t.querySelectorAll('tr')]; return { head: getComputedStyle(rows[0]).display, row: getComputedStyle(rows[1]).display, label: getComputedStyle(rows[1].querySelector('td[data-l]'), '::before').content, w: t.scrollWidth <= t.parentElement.clientWidth + 1 }; });
+      assert(fc.head === 'none' && fc.row === 'grid' && /المطلوب/.test(fc.label) && fc.w, JSON.stringify(fc));
+      await shot('m02-finance-cards');
+    }
+    // الجدول: أيام ثابتة عند التمرير، وشريط الحفظ أسفل الشاشة فوق شريط التنقل
+    await D(() => { const a = document.body._x_dataStack[0]; a.goTab('timetable'); a.ttView = 'grid'; a.ttMode = 'class'; });
+    await page.waitForSelector('[data-tt-grid] .tt-day', { state: 'visible' });
+    assert(await D(() => getComputedStyle(document.querySelector('[data-tt-grid] .tt-day')).position) === 'sticky', 'sticky day column');
+    await D(() => { document.body._x_dataStack[0].ttDirty = true; });
+    await page.waitForSelector('[data-tt-savebar]', { state: 'visible' });
+    const sb = await D(() => { const r = document.querySelector('[data-tt-savebar]').getBoundingClientRect(), n = document.querySelector('nav[data-bottom-nav]').getBoundingClientRect(); return { bottom: Math.round(r.bottom), nav: Math.round(n.top), vh: innerHeight }; });
+    assert(sb.bottom <= sb.nav && sb.bottom > sb.vh - 220, JSON.stringify(sb));
+    await shot('m03-tt-savebar');
+    await page.click('[data-tt-savebar] button[title="تراجع عن التعديلات"]');
+    await page.waitForSelector('[data-tt-savebar]', { state: 'hidden' });
+    await D(() => document.body._x_dataStack[0].goTab('home'));
+  });
+
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
     await page.setViewportSize({ width: 360, height: 780 });
     const states = [['home'], ['students'], ['students', { stuOut: true }], ['admin', { admView: 'users', userAddOpen: true }], ['admin', { admView: 'settings', setSec: 'size' }], ['admin', { admView: 'classes', distOpen: true }], ['admin', { admView: 'teachers' }], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }], ['timetable', { ttView: 'plan', modeOpen: true }],
