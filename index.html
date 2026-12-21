@@ -232,6 +232,15 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   </header>
 
   <main class="p-4 lg:p-8 space-y-5 lg:max-w-7xl lg:mx-auto">
+    <!-- أثناء معالج الإعداد في شاشة أخرى: التقدم والرجوع إليه -->
+    <div x-show="wiz.open && currentTab !== 'home' && wizShow" x-cloak class="card p-2 pr-3 flex items-center gap-3 border-2 border-indigo-100" data-wiz-back>
+      <i class="fa-solid fa-rocket text-indigo-500"></i>
+      <div class="flex-1 min-w-0">
+        <p class="text-xs font-black truncate" x-text="'معالج الإعداد: ' + wizDone + ' من ' + wizSteps.length + (wizAll ? ' — اكتمل' : ' • التالية: ' + wizNextName)"></p>
+        <div class="mt-1 h-1.5 rounded-full bg-slate-200 overflow-hidden"><div class="h-full rounded-full bg-emerald-500 transition-all duration-500" :style="'width:' + wizPct + '%'"></div></div>
+      </div>
+      <button @click="scrollHome('#wizCard')" class="chip bg-indigo-600 text-white shrink-0" data-wiz-back-btn><i class="fa-solid fa-arrow-right ml-1"></i>رجوع للمعالج</button>
+    </div>
     <div x-show="pageHead" class="flex items-center gap-3 px-1" data-page-title>
       <span class="w-11 h-11 shrink-0 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-lg shadow-indigo-200"><i :class="pageHead && pageHead.icon"></i></span>
       <div class="min-w-0"><h2 class="font-black text-xl leading-tight" x-text="pageHead && pageHead.name"></h2><p class="text-[11px] font-bold text-slate-400 truncate" x-text="pageHead && pageHead.hint"></p></div>
@@ -241,18 +250,188 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
     <template x-if="currentTab === 'home'"><div class="space-y-5" id="homeGrid">
       <!-- جدول المعلم المسجل -->
       <div x-show="user.role === 'teacher' && !user.teacherId" class="card p-4 text-xs font-bold text-amber-800 bg-amber-50">حسابك غير مرتبط باسمك في قائمة المعلمين، لذلك لا يظهر جدولك. اطلب من المدير ربطه من: الإدارة ← المستخدمين.</div>
-      <!-- بداية سريعة -->
-      <div x-show="isAdmin && !data.Classes.length" class="card p-5 border-2 border-dashed border-indigo-200">
-        <p class="font-black mb-2"><i class="fa-solid fa-rocket text-indigo-500 ml-1"></i> البداية</p>
-        <ol class="text-xs font-bold text-slate-600 space-y-1 list-decimal pr-5">
-          <li>من <b>الإدارة ← الإعدادات</b> اضبط اسم المدرسة وأيام الدراسة وعدد الحصص.</li>
-          <li>أضف <b>المواد</b> ثم <b>المعلمين</b> ثم <b>الفصول</b> — أو مرة واحدة من <button @click="openXls()" class="text-emerald-700 underline font-black">ملف Excel</button>.</li>
-          <li>من <b>الجدول ← خطة الحصص</b> حدد لكل فصل: المادة، المعلم، وعدد الحصص في الأسبوع.</li>
-          <li>اضغط <b>توليد تلقائي</b> ثم <b>حفظ</b>.</li>
-          <li>أضف الطلاب (أو استوردهم من Excel) وابدأ تسجيل الحضور.</li>
-        </ol>
-        <button @click="loadDemo()" class="btn btn-s mt-3 text-xs"><i class="fa-solid fa-flask ml-1"></i> أو جرّب ببيانات تجريبية</button>
+      <!-- معالج الإعداد لأول مرة: بيانات المدرسة ← الفصول ← المواد والمعلمين ← الخطة ← التوليد، بشريط تقدم -->
+      <template x-if="wizShow">
+      <div class="card p-0 overflow-hidden border-2 border-indigo-100" id="wizCard" data-wiz>
+        <div class="p-4 pb-3 bg-gradient-to-l from-indigo-50 to-white">
+          <div class="flex items-center gap-3">
+            <span class="w-11 h-11 shrink-0 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-lg shadow-indigo-200"><i class="fa-solid fa-rocket"></i></span>
+            <div class="flex-1 min-w-0">
+              <p class="font-black">إعداد المدرسة</p>
+              <p class="text-[11px] font-bold text-slate-500 truncate" data-wiz-sum x-text="wizAll ? 'اكتمل الإعداد — المدرسة جاهزة' : wizDone + ' من ' + wizSteps.length + ' خطوات • التالية: ' + wizNextName"></p>
+            </div>
+            <button @click="wizHide()" class="chip bg-white border text-slate-500 shrink-0" title="إخفاء المعالج (يفتح في أي وقت من الإدارة ← الإعدادات)" data-wiz-hide><i class="fa-solid fa-eye-slash ml-1"></i>إخفاء</button>
+          </div>
+          <div class="mt-3 flex items-center gap-2">
+            <div class="flex-1 h-2 rounded-full bg-slate-200 overflow-hidden" role="progressbar" aria-label="تقدم الإعداد" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="wizPct" data-wiz-bar><div class="h-full rounded-full bg-emerald-500 transition-all duration-500" :style="'width:' + wizPct + '%'"></div></div>
+            <span class="text-[11px] font-black text-emerald-700 tabular-nums w-9 text-left" x-text="wizPct + '%'"></span>
+          </div>
+          <div class="mt-3 grid grid-cols-5 gap-1" role="tablist">
+            <template x-for="(s, i) in wizSteps" :key="s.k">
+              <button @click="wizGo(s.k)" class="flex flex-col items-center gap-1 min-w-0 py-1.5 rounded-xl transition" :class="wizCur === s.k ? 'bg-white shadow-sm ring-1 ring-indigo-200' : 'hover:bg-white/60'" role="tab" :aria-selected="wizCur === s.k" :title="s.name + ': ' + s.sub" :data-wiz-step="s.k" :data-st="s.st" :data-done="s.done ? 1 : null">
+                <span class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-black" :class="wizDot(s)">
+                  <i x-show="s.done || s.st === 'warn' || s.st === 'danger'" class="fa-solid" :class="s.st === 'ok' ? 'fa-check' : lvl(s.st, 'mark')"></i>
+                  <span x-show="!s.done && s.st !== 'warn' && s.st !== 'danger'" x-text="i + 1"></span>
+                </span>
+                <span class="text-[10px] font-black leading-tight text-center w-full px-0.5 min-h-[2.5em]" :class="wizCur === s.k ? 'text-indigo-700' : 'text-slate-500'" x-text="s.name"></span>
+              </button>
+            </template>
+          </div>
+        </div>
+        <div class="p-4 space-y-3">
+          <div x-show="wizCur !== 'done'" class="flex items-center gap-2">
+            <p class="font-black text-sm flex-1 min-w-0"><span class="text-indigo-600" x-text="'الخطوة ' + (wizSteps.findIndex(x => x.k === wizCur) + 1) + ': '"></span><span x-text="wizStep.name"></span></p>
+            <span class="chip shrink-0 max-w-[55%] truncate" :class="wizStep.st === 'off' ? 'bg-slate-100 text-slate-500' : lvl(wizStep.st)" x-text="wizStep.sub" data-wiz-st></span>
+          </div>
+
+          <!-- 1) بيانات المدرسة (نفس حفظ الإعدادات) -->
+          <div x-show="wizCur === 'school'" class="space-y-3" data-wiz-panel="school">
+            <p class="text-[11px] font-bold text-slate-500">الاسم يظهر في رأس كل المطبوعات، والأيام وعدد الحصص يُبنى عليها الجدول.</p>
+            <div><label class="lbl">اسم المدرسة</label><input type="text" x-model="settingsForm.School_Name" @focus="if (!wizSchoolName(settingsForm.School_Name)) settingsForm.School_Name = ''" placeholder="مثال: مدرسة النور الابتدائية" class="inp" data-fe="wiz.School_Name" :data-bad="fe['wiz.School_Name'] ? 1 : null"><p x-show="fe['wiz.School_Name']" x-cloak class="fe-msg" x-text="fe['wiz.School_Name']"></p></div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="lbl">اسم مدير المدرسة</label><input type="text" x-model="settingsForm.Principal_Name" class="inp"></div>
+              <div><label class="lbl">العام الدراسي</label><input type="text" x-model="settingsForm.Academic_Year" placeholder="2026/2027" class="inp"></div>
+            </div>
+            <div>
+              <label class="lbl">أيام الدراسة</label>
+              <div class="flex flex-wrap gap-1">
+                <template x-for="d in ALL_DAYS" :key="d">
+                  <button @click="toggleDay(d)" class="chip" :class="settingsForm.days.indexOf(d) >= 0 ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'" x-text="d"></button>
+                </template>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="lbl">عدد الحصص في اليوم</label><input type="number" min="1" max="12" x-model="settingsForm.Periods_Per_Day" class="inp" data-fe="wiz.Periods_Per_Day" :data-bad="fe['wiz.Periods_Per_Day'] ? 1 : null"><p x-show="fe['wiz.Periods_Per_Day']" x-cloak class="fe-msg" x-text="fe['wiz.Periods_Per_Day']"></p></div>
+              <div><label class="lbl">نظام المصروفات</label><select x-model="settingsForm.Fees_Mode" class="inp" title="حكومية: سدد / لم يسدد / معفي — خاصة: بنود رسوم ودفعات وإيصالات"><option value="gov">مدرسة حكومية</option><option value="private">مدرسة خاصة</option></select></div>
+            </div>
+            <p class="text-[11px] font-bold text-slate-400">باقي البيانات (المحافظة، الإدارة التعليمية، مواعيد الحصص، الترمات…) من <button @click="wizAway(() => { goTab('admin'); admView = 'settings'; setSec = 'school'; })" class="text-indigo-600 underline font-black">الإدارة ← الإعدادات</button>.</p>
+            <button @click="wizSaveSchool()" class="w-full btn btn-p" data-wiz-save-school><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ ومتابعة</button>
+          </div>
+
+          <!-- 2) الفصول: صف كامل مرة واحدة، أو فصل بتفاصيله، أو من Excel -->
+          <div x-show="wizCur === 'classes'" class="space-y-3" data-wiz-panel="classes">
+            <p class="text-[11px] font-bold text-slate-500">الفصل = مجموعة طلاب لها جدول واحد (مثال: 1/1، 1/2)، والصف يجمع فصوله في الكنترول والترحيل.</p>
+            <div x-show="classes.length" class="flex flex-wrap gap-1" data-wiz-list="classes">
+              <template x-for="c in classes.slice(0, 30)" :key="c.ID"><span class="chip bg-amber-50 text-amber-800" x-text="c.Name"></span></template>
+              <span x-show="classes.length > 30" class="chip bg-slate-100 text-slate-500 tabular-nums" x-text="'+' + (classes.length - 30)"></span>
+            </div>
+            <div class="rounded-2xl bg-slate-50 p-3 space-y-2" data-wiz-quick="classes">
+              <p class="text-xs font-black text-slate-600"><i class="fa-solid fa-bolt text-amber-500 ml-1"></i> إضافة سريعة: فصول صف كامل مرة واحدة</p>
+              <div class="flex gap-2">
+                <select x-model="wizCls.grade" x-init="wizCls.grade || (wizCls.grade = wizNextGrade())" class="inp inp-sm flex-1 min-w-0" title="الصف" data-wiz-grade>
+                  <template x-for="g in wizGrades" :key="g"><option :value="g" :selected="g === wizCls.grade" x-text="g + (gradeClassCount(g) ? ' (' + gradeClassCount(g) + ' فصل)' : '')"></option></template>
+                </select>
+                <input type="number" min="1" max="20" x-model="wizCls.n" class="inp inp-sm w-20 text-center" title="عدد الفصول" data-wiz-count>
+              </div>
+              <p x-show="wizClsNames.length" class="text-[11px] font-bold text-slate-500" x-text="'سيُضاف: ' + wizClsNames.join('، ')" data-wiz-preview></p>
+              <button @click="wizAddClasses()" class="w-full btn text-xs" :class="classes.length ? 'btn-s' : 'btn-p'" data-wiz-add="classes"><i class="fa-solid fa-plus ml-1"></i> <span x-text="'إضافة ' + (wizClsNames.length ? wizClsNames.length + ' فصل' : 'الفصول')"></span></button>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button @click="openClassModal()" class="btn btn-o text-xs"><i class="fa-solid fa-pen-to-square ml-1"></i> فصل بتفاصيله</button>
+              <button @click="openXls()" class="btn btn-o text-xs exp-x"><i class="fa-solid fa-file-excel ml-1"></i> من ملف Excel</button>
+            </div>
+          </div>
+
+          <!-- 3) المواد ثم المعلمين -->
+          <div x-show="wizCur === 'staff'" class="space-y-3" data-wiz-panel="staff">
+            <div class="rounded-2xl border p-3 space-y-2" data-wiz-quick="subjects">
+              <div class="flex items-center gap-2">
+                <p class="text-xs font-black flex-1"><i class="fa-solid fa-book text-indigo-500 ml-1"></i> المواد <span class="chip bg-slate-100 text-slate-600 tabular-nums mr-1" x-text="subjects.length"></span></p>
+                <button @click="openSubjectModal()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-pen-to-square ml-1"></i>مادة بتفاصيلها</button>
+              </div>
+              <div x-show="subjects.length" class="flex flex-wrap gap-1" data-wiz-list="subjects"><template x-for="s in subjects" :key="s.ID"><span class="chip text-white" :style="'background:' + subjectColor(s.ID)" x-text="s.Name"></span></template></div>
+              <div x-show="wizSubSuggest.length" class="flex flex-wrap gap-1" data-wiz-suggest>
+                <template x-for="n in wizSubSuggest" :key="n"><button @click="wizSubToggle(n)" class="chip" :class="wizSubPicked(n) ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid ml-1" :class="wizSubPicked(n) ? 'fa-check' : 'fa-plus'"></i><span x-text="n"></span></button></template>
+              </div>
+              <div><input type="text" x-model="wizSub" placeholder="اختر من المقترحة أو اكتب الأسماء مفصولة بفاصلة" class="inp inp-sm" data-fe="wiz.subjects" :data-bad="fe['wiz.subjects'] ? 1 : null" data-wiz-sub><p x-show="fe['wiz.subjects']" x-cloak class="fe-msg" x-text="fe['wiz.subjects']"></p></div>
+              <button @click="wizAddSubjects()" class="w-full btn text-xs" :class="!subjects.length ? 'btn-p' : 'btn-s'" data-wiz-add="subjects"><i class="fa-solid fa-plus ml-1"></i> <span x-text="'إضافة ' + (wizSubList.length ? wizSubList.length + ' مادة' : 'المواد')"></span></button>
+            </div>
+            <div class="rounded-2xl border p-3 space-y-2" data-wiz-quick="teachers">
+              <div class="flex items-center gap-2">
+                <p class="text-xs font-black flex-1"><i class="fa-solid fa-chalkboard-user text-emerald-600 ml-1"></i> المعلمون <span class="chip bg-slate-100 text-slate-600 tabular-nums mr-1" x-text="teachers.length"></span></p>
+                <button @click="openTeacherModal()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-pen-to-square ml-1"></i>معلم بتفاصيله</button>
+              </div>
+              <div x-show="teachers.length" class="flex flex-wrap gap-1" data-wiz-list="teachers">
+                <template x-for="t in teachers.slice(0, 30)" :key="t.ID"><span class="chip bg-emerald-50 text-emerald-800" x-text="t.Name"></span></template>
+                <span x-show="teachers.length > 30" class="chip bg-slate-100 text-slate-500 tabular-nums" x-text="'+' + (teachers.length - 30)"></span>
+              </div>
+              <div><textarea x-model="wizTch" rows="3" placeholder="اسم في كل سطر، والتخصص بعد شرطة (اختياري):&#10;أحمد محمود - رياضيات&#10;منى السيد - لغة عربية" class="inp inp-sm" data-fe="wiz.teachers" :data-bad="fe['wiz.teachers'] ? 1 : null" data-wiz-tch></textarea><p x-show="fe['wiz.teachers']" x-cloak class="fe-msg" x-text="fe['wiz.teachers']"></p></div>
+              <button @click="wizAddTeachers()" class="w-full btn text-xs" :class="subjects.length && !teachers.length ? 'btn-p' : 'btn-s'" data-wiz-add="teachers"><i class="fa-solid fa-plus ml-1"></i> <span x-text="'إضافة ' + (wizTchList.length ? wizTchList.length + ' معلم' : 'المعلمين')"></span></button>
+            </div>
+            <button @click="openXls()" class="btn btn-o text-xs exp-x"><i class="fa-solid fa-file-excel ml-1"></i> المواد والمعلمون من ملف Excel</button>
+          </div>
+
+          <!-- 4) الخطة: حصص كل مادة في كل فصل ومعلمها -->
+          <div x-show="wizCur === 'plan'" class="space-y-3" data-wiz-panel="plan">
+            <p class="text-[11px] font-bold text-slate-500">لكل فصل: المواد، وعدد حصص كل مادة في الأسبوع، ومعلمها. الجدول يُولَّد من الخطة.</p>
+            <div x-show="!classes.length || !subjects.length" class="text-xs font-bold rounded-2xl p-3 bg-slate-50 text-slate-600">أضف الفصول والمواد أولاً: <button @click="wizGo(classes.length ? 'staff' : 'classes')" class="text-indigo-600 underline font-black" x-text="classes.length ? 'المواد والمعلمين' : 'الفصول'"></button></div>
+            <template x-if="classes.length && subjects.length">
+              <div class="space-y-3">
+                <div class="grid grid-cols-3 gap-2 text-center" data-wiz-plan>
+                  <div class="rounded-2xl bg-slate-50 p-2"><p class="text-lg font-black tabular-nums" x-text="wizPlanClasses + '/' + classes.length"></p><p class="text-[10px] font-bold text-slate-500">فصل له خطة</p></div>
+                  <div class="rounded-2xl bg-slate-50 p-2"><p class="text-lg font-black tabular-nums" x-text="ttRequired"></p><p class="text-[10px] font-bold text-slate-500">حصة في الأسبوع</p></div>
+                  <div class="rounded-2xl p-2" :class="ttVacantPeriods ? 'bg-amber-50 text-amber-800' : 'bg-slate-50 text-slate-500'"><p class="text-lg font-black tabular-nums" x-text="ttVacantPeriods"></p><p class="text-[10px] font-bold">تحتاج مدرس</p></div>
+                </div>
+                <button @click="wizPlanAll()" class="w-full btn" :class="wizNextMain ? 'btn-s' : 'btn-p'" data-wiz-plan-all><i class="fa-solid fa-table-cells ml-1"></i> اكتب الخطة لكل الفصول مرة واحدة</button>
+                <div class="flex flex-wrap gap-2">
+                  <button @click="wizAway(() => goSub('timetable', 'plan'))" class="btn btn-o text-xs"><i class="fa-solid fa-list ml-1"></i> خطة فصل فصل</button>
+                  <button @click="openXls()" class="btn btn-o text-xs exp-x"><i class="fa-solid fa-file-excel ml-1"></i> من ملف Excel</button>
+                </div>
+              </div>
+            </template>
+          </div>
+
+          <!-- 5) التوليد ثم المراجعة والحفظ -->
+          <div x-show="wizCur === 'gen'" class="space-y-3" data-wiz-panel="gen">
+            <p class="text-[11px] font-bold text-slate-500">التوليد يوزع حصص الخطة على أيام الأسبوع تلقائياً بدون تعارضات، ثم تراجع الجدول وتحفظه ليظهر للجميع.</p>
+            <div x-show="!ttRequired && !tt.length" class="text-xs font-bold rounded-2xl p-3 bg-slate-50 text-slate-600">اكتب الخطة أولاً: <button @click="wizGo('plan')" class="text-indigo-600 underline font-black">الخطة</button></div>
+            <button x-show="ttRequired || tt.length" @click="wizGen()" class="w-full btn" :class="wizNextMain ? 'btn-s' : 'btn-p'" data-wiz-gen><i class="fa-solid ml-1" :class="!tt.length ? 'fa-wand-magic-sparkles' : ttDirty ? 'fa-floppy-disk' : ttConflicts ? 'fa-triangle-exclamation' : ttMissingTotal ? 'fa-puzzle-piece' : 'fa-table-cells'"></i> <span x-text="wizGenText"></span></button>
+          </div>
+
+          <!-- الختام: المدرسة جاهزة، أو الخطوات الباقية -->
+          <div x-show="wizCur === 'done'" class="space-y-3" data-wiz-panel="done">
+            <div x-show="wizAll" class="flex items-center gap-3 p-3 rounded-2xl border bg-emerald-50 border-emerald-200 text-emerald-900">
+              <span class="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center bg-emerald-600 text-white"><i class="fa-solid fa-check"></i></span>
+              <div><p class="font-black text-sm">المدرسة جاهزة</p><p class="text-[11px] font-bold opacity-80">الجدول محفوظ وظاهر للجميع. الخطوات التالية:</p></div>
+            </div>
+            <div x-show="!wizAll" class="space-y-2">
+              <p class="text-xs font-black text-slate-600">خطوات لم تكتمل بعد:</p>
+              <template x-for="s in wizSteps.filter(x => !x.done)" :key="s.k">
+                <button @click="wizGo(s.k)" class="w-full flex items-center gap-3 p-3 rounded-2xl border text-right" :class="lvl(s.st)" :data-wiz-left="s.k">
+                  <span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center" :class="lvl(s.st, 'icon')"><i class="fa-solid" :class="s.icon"></i></span>
+                  <span class="flex-1 min-w-0"><span class="block font-black text-sm" x-text="s.name"></span><span class="block text-[11px] font-bold opacity-75 truncate" x-text="s.sub"></span></span>
+                  <i class="fa-solid fa-chevron-left opacity-50"></i>
+                </button>
+              </template>
+            </div>
+            <div x-show="wizAll" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button @click="wizAway(() => goTab('students'))" class="btn btn-o text-xs"><i class="fa-solid fa-user-plus ml-1"></i> أضف الطلاب أو استوردهم من Excel</button>
+              <button @click="wizAway(() => { goTab('admin'); admView = 'users'; })" class="btn btn-o text-xs"><i class="fa-solid fa-user-shield ml-1"></i> حسابات المعلمين</button>
+              <button @click="wizAway(() => goTab('attendance'))" class="btn btn-o text-xs"><i class="fa-solid fa-clipboard-check ml-1"></i> ابدأ تسجيل الحضور</button>
+            </div>
+            <button x-show="wizAll" @click="wizFinish()" class="w-full btn btn-p" data-wiz-finish><i class="fa-solid fa-flag-checkered ml-1"></i> إنهاء</button>
+          </div>
+
+          <div class="flex items-center gap-2 pt-3 border-t">
+            <button x-show="wizCur !== 'school'" @click="wizMove(-1)" class="btn btn-s text-xs" data-wiz-prev><i class="fa-solid fa-arrow-right ml-1"></i>السابق</button>
+            <span class="flex-1"></span>
+            <button x-show="wizCur !== 'done'" @click="wizMove(1)" class="btn text-xs" :class="wizNextMain ? 'btn-p' : 'btn-s'" data-wiz-next><span x-text="wizStep.done ? 'التالي' : 'تخطي'"></span><i class="fa-solid fa-arrow-left mr-1"></i></button>
+          </div>
+          <div x-show="!data.Classes.length" class="pt-3 border-t flex flex-wrap items-center gap-2" data-wiz-demo>
+            <p class="text-[11px] font-bold text-slate-400 flex-1 min-w-[10rem]">تريد تجربة النظام أولاً؟ حمّل مدرسة تجريبية كاملة (فصول ومعلمون وطلاب وخطة).</p>
+            <button @click="loadDemo()" class="btn btn-s text-xs"><i class="fa-solid fa-flask ml-1"></i> أو جرّب ببيانات تجريبية</button>
+          </div>
+        </div>
       </div>
+      </template>
+      <!-- المعالج مخفي والمدرسة بلا بيانات: فتحه أو بيانات تجريبية -->
+      <template x-if="isAdmin && wiz.hide && !data.Classes.length">
+        <div class="card p-4 flex flex-wrap items-center gap-2 border-2 border-dashed border-indigo-200" data-wiz-hidden>
+          <p class="font-black text-sm flex-1 min-w-[10rem]"><i class="fa-solid fa-rocket text-indigo-500 ml-1"></i> لا توجد بيانات بعد</p>
+          <button @click="wizOpen()" class="btn btn-o text-xs"><i class="fa-solid fa-list-check ml-1"></i> معالج الإعداد</button>
+          <button @click="loadDemo()" class="btn btn-s text-xs"><i class="fa-solid fa-flask ml-1"></i> أو جرّب ببيانات تجريبية</button>
+        </div>
+      </template>
       <!-- مطلوب اليوم: كل بند يفتح مكان الحل مباشرة -->
       <div x-show="todoShow" class="card p-4" id="todoCard" data-todo>
         <div class="flex items-center justify-between gap-2 mb-3">
@@ -2034,6 +2213,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
       <!-- الإعدادات -->
       <div x-show="admView === 'settings' || (!isAdmin && !can('data'))" class="space-y-3">
+        <button x-show="isAdmin" @click="wizOpen()" class="card p-4 w-full flex items-center gap-3 text-right" data-wiz-open>
+          <span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-indigo-50 text-indigo-600"><i class="fa-solid fa-rocket"></i></span>
+          <span class="flex-1 min-w-0"><span class="block font-black text-sm">معالج إعداد المدرسة</span><span class="block text-[11px] font-bold text-slate-400 truncate" x-text="isAdmin ? 'بيانات المدرسة ← الفصول ← المواد والمعلمين ← الخطة ← التوليد • ' + wizDone + ' من ' + wizSteps.length : ''"></span></span>
+          <i class="fa-solid fa-chevron-left text-slate-300"></i>
+        </button>
         <div x-show="isAdmin" class="card p-0 overflow-hidden" data-sec="school">
           <button @click="setSec = setSec === 'school' ? '' : 'school'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="school"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-indigo-50 text-indigo-600"><i class="fa-solid fa-school"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">بيانات المدرسة</span><span class="block text-[10px] font-bold text-slate-400 truncate">الاسم والمرحلة وأيام الدراسة والحصص والترمات</span></span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'school' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
           <div x-show="setSec === 'school'" class="px-4 pb-4 space-y-3">

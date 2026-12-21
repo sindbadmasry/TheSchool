@@ -1943,7 +1943,7 @@ function schoolApp() {
       const go = () => this.run('saveSettings', { values: { School_Name: f.School_Name, School_Phone: f.School_Phone, Academic_Year: f.Academic_Year, Governorate: f.Governorate, Edu_Admin: f.Edu_Admin, Principal_Name: f.Principal_Name, Affiliation: f.Affiliation, Stage: f.Stage,
         Warn_Levels: f.Warn_Levels, Default_Quota: f.Default_Quota, Duty_Places: f.Duty_Places, Grade_Weights: JSON.stringify(f.weights || {}), Days: f.days, Periods_Per_Day: f.Periods_Per_Day, Period_Times: f.Period_Times, Absence_Alert: f.Absence_Alert, Terms: f.Terms, Current_Term: f.Current_Term, Show_Section: f.Show_Section ? '1' : '', Fees_Mode: f.Fees_Mode } }, 'تم حفظ الإعدادات');
       if (structural && this.tt.length) this.confirmAction('تغيير أيام الدراسة أو عدد الحصص يتطلب إعادة توليد الجدول. متابعة؟', go);
-      else go();
+      else return go();
     },
     loadDemo() { this.confirmAction('تحميل بيانات تجريبية (6 فصول، 12 معلم، 9 مواد، 72 طالب) لتجربة النظام؟', () => this.run('loadDemoData', {}, 'تم تحميل البيانات التجريبية')); },
 

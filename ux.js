@@ -17,6 +17,12 @@ const UX_AUTO_KEY = 'school_ctl_autosave';
 const UX_GRID_KEY = 'school_ctl_grid';
 /** مهلة «تراجع» بعد الحذف البسيط */
 const UX_UNDO_MS = 5000;
+/** معالج الإعداد: إخفاؤه على هذا الجهاز، والصفوف والمواد المقترحة للإضافة السريعة */
+const UX_WIZ_KEY = 'school_setup_hide';
+/** الاسم الافتراضي عند إنشاء قاعدة البيانات (firebase-backend.js) لا يُحسب «بيانات مدرسة» */
+const UX_DEFAULT_SCHOOL = 'مدرستي';
+const UX_GRADES = ['الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس', 'السابع', 'الثامن', 'التاسع', 'العاشر', 'الحادي عشر', 'الثاني عشر'].map(x => 'الصف ' + x);
+const UX_SUBJECTS = ['لغة عربية', 'رياضيات', 'لغة إنجليزية', 'علوم', 'دراسات اجتماعية', 'تربية دينية', 'حاسب آلي', 'تربية فنية', 'تربية رياضية', 'لغة فرنسية', 'مهارات مهنية', 'تربية موسيقية'];
 /** رسالة الخطأ ← خانتها في النموذج المفتوح (نفس رسائل الخادم والتحقق المحلي) */
 const UX_FIELDS = {
   stu: [[/اسم الطالب/, 'Name'], [/الفصل أو الصف|الفصل غير موجود/, 'Class'], [/الرقم القومي/, 'NID']],
@@ -27,7 +33,8 @@ const UX_FIELDS = {
   pay: [[/اختر الطالب|الطالب غير موجود/, 'Student'], [/المبلغ/, 'Amount']],
   fee: [[/اسم البند/, 'Name'], [/المبلغ/, 'Amount']],
   exp: [[/البيان/, 'Description'], [/المبلغ/, 'Amount']],
-  usr: [[/اسم المستخدم وكلمة المرور/, a => (String(a.userForm.username || '').trim() ? 'password' : 'username')], [/اسم المستخدم/, 'username'], [/كلمة المرور/, 'password'], [/المعلم المرتبط/, 'teacher']]
+  usr: [[/اسم المستخدم وكلمة المرور/, a => (String(a.userForm.username || '').trim() ? 'password' : 'username')], [/اسم المستخدم/, 'username'], [/كلمة المرور/, 'password'], [/المعلم المرتبط/, 'teacher']],
+  wiz: [[/اسم المدرسة/, 'School_Name'], [/عدد الحصص/, 'Periods_Per_Day'], [/المواد|المادة/, 'subjects'], [/المعلم/, 'teachers']]
 };
 
 function uxTools() {
@@ -44,6 +51,8 @@ function uxTools() {
     fe: {},
     // رصد الكنترول: الحفظ التلقائي وحالته، وعرض كل المواد كجدول (كمبيوتر)
     ctlAuto: true, ctlSaveSt: '', ctlGrid: false,
+    // معالج الإعداد لأول مرة: الخطوة المختارة، مفتوح في هذه الجلسة، مخفي على هذا الجهاز، وخانات الإضافة السريعة
+    wiz: { step: '', open: false, hide: false }, wizCls: { grade: '', n: 2 }, wizSub: '', wizTch: '',
 
     initUx() {
       // Alpine يستدعي init() تلقائياً ومن x-init أيضاً: نسجّل المستمعين مرة واحدة فقط
@@ -59,7 +68,7 @@ function uxTools() {
       // حذف معلّق ينتظر مهلة التراجع: يُرسل فوراً لو خرج المستخدم من الصفحة أو التطبيق
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.commitDel(); });
       window.addEventListener('pagehide', () => this.commitDel());
-      try { this.ctlAuto = localStorage.getItem(UX_AUTO_KEY) !== '0'; this.ctlGrid = localStorage.getItem(UX_GRID_KEY) === '1'; } catch (e) {}
+      try { this.ctlAuto = localStorage.getItem(UX_AUTO_KEY) !== '0'; this.ctlGrid = localStorage.getItem(UX_GRID_KEY) === '1'; this.wiz.hide = localStorage.getItem(UX_WIZ_KEY) === '1'; } catch (e) {}
       // خطأ الخانة يختفي أول ما يعدّلها المستخدم، وكل الأخطاء تُمسح عند فتح نموذج أو غلقه
       const clr = e => this.feClear(e);
       document.addEventListener('input', clr, true);
@@ -362,6 +371,7 @@ function uxTools() {
       cmd(this.can('attendance', 'e'), 'att', 'تسجيل حضور اليوم', 'fa-clipboard-check', () => this.openAttFor(this.attForm.classId));
       cmd(this.can('finance', 'e') && !this.isGovFees, 'pay', 'تحصيل مصروفات', 'fa-money-bill-wave', () => { this.goTab('finance'); this.openPayModal(); });
       cmd(this.isAdmin, 'backup', 'تنزيل نسخة احتياطية', 'fa-download', () => this.doBackup());
+      cmd(this.isAdmin, 'wiz', 'معالج إعداد المدرسة', 'fa-rocket', () => this.wizOpen());
       cmd(true, 'sync', 'تحديث البيانات الآن', 'fa-sync', () => this.fetchData());
       return out;
     },
@@ -604,6 +614,152 @@ function uxTools() {
         if (done.length) out.push({ lvl: 'info', key: 'ctlLock-' + ss.id, icon: 'fa-lock', title: 'نتيجة ' + ss.full.replace('امتحان ', '') + ' جاهزة للاعتماد: ' + done.length + ' صف', hint: done.slice(0, 4).map(x => x.g).join('، '), btn: 'راجع واعتمد', go: go(done[0].g, 'result') });
       });
       return out;
+    },
+    /* ================= معالج الإعداد لأول مرة ================= */
+    /**
+     * بيانات المدرسة ← الفصول ← المواد والمعلمين ← الخطة ← التوليد.
+     * حالة كل خطوة محسوبة من البيانات نفسها، فتكتمل تلقائياً أياً كان مكان الإضافة (المعالج، الإدارة، Excel).
+     */
+    get wizSteps() {
+      const name = this.wizSchoolName(this.setting('School_Name', ''));
+      const nc = this.classes.length, ns = this.subjects.length, nt = this.teachers.length;
+      const req = this.ttRequired, plan = this.ttSteps[0];
+      const mk = (k, label, icon, done, st, sub) => ({ k, name: label, icon, done, st: done && st === 'info' ? 'ok' : st, sub });
+      // فصول بدون أي حصة في الخطة (تنبيه فقط: قد تكون فصولاً لا تحتاج جدولاً)
+      const noPlan = req ? nc - this.wizPlanClasses : 0;
+      const planDone = req > 0 && plan.st !== 'danger';
+      const planSt = !nc || !ns ? 'off' : plan.st === 'danger' ? 'danger' : !req ? 'info' : plan.st === 'warn' || noPlan ? 'warn' : 'ok';
+      const planSub = !nc || !ns ? 'بعد الفصول والمواد' : plan.st === 'ok' && noPlan ? noPlan + ' فصل بدون خطة' : plan.sub;
+      const tt = this.tt.length, saved = tt > 0 && !this.ttDirty;
+      const genSt = !tt ? (req ? 'info' : 'off') : this.ttDirty ? 'warn' : this.ttConflicts ? 'danger' : this.ttMissingTotal ? 'warn' : 'ok';
+      const genSub = !tt ? (req ? 'لم يُولَّد بعد' : 'بعد الخطة') : this.ttDirty ? 'لم يُحفظ بعد' : this.ttConflicts ? this.ttConflicts + ' تعارض' : this.ttMissingTotal ? 'ناقص ' + this.ttMissingTotal + ' حصة' : tt + ' حصة • محفوظ';
+      return [
+        mk('school', 'بيانات المدرسة', 'fa-school', !!name, 'info', name || 'الاسم والأيام والحصص'),
+        mk('classes', 'الفصول', 'fa-door-open', nc > 0, 'info', nc ? nc + ' فصل' : 'أضف فصول المدرسة'),
+        mk('staff', 'المواد والمعلمين', 'fa-chalkboard-user', ns > 0 && nt > 0, 'info', ns + ' مادة • ' + nt + ' معلم'),
+        mk('plan', 'الخطة', 'fa-table-list', planDone, planSt, planSub),
+        mk('gen', 'التوليد', 'fa-wand-magic-sparkles', saved, genSt, genSub)
+      ];
+    },
+    /** عدد الفصول التي لها حصص في الخطة */
+    get wizPlanClasses() { const has = new Set(this.planA.filter(a => this.num(a.Periods) > 0).map(a => String(a.Class_ID))); return this.classes.filter(c => has.has(String(c.ID))).length; },
+    get wizDone() { return this.wizSteps.filter(s => s.done).length; },
+    /** اسم المدرسة الفعلي (الاسم الافتراضي «مدرستي» = لم يُكتب بعد) */
+    wizSchoolName(v) { const n = String(v || '').trim(); return n === UX_DEFAULT_SCHOOL ? '' : n; },
+    get wizPct() { return Math.round(this.wizDone / this.wizSteps.length * 100); },
+    get wizAll() { return this.wizDone === this.wizSteps.length; },
+    /** يظهر للمدير في الرئيسية حتى يكتمل الإعداد أو يخفيه، ويُفتح لاحقاً من الإعدادات أو البحث السريع */
+    get wizShow() { return this.isAdmin && !this.wiz.hide && (!this.wizAll || this.wiz.open); },
+    /** الخطوة المعروضة: ما اختاره المستخدم، وإلا أول خطوة لم تكتمل، وبعد آخر خطوة «الختام» */
+    get wizCur() {
+      const s = this.wizSteps, k = this.wiz.step;
+      if (k === 'done' || s.some(x => x.k === k)) return k;
+      const f = s.find(x => !x.done);
+      return f ? f.k : 'done';
+    },
+    get wizStep() { return this.wizSteps.find(x => x.k === this.wizCur) || { k: 'done', done: true, st: 'ok', sub: '' }; },
+    /** الخطوة التالية تكون الزر الرئيسي فقط لو الحالية مكتملة بلا تنبيه، وإلا زر الخطوة نفسها */
+    get wizNextMain() { const s = this.wizStep; return this.wizCur !== 'school' && s.done && s.st === 'ok'; },
+    get wizNextName() { return (this.wizSteps.find(x => !x.done) || {}).name || ''; },
+    wizDot(s) {
+      if (s.done || s.st === 'warn' || s.st === 'danger') return this.lvl(s.st, 'icon');
+      if (s.k === this.wizCur) return 'bg-indigo-600 text-white';
+      return s.st === 'off' ? 'bg-slate-200 text-slate-500' : 'bg-white border-2 border-indigo-200 text-indigo-700';
+    },
+    wizGo(k) { this.wiz.open = true; this.wiz.step = k; this.fe = {}; },
+    /** الخطوة السابقة/التالية بالترتيب (from: الخطوة قبل الحفظ، لأن الحفظ قد يغيّر «أول خطوة لم تكتمل») */
+    wizMove(d, from) {
+      const s = this.wizSteps, cur = from || this.wizCur, i = (cur === 'done' ? s.length : s.findIndex(x => x.k === cur)) + d;
+      this.wizGo(i >= s.length ? 'done' : s[Math.max(0, i)].k);
+      this.$nextTick(() => { const el = document.querySelector('#wizCard'); if (el && el.scrollIntoView && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+    },
+    wizHide() {
+      this.wiz.hide = true; this.wiz.open = false;
+      try { localStorage.setItem(UX_WIZ_KEY, '1'); } catch (e) {}
+      this.notify('تم إخفاء معالج الإعداد — يفتح في أي وقت من الإدارة ← الإعدادات');
+    },
+    wizOpen(k) {
+      this.wiz.hide = false; this.wiz.open = true; this.wiz.step = k || '';
+      try { localStorage.removeItem(UX_WIZ_KEY); } catch (e) {}
+      this.scrollHome('#wizCard');
+    },
+    /** «إنهاء» بعد اكتمال كل الخطوات: يختفي المعالج من الرئيسية */
+    wizFinish() { this.wiz.open = false; this.wiz.step = ''; },
+    /** يترك المعالج لشاشة أخرى ويُظهر شريط «رجوع للمعالج» أعلاها */
+    wizAway(fn) { this.wiz.open = true; fn(); },
+    /** الخطوة 1: نفس «حفظ الإعدادات» ثم الخطوة التالية */
+    async wizSaveSchool() {
+      const f = this.settingsForm;
+      if (!this.wizSchoolName(f.School_Name)) return this.withFe('wiz', () => this.notify(String(f.School_Name || '').trim() ? 'اكتب اسم المدرسة الحقيقي بدل «' + UX_DEFAULT_SCHOOL + '»' : 'أدخل اسم المدرسة', 'error'));
+      if (!(f.days || []).length) return this.notify('اختر أيام الدراسة', 'error');
+      const p = this.num(f.Periods_Per_Day), from = this.wizCur;
+      if (!(p >= 1 && p <= 12)) return this.withFe('wiz', () => this.notify('أدخل عدد الحصص في اليوم (من 1 إلى 12)', 'error'));
+      if (await this.saveSettings()) this.wizMove(1, from);
+    },
+    get wizGrades() { return UX_GRADES; },
+    gradeClassCount(g) { return this.classes.filter(c => c.Grade === g).length; },
+    /** أول صف ليس له فصول بعد (اختيار الإضافة السريعة) */
+    wizNextGrade() { return UX_GRADES.find(g => !this.gradeClassCount(g)) || UX_GRADES[0]; },
+    /** أسماء الفصول الجديدة بنظام «رقم الصف/رقم الفصل» مع تخطي الأسماء الموجودة */
+    get wizClsNames() {
+      const i = UX_GRADES.indexOf(this.wizCls.grade), n = Math.min(20, Math.max(0, Math.floor(this.num(this.wizCls.n))));
+      if (i < 0 || !n) return [];
+      const used = new Set(this.classes.map(c => nameKey(c.Name))), out = [];
+      for (let k = 1; out.length < n && k < 100; k++) { const nm = (i + 1) + '/' + k; if (!used.has(nameKey(nm))) out.push(nm); }
+      return out;
+    },
+    /** فصول صف كامل مرة واحدة (نفس استيراد Excel على الخادم: الأسماء الموجودة لا تتكرر) */
+    async wizAddClasses() {
+      const names = this.wizClsNames, g = this.wizCls.grade;
+      if (!names.length) return this.notify('اختر الصف وعدد الفصول', 'error');
+      if (await this.run('bulkImport', { classes: names.map(Name => ({ Name, Grade: g })) }, 'تمت إضافة ' + names.length + ' فصل: ' + names.join('، '))) this.wizCls.grade = this.wizNextGrade();
+    },
+    /** قائمة أسماء مكتوبة بفاصلة أو سطر، بدون تكرار وبدون الموجود فعلاً */
+    wizNames(text, have) {
+      const seen = new Set(have.map(x => nameKey(x.Name))), out = [];
+      String(text || '').split(/[,،\n]+/).map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).forEach(x => {
+        const k = nameKey(x.split(/\s+-\s+/)[0]);
+        if (k && !seen.has(k)) { seen.add(k); out.push(x); }
+      });
+      return out;
+    },
+    get wizSubList() { return this.wizNames(this.wizSub, this.subjects); },
+    get wizSubSuggest() { const have = new Set(this.subjects.map(s => nameKey(s.Name))); return UX_SUBJECTS.filter(n => !have.has(nameKey(n))); },
+    wizSubPicked(n) { return this.wizSubList.some(x => nameKey(x) === nameKey(n)); },
+    wizSubToggle(n) {
+      const l = this.wizSubList;
+      this.wizSub = (this.wizSubPicked(n) ? l.filter(x => nameKey(x) !== nameKey(n)) : l.concat(n)).join('، ');
+    },
+    async wizAddSubjects() {
+      const l = this.wizSubList;
+      if (!l.length) return this.withFe('wiz', () => this.notify(this.wizSub.trim() ? 'المواد المكتوبة موجودة بالفعل' : 'اكتب أسماء المواد أو اختر من المقترحة', 'error'));
+      if (await this.withFe('wiz', () => this.run('bulkImport', { subjects: l.map(Name => ({ Name })) }, 'تمت إضافة ' + l.length + ' مادة'))) this.wizSub = '';
+    },
+    /** معلم في كل سطر، والتخصص اختياري بعد شرطة: «أحمد محمود - رياضيات» */
+    get wizTchList() {
+      return this.wizNames(this.wizTch, this.teachers).map(x => { const p = x.split(/\s+-\s+/); return { Name: p[0].trim(), Specialty: p.slice(1).join(' - ').trim() }; }).filter(x => x.Name);
+    },
+    async wizAddTeachers() {
+      const l = this.wizTchList;
+      if (!l.length) return this.withFe('wiz', () => this.notify(this.wizTch.trim() ? 'المعلمون المكتوبون موجودون بالفعل' : 'اكتب أسماء المعلمين (اسم في كل سطر)', 'error'));
+      if (await this.withFe('wiz', () => this.run('bulkImport', { teachers: l }, 'تمت إضافة ' + l.length + ' معلم'))) this.wizTch = '';
+    },
+    /** الخطة لكل الفصول مرة واحدة (إعدادات الخطة: الصفوف × المواد) */
+    wizPlanAll() { this.wizAway(() => { this.goTab('timetable'); this.ttView = 'plan'; this.$nextTick(() => this.openPs()); }); },
+    get wizGenText() {
+      if (!this.tt.length) return 'توليد الجدول';
+      if (this.ttDirty) return 'مراجعة الجدول وحفظه';
+      if (this.ttConflicts) return 'عرض التعارضات وإصلاحها';
+      if (this.ttMissingTotal) return 'إكمال الحصص الناقصة';
+      return 'فتح الجدول';
+    },
+    wizGen() {
+      this.wizAway(() => {
+        if (this.tt.length && this.ttConflicts && !this.ttDirty) return this.goTtIssues();
+        this.goSub('timetable', 'grid');
+        if (!this.tt.length) this.openGenerate();
+        else if (!this.ttDirty && this.ttMissingTotal) this.openGenerate('fill');
+      });
     },
     scrollHome(sel) {
       if (this.currentTab !== 'home') this.goTab('home');

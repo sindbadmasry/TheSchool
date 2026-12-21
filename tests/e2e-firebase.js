@@ -121,6 +121,11 @@ function del(url) {
   });
 
   await step('بيانات تجريبية + توليد الجدول وحفظه', async () => {
+    // أول مرة على قاعدة فارغة: معالج الإعداد (0 من 5) يبدأ ببيانات المدرسة، وفيه رابط البيانات التجريبية
+    await page.waitForSelector('[data-wiz]', { state: 'visible' });
+    const w = await app(() => { const a = document.body._x_dataStack[0]; return { cur: a.wizCur, done: a.wizDone, n: document.querySelectorAll('[data-wiz-step]').length, bar: document.querySelector('[data-wiz-bar] > div').style.width }; });
+    assert(w.cur === 'school' && w.done === 0 && w.n === 5 && w.bar === '0%', JSON.stringify(w));
+    await shot('w01-setup-wizard');
     await page.click('text=أو جرّب ببيانات تجريبية');
     await page.click('button:has-text("تأكيد")');
     await idle();
@@ -2253,6 +2258,84 @@ function del(url) {
     await page.click('[data-tt-savebar] button[title="تراجع عن التعديلات"]');
     await page.waitForSelector('[data-tt-savebar]', { state: 'hidden' });
     await D(() => document.body._x_dataStack[0].goTab('home'));
+  });
+
+  await step('معالج الإعداد: 5 خطوات بشريط تقدم + إضافة سريعة + شريط الرجوع + الإخفاء والفتح من الإعدادات', async () => {
+    await D(() => { try { localStorage.removeItem('school_setup_hide'); } catch (e) {} const a = document.body._x_dataStack[0]; Object.assign(a.wiz, { hide: false, open: false, step: '' }); a.goTab('home'); });
+    await page.waitForSelector('[data-wiz]', { state: 'visible' });
+    const st = await D(() => { const a = document.body._x_dataStack[0]; return { steps: a.wizSteps.map(s => [s.k, s.done, s.st]), cur: a.wizCur, pct: a.wizPct, bar: document.querySelector('[data-wiz-bar] > div').style.width, dots: document.querySelectorAll('[data-wiz-step]').length }; });
+    assert(st.dots === 5 && st.cur === 'school' && !st.steps[0][1] && st.steps[1][1] && st.steps[2][1] && st.bar === st.pct + '%', JSON.stringify(st));
+    // 1) بيانات المدرسة: الاسم فارغ ← خطأ تحت الخانة، ثم «حفظ ومتابعة» يحفظ وينقل للفصول
+    await page.click('[data-wiz-save-school]');
+    await page.waitForFunction(() => { const el = document.querySelector('[data-fe="wiz.School_Name"]'); return el && el.hasAttribute('data-bad') && document.activeElement === el; });
+    await page.fill('[data-fe="wiz.School_Name"]', 'مدرسة المعالج');
+    assert(await D(() => !document.querySelector('[data-fe="wiz.School_Name"]').hasAttribute('data-bad')), 'error cleared on edit');
+    await page.click('[data-wiz-save-school]');
+    await idle();
+    await page.waitForFunction(() => { const a = document.body._x_dataStack[0]; return a.setting('School_Name') === 'مدرسة المعالج' && a.wizCur === 'classes' && a.wizSteps[0].done; }, null, { timeout: 8000 })
+      .catch(async e => { throw new Error(JSON.stringify(await D(() => { const a = document.body._x_dataStack[0]; return { name: a.setting('School_Name'), form: a.settingsForm.School_Name, cur: a.wizCur, step: a.wiz.step, confirm: a.confirmBox.show && a.confirmBox.message, toast: a.toast, days: [a.settingsForm.days, a.days], p: [a.settingsForm.Periods_Per_Day, a.basePeriods] }; }))); });
+    // 2) الفصول: صف كامل مرة واحدة بأسماء 12/1، 12/2
+    const n0 = await D(() => { const a = document.body._x_dataStack[0]; a.wizCls.grade = 'الصف الثاني عشر'; a.wizCls.n = 2; return a.classes.length; });
+    await page.waitForSelector('[data-wiz-preview]:has-text("12/1، 12/2")');
+    await shot('w02-wizard-classes');
+    await page.click('[data-wiz-add="classes"]');
+    await idle();
+    await page.waitForFunction(n => document.body._x_dataStack[0].classes.length === n + 2, n0);
+    const nc = await D(() => document.body._x_dataStack[0].classes.filter(c => /^12\/[12]$/.test(c.Name)).map(c => c.Grade));
+    assert(nc.length === 2 && nc.every(g => g === 'الصف الثاني عشر'), JSON.stringify(nc));
+    // 3) المواد والمعلمين: إضافة بالاسم، والمعلم مع تخصصه، والمكرر يظهر خطأ تحت الخانة
+    await page.click('[data-wiz-next]');
+    await page.waitForSelector('[data-wiz-panel="staff"]', { state: 'visible' });
+    await page.fill('[data-wiz-sub]', 'مادة المعالج');
+    await page.click('[data-wiz-add="subjects"]');
+    await idle();
+    await page.waitForFunction(() => document.body._x_dataStack[0].subjects.some(s => s.Name === 'مادة المعالج'));
+    await page.fill('[data-wiz-tch]', 'معلم المعالج - مادة المعالج');
+    await page.click('[data-wiz-add="teachers"]');
+    await idle();
+    await page.waitForFunction(() => document.body._x_dataStack[0].teachers.some(t => t.Name === 'معلم المعالج' && t.Specialty === 'مادة المعالج'));
+    await page.fill('[data-wiz-tch]', 'معلم المعالج');
+    await page.click('[data-wiz-add="teachers"]');
+    await page.waitForFunction(() => document.querySelector('[data-fe="wiz.teachers"]').hasAttribute('data-bad'));
+    await shot('w03-wizard-staff');
+    // تنظيف ما أضافه الاختبار
+    const cl = await D(async () => {
+      const a = document.body._x_dataStack[0], out = [];
+      const del = async (action, id) => { const r = await a.callApi(action, { id }); if (r && r.success) a.applyChanges(r); out.push(!!(r && r.success)); };
+      for (const c of a.classes.filter(c => /^12\/[12]$/.test(c.Name))) await del('deleteClass', c.ID);
+      for (const t of a.teachers.filter(t => t.Name === 'معلم المعالج')) await del('deleteTeacher', t.ID);
+      for (const s of a.subjects.filter(s => s.Name === 'مادة المعالج')) await del('deleteSubject', s.ID);
+      return out;
+    });
+    assert(cl.length === 4 && cl.every(Boolean), JSON.stringify(cl));
+    // 5) التوليد: يفتح الجدول، وشريط «رجوع للمعالج» أعلى الشاشة يرجّع له
+    await page.click('[data-wiz-step="gen"]');
+    await page.waitForSelector('[data-wiz-gen]', { state: 'visible' });
+    await page.click('[data-wiz-gen]');
+    await D(() => { const a = document.body._x_dataStack[0]; a.genModal.show = false; });
+    assert(await D(() => document.body._x_dataStack[0].currentTab) === 'timetable', 'gen opens timetable');
+    await page.waitForSelector('[data-wiz-back]', { state: 'visible' });
+    await page.click('[data-wiz-back-btn]');
+    await page.waitForSelector('#wizCard', { state: 'visible' });
+    // الختام: كل الخطوات تمام ← «إنهاء» يخفي المعالج، وإلا تظهر الخطوات الباقية
+    await D(() => document.body._x_dataStack[0].wizGo('done'));
+    await page.waitForSelector('[data-wiz-panel="done"]', { state: 'visible' });
+    if (await D(() => document.body._x_dataStack[0].wizAll)) {
+      await page.click('[data-wiz-finish]');
+      await page.waitForSelector('[data-wiz]', { state: 'detached' });
+      await D(() => document.body._x_dataStack[0].wizOpen());
+      await page.waitForSelector('[data-wiz]', { state: 'visible' });
+    } else assert(await D(() => document.querySelectorAll('[data-wiz-left]').length === document.body._x_dataStack[0].wizSteps.filter(s => !s.done).length), 'left steps listed');
+    // الإخفاء على هذا الجهاز، ثم الفتح من الإدارة ← الإعدادات أو البحث السريع
+    await page.click('[data-wiz-hide]');
+    await page.waitForSelector('[data-wiz]', { state: 'detached' });
+    assert(await D(() => localStorage.getItem('school_setup_hide')) === '1', 'hidden saved');
+    await D(() => { const a = document.body._x_dataStack[0]; a.goTab('admin'); a.admView = 'settings'; });
+    await page.click('[data-wiz-open]');
+    await page.waitForSelector('[data-wiz]', { state: 'visible' });
+    const o = await D(() => { const a = document.body._x_dataStack[0]; return { tab: a.currentTab, ls: localStorage.getItem('school_setup_hide'), qs: a.qsPages.some(p => p.key === 'c:wiz') }; });
+    assert(o.tab === 'home' && o.ls === null && o.qs, JSON.stringify(o));
+    await D(() => { const a = document.body._x_dataStack[0]; a.wiz.open = false; a.wiz.step = ''; });
   });
 
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
