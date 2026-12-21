@@ -24,7 +24,7 @@ const DP_CACHE_ = { key: null, cls: null, v: null };
 const MODE_KEYS = { Periods_Per_Day: 1, Class_Periods: 1, Default_Quota: 1, Day_Rules: 1, Day_Auto: 1 };
 const PLAN_MODE_KEY = 'school_plan_mode';
 /** عمليات تعمل على الوضع المعروض (المخصص أو الافتراضي) */
-const MODE_ACTIONS = { savePlanGrid: 1, saveAssignment: 1, deleteAssignment: 1, enforceQuota: 1, applyPlanFix: 1, applyPlanTemplate: 1, saveTimetable: 1, saveTeacher: 1, importTeachers: 1 };
+const MODE_ACTIONS = { savePlanGrid: 1, saveAssignment: 1, deleteAssignment: 1, enforceQuota: 1, applyPlanFix: 1, saveTimetable: 1, saveTeacher: 1, importTeachers: 1 };
 const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 /** أوراق ملف Excel للاستيراد: [الحقل، عنوان العمود، إلزامي، نص؟] */
 /* تصميم الشهادة الفردية المزخرفة (A4 طولي) */

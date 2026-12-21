@@ -557,44 +557,6 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   fail(A('saveControl', { Session: 'xx', Grade: '1' }), /اختر الامتحان/);
 }
 
-// ===== الخطة الوزارية الجاهزة: إنشاء المواد الناقصة، تحديث الموجود، تخطي بدون معلم، حذف اختياري =====
-{
-  ok(A('saveClass', { Name: 'خطة 1', Grade: 'الصف الأول' }));
-  ok(A('saveTeacher', { Name: 'معلم خطة أ' })); ok(A('saveTeacher', { Name: 'معلم خطة ب' }));
-  const c = db.Classes.find(k => k.Name === 'خطة 1').ID, t0 = db.Teachers.find(t => t.Name === 'معلم خطة أ').ID, t1 = db.Teachers.find(t => t.Name === 'معلم خطة ب').ID;
-  ok(A('saveSubject', { Name: 'لغة عربية خطة' })); ok(A('saveSubject', { Name: 'رسم خطة' }));
-  db.Subjects.filter(x => /خطة$/.test(x.Name)).forEach(x => ok(A('saveAssignment', { Class_ID: c, Subject_ID: x.ID, Teacher_ID: t1, Periods: 4 })));
-  const before = db.Assignments.filter(a => a.Class_ID === c);
-  const keep = before.find(a => db.Subjects.find(x => x.ID === a.Subject_ID).Name === 'لغة عربية خطة'), drop = before.find(a => db.Subjects.find(x => x.ID === a.Subject_ID).Name === 'رسم خطة');
-  const nSubs = db.Subjects.length;
-  const subName = db.Subjects.find(x => x.ID === keep.Subject_ID).Name;
-  const r = ok(A('applyPlanTemplate', { Rows: JSON.stringify([
-    { Class_ID: c, Subject_ID: keep.Subject_ID, Periods: 9, Max_Per_Day: 2 },                 // تعديل: يبقى معلمه
-    { Class_ID: c, Subject_Name: 'أنشطة التوكاتسو', Teacher_ID: t0, Periods: 1, Max_Per_Day: 2 }, // مادة جديدة
-    { Class_ID: c, Subject_Name: 'ال' + subName, Teacher_ID: t0, Periods: 3 },                 // نفس المادة باسم بـ"ال" ← لا تُكرر
-    { Class_ID: c, Subject_Name: 'التربية الموسيقية', Periods: 1 }                            // بدون معلم ← تُتخطى
-  ]), Remove: [drop.ID] }));
-  assert.strictEqual(db.Subjects.length, nSubs + 2, 'subjects created once');
-  const k2 = db.Assignments.find(a => a.ID === keep.ID);
-  assert.strictEqual(+k2.Periods, 3); assert.strictEqual(k2.Teacher_ID, t0);
-  assert(!db.Assignments.find(a => a.ID === drop.ID), 'removed');
-  const tok = db.Subjects.find(x => x.Name === 'أنشطة التوكاتسو');
-  assert(db.Assignments.find(a => a.Class_ID === c && a.Subject_ID === tok.ID && +a.Periods === 1));
-  assert(!db.Assignments.find(a => a.Class_ID === c && a.Subject_ID === db.Subjects.find(x => x.Name === 'التربية الموسيقية').ID));
-  assert.strictEqual(r.result ? r.result.skipped.length : r.skipped.length, 1);
-  fail(A('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c, Subject_Name: 'x', Teacher_ID: t0, Periods: 0 }]) }), /عدد الحصص/);
-  fail(S('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c, Subject_ID: keep.Subject_ID, Periods: 2 }]) }), /صلاحية/);
-}
-
-// ===== الخطة الافتراضية المعدلة تُحفظ في الإعدادات بعد التحقق =====
-{
-  const plan = { factor: 2, groups: [{ label: 'أ', grades: [1, 2, 3], rows: [{ name: 'لغة عربية', periods: 10, subjectId: '' }] }], lang: { name: 'كونكت', periods: 4, subjectId: '' } };
-  ok(A('saveSettings', { values: { Default_Plan: JSON.stringify(plan) } }));
-  assert.strictEqual(JSON.parse(db.Settings.find(r => r.Key === 'Default_Plan').Value).groups[0].rows[0].periods, 10);
-  plan.groups[0].rows[0].periods = 0;
-  fail(A('saveSettings', { values: { Default_Plan: JSON.stringify(plan) } }), /عدد الحصص/);
-  fail(A('saveSettings', { values: { Default_Plan: 'xx' } }), /غير صحيحة/);
-}
 // ===== أولوية الخطة / أولوية النصاب =====
 {
   ok(A('saveClass', { Name: 'نصاب 1', Grade: 'الصف الثاني' })); ok(A('saveClass', { Name: 'نصاب 2', Grade: 'الصف الثاني' }));
@@ -620,14 +582,6 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   fail(A('saveAssignment', Object.assign({}, asgA, { Periods: 9 })), /النصاب/);
   const vac = (c, sub) => db.Assignments.find(a => a.Class_ID === c && a.Subject_ID === sub && !a.Teacher_ID);
   const tRow = (c, sub) => db.Assignments.filter(a => a.Class_ID === c && a.Subject_ID === sub && a.Teacher_ID);
-  // الخطة الجاهزة: المعلم مكتمل ← المادة كلها «يحتاج مدرس»
-  const r = ok(A('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c2, Subject_ID: sa, Teacher_ID: t, Periods: 2 }]) }));
-  const rr = r.result || r;
-  assert.strictEqual(rr.vacant, 2); assert.deepStrictEqual(rr.vacantList, ['نصاب 2 — مادة نصاب أ (2)']);
-  assert(!tRow(c2, sa).length && +vac(c2, sa).Periods === 2 && vac(c2, sa).Notes === 'يحتاج مدرس');
-  // بدون معلم أصلاً: «يحتاج مدرس» (وفي أولوية الخطة تُتخطى)
-  const r0 = ok(A('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c2, Subject_ID: sb, Periods: 3 }]) }));
-  assert.strictEqual((r0.result || r0).vacant, 3); assert.strictEqual(+vac(c2, sb).Periods, 3);
   // الحفظ مع Split: المعلم يأخذ ما يسعه والباقي شاغر
   ok(A('saveTeacher', { Name: 'معلم نصاب 2', Quota: 4 }));
   const t2 = db.Teachers.find(x => x.Name === 'معلم نصاب 2').ID;
@@ -659,11 +613,9 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   assert.strictEqual(left.length, 2); assert(left.some(e => e.Locked), 'locked kept');
   assert.strictEqual(er.cells, 3);
   fail(S('enforceQuota', {}), /صلاحية/);
-  // القيمة غير المعروفة = أولوية الخطة، وفيها تطبيق الخطة يلغي «يحتاج مدرس»
+  // القيمة غير المعروفة = أولوية الخطة
   ok(A('saveSettings', { values: { Quota_Priority: 'xx' } }));
   assert.strictEqual(db.Settings.find(r => r.Key === 'Quota_Priority').Value, 'plan');
-  ok(A('applyPlanTemplate', { Rows: JSON.stringify([{ Class_ID: c2, Subject_ID: sa, Teacher_ID: t, Periods: 2 }]) }));
-  assert(tRow(c2, sa).length && !vac(c2, sa));
   fail(S('saveSettings', { values: { Quota_Priority: 'quota' } }), /صلاحية/);
 }
 
@@ -862,7 +814,7 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   ok(X('saveTeacher', Object.assign({}, t0, { Quota: 17 })));
   assert.strictEqual(String(db.Teachers[0].Quota_X), '17');
   assert.strictEqual(JSON.stringify(db.Teachers.map(t => t.Quota)), quotas);
-  const xa = db.Assignments_X.find(a => a.Teacher_ID && a.ID !== A1.ID && a.ID !== A2.ID);
+  const xa = db.Assignments_X.find(a => a.Teacher_ID && a.ID !== A1.ID && a.ID !== A2.ID && db.Assignments_X.filter(b => b.Class_ID === a.Class_ID && b.Subject_ID === a.Subject_ID).length === 1);
   ok(X('saveAssignment', Object.assign({}, xa, { Periods: 1 })));
   assert.strictEqual(Number(db.Assignments_X.find(a => a.ID === xa.ID).Periods), 1);
   assert.strictEqual(JSON.stringify(db.Assignments), snapA, 'default plan untouched');
@@ -923,8 +875,9 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
 {
   const X = (action, data) => A(action, Object.assign({}, data, { _mode: 'custom' }));
   ok(A('customMode', { op: 'copy' }));
-  const base = db.Assignments.filter(a => a.Teacher_ID);
   const k = a => a.Class_ID + '|' + a.Subject_ID;
+  // خانات فيها معلم واحد فقط (بدون «يحتاج مدرس» أو معلم ثانٍ)
+  const base = db.Assignments.filter(a => a.Teacher_ID && db.Assignments.filter(b => k(b) === k(a)).length === 1);
   // خانة 1: المخصص أقل بحصتين ومعلم آخر لحصة واحدة ← الافتراضي = المخصص + حصتان للمعلم الأصلي
   const a1 = base.find(a => Number(a.Periods) >= 4), t2 = db.Teachers.find(t => t.ID !== a1.Teacher_ID).ID;
   ok(X('saveSettings', { values: { Quota_Priority: 'plan' } }));
@@ -933,7 +886,7 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   const a2 = base.find(a => k(a) !== k(a1));
   db.Assignments_X.filter(a => k(a) === k(a2)).forEach(a => ok(X('deleteAssignment', { id: a.ID })));
   // خانة 3: المخصص أكثر من الافتراضي ← الافتراضي = المخصص
-  const a3 = base.find(a => k(a) !== k(a1) && k(a) !== k(a2) && Number(a.Periods) <= 3);
+  const a3 = base.find(a => k(a) !== k(a1) && k(a) !== k(a2) && Number(a.Periods) <= 3 && db.Assignments_X.filter(b => k(b) === k(a)).length === 1);
   ok(X('saveAssignment', Object.assign({}, db.Assignments_X.find(a => a.ID === a3.ID), { Periods: Number(a3.Periods) + 2 })));
   const before = JSON.stringify(db.Assignments);
   const cellB = (rows, a) => rows.filter(r => r.Class_ID + '|' + r.Subject_ID === a.Class_ID + '|' + a.Subject_ID).map(r => r.Teacher_ID + ':' + Number(r.Periods)).sort().join();
@@ -1003,5 +956,12 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   fail(A('saveSubject', Object.assign({}, sub, { Period_Range: '5-2' })), /البداية/);
   fail(A('saveSubject', Object.assign({}, sub, { Period_Range: 'x' })), /رقمين/);
   ok(A('saveSubject', Object.assign({}, sub, { Period_Range: '' })));
+}
+// الخطة الوزارية محذوفة: إعدادها القديم يُمسح عند أول حفظ للإعدادات، والعملية لم تعد موجودة
+{
+  db.Settings.push({ Key: 'Default_Plan', Value: '{"groups":[]}' });
+  ok(A('saveSettings', { values: { Default_Plan: '{"groups":[]}', School_Name: 'مدرستي' } }));
+  assert(!db.Settings.some(r => r.Key === 'Default_Plan'), 'old ministry plan setting removed');
+  fail(A('applyPlanTemplate', { Rows: '[]' }), /غير معروف/);
 }
 console.log('all engine tests passed');

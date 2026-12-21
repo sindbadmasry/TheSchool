@@ -105,7 +105,7 @@ function can_(user, page, lv) {
 const ACTION_PERM_ = {
   saveClass: ['data', 'e'], saveSubject: ['data', 'e'], saveTeacher: ['data', 'e'], importTeachers: ['data', 'e'], distributeStudents: ['data', 'e'],
   deleteClass: ['data', 'd'], deleteSubject: ['data', 'd'], deleteTeacher: ['data', 'd'],
-  savePlanGrid: ['plan', 'e'], saveAssignment: ['plan', 'e'], deleteAssignment: ['plan', 'e'], enforceQuota: ['plan', 'e'], applyPlanFix: ['plan', 'e'], applyPlanTemplate: ['plan', 'e'],
+  savePlanGrid: ['plan', 'e'], saveAssignment: ['plan', 'e'], deleteAssignment: ['plan', 'e'], enforceQuota: ['plan', 'e'], applyPlanFix: ['plan', 'e'],
   saveTimetable: ['timetable', 'e'],
   saveStudent: ['students', 'e'], importStudents: ['students', 'e'], transferStudent: ['students', 'e'], deleteStudent: ['students', 'd'],
   saveAttendance: d => [d && d.Kind === 'معلمين' ? 'tattendance' : 'attendance', 'e'],
@@ -142,13 +142,15 @@ function allowed_(action, data, user) {
 /** حالات الحضور (الحاضر بدون رمز): هروب = خرج دون إذن أثناء اليوم، إ = خروج بإذن */
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
 const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name',
-  'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section', 'Default_Plan', 'Quota_Priority',
+  'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section', 'Quota_Priority',
   'Class_Periods', 'Custom_Home', 'Priority_First', 'Priority_Subjects', 'Day_Rules', 'Day_Auto'];
 /**
  * الوضع المخصص: نفس العمليات (الخطة، الجدول، النصاب، عدد الحصص) تعمل على نسخة منفصلة عند إرسال _mode = 'custom' (للمدير فقط).
  * الجداول البديلة، وحقل النصاب البديل، ومفاتيح الإعدادات البديلة (Periods_Per_Day_X ...).
  */
 const ALT_SHEETS_ = { Assignments: 'Assignments_X', Timetable: 'Timetable_X' };
+/** إعدادات ميزات محذوفة: تُمسح عند أول حفظ للإعدادات */
+const OBSOLETE_SETTINGS_ = { Default_Plan: 1, Default_Plan_X: 1 };
 const MODE_SETTINGS_ = { Periods_Per_Day: 1, Class_Periods: 1, Default_Quota: 1, Day_Rules: 1, Day_Auto: 1 };
 let CUSTOM_ = false;
 const sn_ = n => (CUSTOM_ && ALT_SHEETS_[n]) || n;
@@ -254,7 +256,7 @@ const FB_ACTIONS_ = {
   saveStudent: d => saveStudent_(d), importStudents: d => importStudents_(d),
   bulkImport: (d, u) => bulkImport_(d, u), deleteStudent: d => deleteStudent_(d),
   saveAssignment: d => saveAssignment_(d), deleteAssignment: d => deleteById_('Assignments', d.id), enforceQuota: () => enforceQuota_(), applyPlanFix: d => applyPlanFix_(d),
-  saveTimetable: d => saveTimetable_(d), applyPlanTemplate: d => applyPlanTemplate_(d),
+  saveTimetable: d => saveTimetable_(d),
   saveAttendance: (d, u) => saveAttendance_(d, u), deleteAttendance: d => deleteById_('Attendance', d.id),
   saveExam: (d, u) => saveExam_(d, u), deleteExam: d => deleteById_('Exams', d.id),
   saveFeePlan: d => saveFeePlan_(d), deleteFeePlan: d => deleteById_('FeePlans', d.id),
@@ -1090,59 +1092,6 @@ function saveAssignment_(data) {
 const subjectKey_ = n => nameKey_(n).split(' ').map(w => w.replace(/^ال(?=..)/, '')).join(' ');
 
 /**
- * تطبيق خطة جاهزة (مثل خطة القرار الوزاري) على فصول كثيرة في عملية واحدة.
- * Rows: [{Class_ID, Subject_ID أو Subject_Name, Teacher_ID, Periods, Max_Per_Day, Color}]
- * المادة غير الموجودة تُنشأ، والموجودة في خطة الفصل تُحدَّث حصصها (ويبقى معلمها لو لم يُحدد)،
- * والسطر بدون معلم يُتخطى. Remove: معرفات بنود تُحذف (مواد ليست في الخطة).
- */
-function applyPlanTemplate_(data) {
-  const rows = parseJson_(data.Rows, []);
-  if (!Array.isArray(rows) || !rows.length) throw new Error('لا توجد بنود في الخطة');
-  const out = { success: true, added: 0, updated: 0, subjects: 0, skipped: [], removed: 0, vacant: 0, vacantList: [] };
-  rows.forEach(r => {
-    const cls = findById_('Classes', clean_(r.Class_ID));
-    if (!cls) throw new Error('الفصل غير موجود');
-    let sub = clean_(r.Subject_ID) ? findById_('Subjects', clean_(r.Subject_ID)) : null;
-    if (clean_(r.Subject_ID) && !sub) throw new Error('المادة غير موجودة');
-    if (!sub) {
-      const name = requireField_(r.Subject_Name, 'اسم المادة مطلوب');
-      sub = readSheet_('Subjects').find(x => subjectKey_(x.Name) === subjectKey_(name));
-      if (!sub) {
-        sub = { ID: newId_('SUB'), Name: name, Color: clean_(r.Color), Notes: '', Created_At: new Date() };
-        appendObj_('Subjects', sub);
-        out.subjects++;
-      }
-    }
-    const periods = Math.floor(num_(r.Periods));
-    if (periods < 1 || periods > 30) throw new Error('عدد الحصص غير صحيح لمادة ' + sub.Name);
-    const ex = readSheet_('Assignments').find(a => String(a.Class_ID) === String(cls.ID) && String(a.Subject_ID) === String(sub.ID) && !isVacant_(a));
-    const teacherId = clean_(r.Teacher_ID) || (ex ? clean_(ex.Teacher_ID) : '');
-    const maxDay = Math.max(0, Math.floor(num_(r.Max_Per_Day)));
-    if (!teacherId) {
-      // أولوية النصاب: المادة كلها «يحتاج مدرس» بدل تخطيها
-      if (quotaFirst_()) { setVacant_(cls.ID, sub.ID, periods, maxDay); out.vacant += periods; out.vacantList.push(cls.Name + ' — ' + sub.Name + ' (' + periods + ')'); }
-      else out.skipped.push(cls.Name + ' — ' + sub.Name);
-      return;
-    }
-    if (!findById_('Teachers', teacherId)) throw new Error('المعلم غير موجود');
-    // أولوية النصاب: المعلم يأخذ ما يسعه نصابه، والباقي «يحتاج مدرس»
-    const give = Math.min(periods, quotaRoom_(teacherId, ex ? ex.ID : '')), left = periods - give;
-    if (ex) {
-      if (give > 0) updateRow_('Assignments', ex._row, { Periods: give, Teacher_ID: teacherId, Max_Per_Day: num_(ex.Max_Per_Day) ? ex.Max_Per_Day : maxDay });
-      else deleteRow_('Assignments', ex);
-      out.updated++;
-    } else if (give > 0) {
-      appendObj_('Assignments', { ID: newId_('ASG'), Class_ID: cls.ID, Subject_ID: sub.ID, Teacher_ID: teacherId, Periods: give, Max_Per_Day: maxDay, Notes: clean_(r.Notes) });
-      out.added++;
-    }
-    setVacant_(cls.ID, sub.ID, left, maxDay);
-    if (left) { out.vacant += left; out.vacantList.push(cls.Name + ' — ' + sub.Name + ' (' + left + ')'); }
-  });
-  (Array.isArray(data.Remove) ? data.Remove : []).forEach(id => { const row = findById_('Assignments', id); if (row) { deleteRow_('Assignments', row); out.removed++; } });
-  return out;
-}
-
-/**
  * عدد حصص كل فصل في كل يوم (نفس الدالة في الواجهة وفي الحفظ):
  *  الأساس = حصص اليوم العامة أو حصص الفصل (Class_Periods)، ثم قواعد الأيام بالترتيب: المدرسة كلها ثم الصف (الصف يغلب).
  *  قاعدة ثابتة {kind:'fixed', day, n} — قاعدة تلقائية {kind:'auto', n, count}: أيامها من آخر توليد (auto[id])، وقبل التوليد لا تؤثر.
@@ -1884,6 +1833,8 @@ function saveSetting_(key, value) {
 
 function saveSettings_(data) {
   const values = data.values || {};
+  // إعدادات ميزات محذوفة (الخطة الوزارية) تُمسح من البيانات
+  readSheet_('Settings').filter(r => OBSOLETE_SETTINGS_[r.Key]).forEach(r => deleteRow_('Settings', r));
   Object.keys(values).forEach(k => {
     if (SETTING_KEYS.indexOf(k) < 0) return;
     let v = values[k];
@@ -1893,13 +1844,6 @@ function saveSettings_(data) {
       v = JSON.stringify(arr);
     }
     if (k === 'Fees_Mode' && !FEES_MODES[clean_(v)]) throw new Error('نظام المصروفات غير صحيح');
-    if (k === 'Default_Plan') {
-      // الخطة الافتراضية المعدلة: {factor, lang, groups:[{label, grades, rows:[{name, periods, subjectId}]}]}
-      const p = parseJson_(v, null);
-      if (!p || !Array.isArray(p.groups) || JSON.stringify(p).length > 30000) throw new Error('الخطة الافتراضية غير صحيحة');
-      p.groups.forEach(g => (g.rows || []).forEach(r => { if (!clean_(r.name) || !(num_(r.periods) >= 1 && num_(r.periods) <= 30)) throw new Error('راجع المواد وعدد الحصص في الخطة الافتراضية'); }));
-      v = JSON.stringify(p);
-    }
     if (k === 'Warn_Levels') {
       const lv = String(v || '').split(/[,،\s]+/).filter(Boolean).map(Number);
       if (lv.length > 3 || lv.some((x, i) => !(x >= 1 && x <= 365) || (i && x <= lv[i - 1]))) throw new Error('حدود الإنذارات: حتى 3 أرقام تصاعدية مثل 5, 10, 15');
