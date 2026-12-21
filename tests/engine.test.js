@@ -962,4 +962,46 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   assert.strictEqual(db.Settings.find(r => r.Key === 'Priority_First').Value, '');
   assert.strictEqual(db.Settings.find(r => r.Key === 'Priority_Subjects').Value, '');
 }
+// أيام بعدد حصص مختلف (ثابت/تلقائي، للمدرسة أو صف) + نطاق حصص المادة
+{
+  const set = k => (db.Settings.find(r => r.Key === k) || {}).Value || '';
+  const cls = db.Classes.map(c => ({ ID: String(c.ID), Grade: String(c.Grade || '') }));
+  const a0 = db.Assignments.find(a => a.Teacher_ID), cid = String(a0.Class_ID);
+  const g = cls.find(c => c.ID === cid).Grade, gIds = cls.filter(c => c.Grade === g).map(c => c.ID), other = cls.find(c => c.Grade !== g);
+  // دالة الخطة: الأساس ثم المدرسة ثم الصف (الصف يغلب)، والتلقائي قبل اختياره لا يؤثر
+  const plan = E.dayPlan({ days: 5, periods: 7, classPeriods: { [other.ID]: 6 }, classes: cls,
+    rules: [{ id: 'a', g: '', kind: 'fixed', day: 4, n: 5 }, { id: 'b', g, kind: 'fixed', day: 4, n: 8 }, { id: 'c', g: '', kind: 'auto', n: 4, count: 1 }], auto: {} });
+  assert.deepStrictEqual(plan.of[gIds[0]], [7, 7, 7, 7, 8]);
+  assert.deepStrictEqual(plan.of[other.ID], [6, 6, 6, 6, 5]);
+  assert.strictEqual(plan.max, 8);
+  const plan2 = E.dayPlan({ days: 5, periods: 7, classes: cls, rules: [{ id: 'c', g: '', kind: 'auto', n: 4, count: 1 }], auto: { c: [1] } });
+  assert.deepStrictEqual(plan2.of[other.ID], [7, 4, 7, 7, 7]);
+  // التحقق من القواعد
+  fail(A('saveSettings', { values: { Day_Rules: [{ id: 'a', g: 'صف وهمي', kind: 'fixed', day: 1, n: 5 }] } }), /غير موجود/);
+  fail(A('saveSettings', { values: { Day_Rules: [{ id: 'a', kind: 'fixed', day: 1, n: 13 }] } }), /من 1 إلى 12/);
+  fail(A('saveSettings', { values: { Day_Rules: [{ id: 'a', kind: 'fixed', day: 1, n: 5 }, { id: 'b', kind: 'fixed', day: 1, n: 6 }] } }), /مكرر/);
+  fail(A('saveSettings', { values: { Day_Rules: [{ id: 'a', kind: 'auto', n: 5, count: 9 }] } }), /التلقائية/);
+  // يوم الخميس 3 حصص للمدرسة كلها: الحفظ يحذف الحصص التي خرجت من اليوم
+  const D = (JSON.parse(set('Days') || 'null') || ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس']).length, last = D - 1;
+  const row = (d, p) => ({ Class_ID: cid, Day: d, Period: p, Subject_ID: a0.Subject_ID, Teacher_ID: a0.Teacher_ID, Assignment_ID: a0.ID });
+  ok(A('saveTimetable', { rows: [row(last, 0), row(last, 4)] }));
+  ok(A('saveSettings', { values: { Day_Rules: [{ id: 'T', kind: 'fixed', day: last, n: 3 }, { id: 'U', g, kind: 'auto', n: 9, count: 1 }] } }));
+  assert.strictEqual(db.Timetable.filter(r => r.Class_ID === cid).length, 1, 'الحصة 5 يوم الخميس تُحذف');
+  // يوم أطول (9 حصص) يختاره التوليد: يُحفظ مع الجدول، ويسمح بحصة تاسعة في هذا اليوم فقط
+  const gc = cid, ag = a0;
+  const r9 = d => ({ Class_ID: gc, Day: d, Period: 8, Subject_ID: ag.Subject_ID, Teacher_ID: ag.Teacher_ID, Assignment_ID: ag.ID });
+  ok(A('saveTimetable', { rows: [r9(0), r9(1)], DayAuto: { U: [1, 2], zz: [0] } }));
+  assert.strictEqual(set('Day_Auto'), JSON.stringify({ U: [1] }));
+  assert.deepStrictEqual(db.Timetable.map(r => +r.Day), [1]);
+  ok(A('saveTimetable', { rows: [] }));
+  ok(A('saveSettings', { values: { Day_Rules: [], Day_Auto: '' } }));
+  assert.strictEqual(set('Day_Rules'), '');
+  // نطاق الحصص في المادة
+  const sub = db.Subjects[0];
+  ok(A('saveSubject', Object.assign({}, sub, { Period_Range: '٢-٤' })));
+  assert.strictEqual(db.Subjects.find(x => x.ID === sub.ID).Period_Range, '2-4');
+  fail(A('saveSubject', Object.assign({}, sub, { Period_Range: '5-2' })), /البداية/);
+  fail(A('saveSubject', Object.assign({}, sub, { Period_Range: 'x' })), /رقمين/);
+  ok(A('saveSubject', Object.assign({}, sub, { Period_Range: '' })));
+}
 console.log('all engine tests passed');

@@ -20,6 +20,14 @@
  *  - لو تعذّر توزيع حصة مع احترام القيد تبقى «غير موزعة» ولا يُكسر القيد (عدا حصص مثبتة يدوياً).
  *  - البحث يبذل جهداً أكبر: محاولات إنشاء كثيرة ثم «إصلاح» بسلاسل الإزاحة للحصص المتبقية، ثم تحسين،
  *    ثم «هدم وإعادة بناء» لأيام الفصول التي فيها خانة فارغة قبل حصة نجمة، ثم تحسين نهائي لا يزيد هذه الأيام.
+ *
+ * عدد حصص مختلف لكل يوم:
+ *  - class.dayPeriods = [عدد حصص الفصل في كل يوم] (اختياري، وإلا class.periods أو periods لكل الأيام).
+ *  - autoDays = [{ classIds, periods, count }]: «count يوم في الأسبوع بعدد periods حصة» بدون تحديد اليوم —
+ *    التوليد يجرّب اختيارات الأيام ويأخذ الأفضل (الأقل في غير الموزع ثم مخالفات الأولوية ثم التكلفة)، ويرجعه في chosenDays.
+ *
+ * نطاق حصص المادة (assignment.range = [من، إلى] بالترقيم من 0) — تفضيل وليس قيداً:
+ *  الحصة خارج النطاق مكلفة (أكثر كلما بعدت)، فيضعها التوليد داخله قدر الإمكان، ويرجع عدد الخارجة في stats.rangeOut.
  */
 (function (root) {
   'use strict';
@@ -31,6 +39,8 @@
   const W_SINGLE = 3;       // وضع «الفترة»: حصة منفردة لمادة يمكن جعلها فترة (حصتان متتاليتان)
   const W_PRIORITY = 1000;  // حصة نجمة بعد حصة عادية (لا تحدث إلا مع حصص مثبتة يدوياً — القيد إلزامي)
   const W_PRIORITY_GAP = 8; // خانة فارغة قبل حصة نجمة في يوم الفصل (فوق تكلفة الفراغ العادية)
+  const W_RANGE = 8;        // حصة خارج نطاق حصص المادة المفضل
+  const W_RANGE_D = 4;      // + لكل حصة بُعد عن النطاق
 
   function rng(seed) {
     let a = (seed >>> 0) || 1;
@@ -50,12 +60,15 @@
     const errors = [], warnings = [];
     const classIdx = {}, teacherIdx = {};
     // periods (اختياري): عدد حصص الفصل في اليوم لو أقل من حصص اليوم العامة — الحصص بعده مغلقة للفصل
+    // dayPeriods (اختياري): عدد حصص الفصل لكل يوم على حدة
     const classes = (input.classes || []).map((c, i) => {
       classIdx[c.id] = i;
       const pc = c.periods > 0 ? Math.min(P, c.periods | 0) : P;
+      const dp = [];
+      for (let d = 0; d < D; d++) { const v = c.dayPeriods && c.dayPeriods[d] > 0 ? c.dayPeriods[d] | 0 : pc; dp.push(Math.min(P, v)); }
       const avail = new Uint8Array(S);
-      for (let s = 0; s < S; s++) avail[s] = s % P < pc ? 1 : 0;
-      return { id: c.id, name: c.name || c.id, load: 0, periods: pc, avail, slots: D * pc };
+      for (let s = 0; s < S; s++) avail[s] = s % P < dp[(s / P) | 0] ? 1 : 0;
+      return { id: c.id, name: c.name || c.id, load: 0, periods: pc, dayPeriods: dp, avail, slots: dp.reduce((a, b) => a + b, 0) };
     });
     const teachers = (input.teachers || []).map((t, i) => {
       teacherIdx[t.id] = i;
@@ -79,7 +92,13 @@
       const gk = c + '|' + a.subjectId;
       const g = groupIdx[gk] === undefined ? (groupIdx[gk] = G++) : groupIdx[gk];
       groupTotal[g] = (groupTotal[g] || 0) + n; groupClass[g] = c;
-      assignments.push({ id: a.id, c, t, g, subjectId: a.subjectId, n, maxPerDay, label: a.label || a.subjectId, priority: !!(input.priorityFirst && a.priority) });
+      // نطاق الحصص المفضل [من، إلى] (يُقص على حدود اليوم)
+      let range = null;
+      if (Array.isArray(a.range) && a.range.length === 2) {
+        const lo = Math.max(0, a.range[0] | 0), hi = Math.min(P - 1, a.range[1] | 0);
+        if (lo <= hi && (lo > 0 || hi < P - 1)) range = [lo, hi];
+      }
+      assignments.push({ id: a.id, c, t, g, subjectId: a.subjectId, n, maxPerDay, label: a.label || a.subjectId, priority: !!(input.priorityFirst && a.priority), range });
       classes[c].load += n; teachers[t].load += n;
     });
 
@@ -94,7 +113,62 @@
     return { D, P, S, G, groupTotal, groupClass, classes, teachers, assignments, errors, warnings, classIdx };
   }
 
+  /**
+   * التوليد مع «يوم تلقائي»: يجرّب اختيارات الأيام (بحث قصير لكل اختيار) ثم يكمل على أفضلها بباقي الوقت.
+   * بدون autoDays = توليد عادي.
+   */
   function generate(input) {
+    const rules = (input.autoDays || []).filter(r => r && r.periods > 0 && r.count > 0);
+    const D = Math.max(1, input.days | 0);
+    if (!rules.length) return generateOne(input);
+    const started = now(), total = input.timeLimitMs || 5000;
+    // اختيارات كل قاعدة: كل مجموعات count يوم من الأسبوع
+    const combos = k => { const out = []; const rec = (start, cur) => { if (cur.length === k) { out.push(cur.slice()); return; } for (let d = start; d < D; d++) { cur.push(d); rec(d + 1, cur); cur.pop(); } }; rec(0, []); return out; };
+    const perRule = rules.map(r => combos(Math.min(D, r.count | 0)));
+    let cands = [[]];
+    perRule.forEach(opts => { const next = []; cands.forEach(c => opts.forEach(o => next.push(c.concat([o])))); cands = next; });
+    // اختيارات كثيرة: عينة ثابتة (نفس البذرة = نفس العينة)
+    const MAX_C = 16;
+    if (cands.length > MAX_C) {
+      const r = rng(((input.seed >>> 0) || 12345) ^ 0x51ed27);
+      for (let i = cands.length - 1; i > 0; i--) { const j = (r() * (i + 1)) | 0, t = cands[i]; cands[i] = cands[j]; cands[j] = t; }
+      cands = cands.slice(0, MAX_C);
+    }
+    const withDays = choice => {
+      const P = Math.max(1, input.periods | 0);
+      const classes = (input.classes || []).map(c => {
+        const base = c.periods > 0 ? Math.min(P, c.periods | 0) : P;
+        const dp = []; for (let d = 0; d < D; d++) dp.push(c.dayPeriods && c.dayPeriods[d] > 0 ? c.dayPeriods[d] | 0 : base);
+        return Object.assign({}, c, { dayPeriods: dp });
+      });
+      rules.forEach((r, i) => {
+        const ids = r.classIds && r.classIds.length ? new Set(r.classIds.map(String)) : null;
+        classes.forEach(c => { if (!ids || ids.has(String(c.id))) choice[i].forEach(d => { c.dayPeriods[d] = r.periods | 0; }); });
+      });
+      return Object.assign({}, input, { classes, autoDays: null });
+    };
+    const keyOf = res => { const un = res.unplaced.reduce((n, x) => n + x.count, 0) + (res.errors.length ? 1e6 : 0); return [un, res.stats.priorityLate || 0, res.stats.priorityLateStart || 0, res.stats.score]; };
+    const less = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
+    const share = Math.max(150, (total * 0.45) / cands.length);
+    let best = null, bestKey = null, bestChoice = null;
+    cands.forEach(choice => {
+      const res = generateOne(Object.assign(withDays(choice), { timeLimitMs: share }));
+      const k = keyOf(res);
+      if (!best || less(k, bestKey)) { best = res; bestKey = k; bestChoice = choice; }
+    });
+    // تكملة البحث على أفضل اختيار بباقي الوقت (ونحتفظ بالأفضل من الاثنين)
+    const left = total - (now() - started);
+    if (left > 300) {
+      const res = generateOne(Object.assign(withDays(bestChoice), { timeLimitMs: left, seed: ((input.seed >>> 0) || 12345) + 7 }));
+      if (!less(bestKey, keyOf(res))) best = res;
+    }
+    best.chosenDays = rules.map((r, i) => ({ index: i, days: bestChoice[i], periods: r.periods | 0 }));
+    best.stats.candidates = cands.length;
+    best.stats.ms = Math.round(now() - started);
+    return best;
+  }
+
+  function generateOne(input) {
     const started = now();
     const timeLimit = input.timeLimitMs || 5000;
     const prep = prepare(input);
@@ -124,6 +198,11 @@
     const unitC = unitA.map(ai => assignments[ai].c), unitT = unitA.map(ai => assignments[ai].t), unitG = unitA.map(ai => assignments[ai].g);
     const unitPr = new Uint8Array(U); for (let u = 0; u < U; u++) unitPr[u] = assignments[unitA[u]].priority ? 1 : 0;
     const anyPr = unitPr.some(x => x);
+    // نطاق الحصص المفضل لكل حصة (-1 = بدون)
+    const unitLo = new Int8Array(U).fill(-1), unitHi = new Int8Array(U).fill(-1);
+    for (let u = 0; u < U; u++) { const r = assignments[unitA[u]].range; if (r) { unitLo[u] = r[0]; unitHi[u] = r[1]; } }
+    const anyRange = unitLo.some(x => x >= 0);
+    const rangeCost = (u, p) => { if (unitLo[u] < 0) return 0; const dist = p < unitLo[u] ? unitLo[u] - p : p > unitHi[u] ? p - unitHi[u] : 0; return dist ? W_RANGE + dist * W_RANGE_D : 0; };
     const PL = { inv: 0, gap: 0 }; // نتيجة priorityLate (كائن واحد يعاد استخدامه)
     let lateDayW = 0; // عقوبة «يوم متأخر» (خانة فارغة قبل نجمة) — تُرفع في التحسين النهائي حتى لا يزيد عدد هذه الأيام
 
@@ -326,6 +405,7 @@
             for (let k = 0; k < conf.length; k++) cost += 10 + ejected[conf[k]] * 2;
             cost += sameDayCost(st, u, s, conf) + (s % P) * 0.15 + rand() * 0.5;
             if (anyPr) cost += priorityPlaceCost(st, u, s, conf);
+            if (anyRange) cost += rangeCost(u, s % P);
             if (cost < bestCost) { bestCost = cost; bestS = s; bestConf = conf.slice(); }
           }
         }
@@ -384,11 +464,12 @@
     function classDayCost(st, c, d) {
       let last = -1;
       for (let p = P - 1; p >= 0; p--) if (st.classOcc[c * S + d * P + p] >= 0) { last = p; break; }
-      let gaps = 0;
+      let gaps = 0, rc = 0;
       for (let p = 0; p < last; p++) if (st.classOcc[c * S + d * P + p] < 0) gaps++;
-      if (!anyPr) return gaps * W_CLASS_GAP;
+      if (anyRange) for (let p = 0; p <= last; p++) { const x = st.classOcc[c * S + d * P + p]; if (x >= 0) rc += rangeCost(x, p); }
+      if (!anyPr) return gaps * W_CLASS_GAP + rc;
       const x = priorityLate(st, c, d);
-      return gaps * W_CLASS_GAP + x.inv * W_PRIORITY + x.gap * W_PRIORITY_GAP + (x.gap > 0 ? lateDayW : 0);
+      return gaps * W_CLASS_GAP + rc + x.inv * W_PRIORITY + x.gap * W_PRIORITY_GAP + (x.gap > 0 ? lateDayW : 0);
     }
     function teacherDayCost(st, t, d) {
       let first = -1, last = -1, n = 0;
@@ -413,11 +494,12 @@
       return x.rep * W_SPREAD + x.split * W_SPLIT + x.single * W_SINGLE;
     }
     function fullScore(st) {
-      let classGaps = 0, teacherGaps = 0, repeats = 0, splits = 0, singles = 0, priorityLateN = 0, priorityGapN = 0, priorityDaysLateStart = 0;
+      let classGaps = 0, teacherGaps = 0, repeats = 0, splits = 0, singles = 0, priorityLateN = 0, priorityGapN = 0, priorityDaysLateStart = 0, rangeOut = 0, rangeCostSum = 0;
       for (let c = 0; c < C; c++) for (let d = 0; d < D; d++) {
         let last = -1;
         for (let p = P - 1; p >= 0; p--) if (st.classOcc[c * S + d * P + p] >= 0) { last = p; break; }
         for (let p = 0; p < last; p++) if (st.classOcc[c * S + d * P + p] < 0) classGaps++;
+        if (anyRange) for (let p = 0; p <= last; p++) { const x = st.classOcc[c * S + d * P + p]; if (x >= 0) { const k = rangeCost(x, p); if (k) { rangeOut++; rangeCostSum += k; } } }
         if (anyPr) {
           const x = priorityLate(st, c, d);
           priorityLateN += x.inv; priorityGapN += x.gap;
@@ -427,9 +509,9 @@
       }
       for (let t = 0; t < T; t++) for (let d = 0; d < D; d++) teacherGaps += teacherDayCost(st, t, d) / W_TEACHER_GAP;
       for (let g = 0; g < G; g++) for (let d = 0; d < D; d++) { const x = dayParts(st, g, d); repeats += x.rep; splits += x.split ? 1 : 0; singles += x.single; }
-      let score = classGaps * W_CLASS_GAP + teacherGaps * W_TEACHER_GAP + priorityLateN * W_PRIORITY + priorityGapN * W_PRIORITY_GAP;
+      let score = classGaps * W_CLASS_GAP + teacherGaps * W_TEACHER_GAP + priorityLateN * W_PRIORITY + priorityGapN * W_PRIORITY_GAP + rangeCostSum;
       for (let g = 0; g < G; g++) for (let d = 0; d < D; d++) score += assignDayCost(st, g, d);
-      return { classGaps, teacherGaps, repeats, splits, singles, pairs, priorityLate: priorityLateN, priorityGaps: priorityGapN, priorityLateStart: priorityDaysLateStart, score };
+      return { classGaps, teacherGaps, repeats, splits, singles, pairs, priorityLate: priorityLateN, priorityGaps: priorityGapN, priorityLateStart: priorityDaysLateStart, rangeOut, score };
     }
 
     /**

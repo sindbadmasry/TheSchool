@@ -589,9 +589,13 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button :class="custom ? 'on' : ''" @click="setPlanMode('custom')" data-mode-custom>المخصص (<span x-text="periodsOf(true)"></span> حصص)</button>
         </div>
         <p x-show="custom" class="text-[11px] font-bold text-violet-800 bg-violet-50 p-2 rounded-xl" data-custom-note><i class="fa-solid fa-eye-slash ml-1"></i> أنت تعدّل الوضع المخصص: الخطة والنصاب والجدول هنا منفصلة عن الافتراضي، ولا يراها غيرك. المدرسين والعاملين يرون الوضع الافتراضي.</p>
-        <div x-show="modeOpen" class="grid gap-2" :class="custom ? 'grid-cols-2' : 'grid-cols-1'">
+        <div x-show="modeOpen" class="grid gap-2" :class="custom ? 'grid-cols-3' : 'grid-cols-2'">
           <button x-show="custom" @click="customClear()" class="btn bg-rose-50 text-rose-700 text-xs" data-custom-clear><i class="fa-solid fa-user-xmark ml-1"></i> تفريغ حسابات المدرسين</button>
           <button @click="openClassPeriods()" class="btn btn-s text-xs" data-class-periods><i class="fa-solid fa-list-ol ml-1"></i> عدد الحصص اليومية للفصل</button>
+          <button @click="openDayRules()" class="btn btn-s text-xs" data-day-rules><i class="fa-solid fa-calendar-day ml-1"></i> أيام بعدد حصص مختلف</button>
+        </div>
+        <div x-show="dayRules.length" class="flex flex-wrap gap-1" data-day-rules-list>
+          <template x-for="r in dayRules" :key="r.id"><span class="chip bg-sky-50 text-sky-800 text-[11px]" x-text="ruleText(r)"></span></template>
         </div>
         <div x-show="customOn && modeOpen" class="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600 pt-1 border-t" data-custom-home>
           <span>جدول المدرس في الصفحة الرئيسية:</span>
@@ -738,13 +742,13 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                   <td class="p-0">
                     <template x-if="ttMode === 'class'">
                       <button @click="clickCell(ttClass, d, p)" class="tt-cell w-full rounded-xl text-[11px] font-black leading-tight p-1 relative transition-all"
-                        :title="p >= classPeriods(ttClass) ? 'خارج اليوم الدراسي لهذا الفصل' : ''"
-                        :class="[p >= classPeriods(ttClass) ? 'opacity-30 !bg-slate-300' : '', cellAt(ttClass, d, p) ? 'text-white' : 'bg-slate-50 text-slate-300 border border-dashed border-slate-200', isConflict(cellAt(ttClass, d, p)) ? 'ring-4 ring-rose-500' : (isTTWarn(cellAt(ttClass, d, p)) ? 'ring-4 ring-amber-400' : ''), swapFrom && swapFrom.day === d && swapFrom.period === p ? 'ring-4 ring-indigo-400 scale-95' : '']"
+                        :title="p >= classDayP(ttClass, d) ? 'خارج اليوم الدراسي لهذا الفصل' : ''"
+                        :class="[p >= classDayP(ttClass, d) ? 'opacity-30 !bg-slate-300' : '', cellAt(ttClass, d, p) ? 'text-white' : 'bg-slate-50 text-slate-300 border border-dashed border-slate-200', isConflict(cellAt(ttClass, d, p)) ? 'ring-4 ring-rose-500' : (isTTWarn(cellAt(ttClass, d, p)) ? 'ring-4 ring-amber-400' : ''), swapFrom && swapFrom.day === d && swapFrom.period === p ? 'ring-4 ring-indigo-400 scale-95' : '']"
                         :style="cellAt(ttClass, d, p) ? 'background:' + subjectColor(cellAt(ttClass, d, p)?.subjectId) : ''">
                         <template x-if="cellAt(ttClass, d, p)">
                           <span><span class="block" x-text="subjectName(cellAt(ttClass, d, p)?.subjectId)"></span><span class="block text-[9px] font-bold opacity-90 truncate" x-text="teacherName(cellAt(ttClass, d, p)?.teacherId)"></span></span>
                         </template>
-                        <span x-show="!cellAt(ttClass, d, p) && can('timetable', 'e') && p < classPeriods(ttClass)">+</span><span x-show="p >= classPeriods(ttClass)" class="text-[9px]">—</span>
+                        <span x-show="!cellAt(ttClass, d, p) && can('timetable', 'e') && p < classDayP(ttClass, d)">+</span><span x-show="p >= classDayP(ttClass, d)" class="text-[9px]">—</span>
                         <i x-show="cellAt(ttClass, d, p) && cellAt(ttClass, d, p).locked" class="fa-solid fa-lock absolute top-1 left-1 text-[8px]"></i>
                         <i x-show="priorityActive && cellAt(ttClass, d, p) && isPriority(cellAt(ttClass, d, p).subjectId)" class="fa-solid fa-star absolute top-1 right-1 text-[8px] text-amber-200" data-prio-cell></i>
                       </button>
@@ -1662,6 +1666,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <div class="card p-3 flex items-center gap-3">
             <span class="w-4 h-10 rounded-full" :style="'background:' + subjectColor(s.ID)"></span>
             <p class="flex-1 font-black text-sm"><span x-text="s.Name"></span><i x-show="priorityOn && isPriority(s.ID)" class="fa-solid fa-star text-amber-400 text-xs mr-1" title="أولوية من الحصة الأولى"></i></p>
+            <span x-show="rangeText(s)" class="chip bg-sky-50 text-sky-700" x-text="rangeText(s)" data-sub-range></span>
             <span class="chip bg-slate-100 text-slate-600" x-text="data.Assignments.filter(a => a.Subject_ID === s.ID).length + ' فصل'"></span>
             <button x-show="can('data', 'e')" @click="openSubjectModal(s)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
             <button x-show="can('data', 'd')" @click="deleteSubject(s)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
@@ -2359,6 +2364,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               <p class="text-amber-700">للتحسين: «بحث أعمق»، أو ضع النجمة على مادة ثانية يدرّسها معلم آخر لنفس الفصول، أو وزّع مادة النجمة على أكثر من معلم.</p>
             </div>
           </div>
+          <template x-for="(t, i) in (genModal.result.dayText || [])" :key="'dt' + i"><p class="text-xs font-black text-sky-800 bg-sky-50 p-2 rounded-xl" data-gen-days><i class="fa-solid fa-calendar-day ml-1"></i><span x-text="t"></span></p></template>
+          <p x-show="genModal.result.stats.rangeOut" class="text-xs font-bold text-amber-800 bg-amber-50 p-2 rounded-xl" data-gen-range x-text="genModal.result.stats.rangeOut + ' حصة خارج نطاق الحصص المفضل لمادتها (لم يكن ممكناً وضعها داخله)'"></p>
           <p x-show="genModal.result.lockedDropped" class="text-xs font-bold text-amber-800 bg-amber-50 p-2 rounded-xl" x-text="genModal.result.lockedDropped + ' حصة مثبتة لم تعد صالحة (بندها حُذف أو قلّت حصصه أو خارج الأيام/الحصص) فلم تُحفظ'"></p>
           <template x-for="(e, i) in genModal.result.errors" :key="i"><p class="text-xs font-bold text-rose-700 bg-rose-50 p-2 rounded-xl" x-text="genErrorText(e)"></p></template>
           <div x-show="genModal.result.unplaced.length" class="text-xs font-bold bg-slate-50 rounded-2xl p-3">
@@ -2377,6 +2384,34 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 </div>
 
   <!-- عدد الحصص اليومية للفصل (للوضع المعروض) -->
+  <div x-show="drEdit.show" x-cloak class="fixed inset-0 z-[600] bg-black/40 flex items-end sm:items-center justify-center" @click.self="drEdit.show = false" id="drModal">
+    <div class="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 space-y-3 max-h-[90vh] overflow-y-auto custom-scrollbar">
+      <div class="flex items-center justify-between"><h3 class="font-black text-lg" x-text="'أيام بعدد حصص مختلف — ' + (drEdit.custom ? 'الوضع المخصص' : 'الوضع الافتراضي')"></h3><button @click="drEdit.show = false" class="p-2 text-slate-400"><i class="fa-solid fa-xmark"></i></button></div>
+      <p class="text-[11px] font-bold text-slate-500">«يوم محدد»: تختار اليوم بنفسك. «يختاره التوليد»: تحدد عدد الأيام فقط، والتوليد يجرب الأيام ويختار أفضلها للجدول ويعرضه لك، ويُحفظ مع الجدول. القاعدة تطبق على المدرسة كلها أو على صف واحد (قاعدة الصف تغلب قاعدة المدرسة). عدد الحصص يمكن أن يكون أقل أو أكثر من باقي الأيام.</p>
+      <template x-for="(r, i) in drEdit.rules" :key="r.id">
+        <div class="rounded-2xl border p-3 space-y-2" data-dr-rule>
+          <div class="flex items-center justify-between gap-2">
+            <span class="chip text-[11px]" :class="r.kind === 'auto' ? 'bg-violet-50 text-violet-700' : 'bg-sky-50 text-sky-700'" x-text="r.kind === 'auto' ? 'يختاره التوليد' : 'يوم محدد'"></span>
+            <button @click="drEdit.rules.splice(i, 1)" class="p-1 text-rose-400 text-sm" data-dr-del><i class="fa-solid fa-trash"></i></button>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div><label class="lbl">التطبيق على</label>
+              <select x-model="r.g" class="inp inp-sm" data-dr-scope><option value="">المدرسة كلها</option><template x-for="g in cpGrades().filter(Boolean)" :key="g"><option :value="g" x-text="g" :selected="r.g === g"></option></template></select></div>
+            <div x-show="r.kind === 'fixed'"><label class="lbl">اليوم</label>
+              <select x-model.number="r.day" class="inp inp-sm" data-dr-day><template x-for="(dn, d) in days" :key="d"><option :value="d" x-text="dn" :selected="r.day === d"></option></template></select></div>
+            <div x-show="r.kind === 'auto'"><label class="lbl">عدد الأيام</label><input type="number" min="1" :max="days.length - 1" x-model.number="r.count" class="inp inp-sm text-center" data-dr-count></div>
+            <div><label class="lbl">عدد الحصص</label><input type="number" min="1" max="12" x-model.number="r.n" class="inp inp-sm text-center" data-dr-n></div>
+          </div>
+        </div>
+      </template>
+      <p x-show="!drEdit.rules.length" class="text-center text-xs font-bold text-slate-400 py-2">كل الأيام بنفس عدد الحصص</p>
+      <div class="grid grid-cols-2 gap-2">
+        <button @click="drAdd('fixed')" class="btn btn-s text-xs" data-dr-add-fixed><i class="fa-solid fa-plus ml-1"></i> يوم محدد</button>
+        <button @click="drAdd('auto')" class="btn btn-s text-xs" data-dr-add-auto><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> يوم يختاره التوليد</button>
+      </div>
+      <div class="flex gap-2"><button @click="saveDayRules()" class="flex-1 btn btn-p" data-dr-save><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ</button><button @click="drEdit.show = false" class="btn btn-s">إلغاء</button></div>
+    </div>
+  </div>
   <div x-show="cpEdit.show" x-cloak class="fixed inset-0 z-[600] bg-black/40 flex items-end sm:items-center justify-center" @click.self="cpEdit.show = false" id="cpModal">
     <div class="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl p-5 space-y-3 max-h-[90vh] overflow-y-auto custom-scrollbar">
       <div class="flex items-center justify-between"><h3 class="font-black text-lg" x-text="'عدد الحصص اليومية — ' + (cpEdit.custom ? 'الوضع المخصص' : 'الوضع الافتراضي')"></h3><button @click="cpEdit.show = false" class="p-2 text-slate-400"><i class="fa-solid fa-xmark"></i></button></div>
@@ -2702,7 +2737,14 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <template x-for="c in SUBJECT_COLORS" :key="c"><button @click="subForm.Color = c" class="w-9 h-9 rounded-full" :class="subForm.Color === c ? 'ring-4 ring-offset-2 ring-slate-400' : ''" :style="'background:' + c"></button></template>
         </div>
       </div>
-      <button @click="saveSubject()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">حفظ</button>
+      <div><label class="lbl">نطاق الحصص المفضل (اختياري)</label>
+        <div class="flex items-center gap-2 text-sm font-bold">
+          <span>من حصة</span><input type="number" min="1" max="12" x-model="subForm._from" class="inp inp-sm w-20 text-center" data-sub-from>
+          <span>إلى حصة</span><input type="number" min="1" max="12" x-model="subForm._to" class="inp inp-sm w-20 text-center" data-sub-to>
+        </div>
+        <p class="text-[11px] font-bold text-slate-400 mt-1">التوليد يضع المادة داخل هذه الحصص قدر الإمكان، ولو تعذر يضعها أقرب ما يمكن ويبلغك بالعدد.</p>
+      </div>
+      <button @click="saveSubject()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black" data-sub-save>حفظ</button>
     </div>
   </div>
 </div>

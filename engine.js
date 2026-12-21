@@ -12,7 +12,7 @@
 const SHEETS = {
   /** Gender_Mode: مشترك / بنين / بنات (يحدده توزيع الطلاب التلقائي) */
   Classes:     ['ID', 'Name', 'Grade', 'Section', 'Room', 'Homeroom_Teacher_ID', 'Notes', 'Created_At', 'Gender_Mode'],
-  Subjects:    ['ID', 'Name', 'Color', 'Notes', 'Created_At'],
+  Subjects:    ['ID', 'Name', 'Color', 'Notes', 'Created_At', 'Period_Range'],
   /** Quota_X = النصاب في الوضع المخصص */
   Teachers:    ['ID', 'Name', 'Phone', 'Specialty', 'Max_Per_Day', 'Unavailable', 'Notes', 'Created_At', 'Quota', 'Quota_X'],
   Students:    ['ID', 'Code', 'Name', 'Class_ID', 'Gender', 'Birth_Date', 'Guardian_Name', 'Guardian_Phone', 'Address', 'Discount', 'Status', 'Notes', 'Created_At', 'Fee_Status', 'Fee_Note', 'Fee_Year', 'Transfer_To', 'Transfer_Date', 'Transfer_Reason', 'National_ID', 'Grade'],
@@ -143,13 +143,13 @@ function allowed_(action, data, user) {
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
 const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name',
   'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section', 'Default_Plan', 'Quota_Priority',
-  'Class_Periods', 'Custom_Home', 'Priority_First', 'Priority_Subjects'];
+  'Class_Periods', 'Custom_Home', 'Priority_First', 'Priority_Subjects', 'Day_Rules', 'Day_Auto'];
 /**
  * الوضع المخصص: نفس العمليات (الخطة، الجدول، النصاب، عدد الحصص) تعمل على نسخة منفصلة عند إرسال _mode = 'custom' (للمدير فقط).
  * الجداول البديلة، وحقل النصاب البديل، ومفاتيح الإعدادات البديلة (Periods_Per_Day_X ...).
  */
 const ALT_SHEETS_ = { Assignments: 'Assignments_X', Timetable: 'Timetable_X' };
-const MODE_SETTINGS_ = { Periods_Per_Day: 1, Class_Periods: 1, Default_Quota: 1 };
+const MODE_SETTINGS_ = { Periods_Per_Day: 1, Class_Periods: 1, Default_Quota: 1, Day_Rules: 1, Day_Auto: 1 };
 let CUSTOM_ = false;
 const sn_ = n => (CUSTOM_ && ALT_SHEETS_[n]) || n;
 const sk_ = k => (CUSTOM_ && MODE_SETTINGS_[k] ? k + '_X' : k);
@@ -486,11 +486,20 @@ function deleteClass_(data) {
   return { success: true };
 }
 
+/** نطاق حصص المادة المفضل «من-إلى» (بالترقيم من 1): '' = بدون */
+function periodRange_(v) {
+  const m = /^\s*(\d+)\s*[-–،,]\s*(\d+)\s*$/.exec(digits_(clean_(v)));
+  if (!clean_(v)) return '';
+  if (!m) throw new Error('نطاق الحصص: اكتب رقمين مثل 1-4');
+  const a = +m[1], b = +m[2];
+  if (a < 1 || b > 12 || a > b) throw new Error('نطاق الحصص: من 1 إلى 12، والبداية قبل النهاية');
+  return a + '-' + b;
+}
 function saveSubject_(data) {
   const name = requireField_(data.Name, 'أدخل اسم المادة');
   const dup = readSheet_('Subjects').find(s => String(s.Name) === name && String(s.ID) !== String(data.ID || ''));
   if (dup) throw new Error('المادة موجودة بالفعل');
-  const obj = { Name: name, Color: clean_(data.Color), Notes: clean_(data.Notes) };
+  const obj = { Name: name, Color: clean_(data.Color), Notes: clean_(data.Notes), Period_Range: periodRange_(data.Period_Range) };
   if (data.ID) {
     const row = findById_('Subjects', data.ID);
     if (!row) throw new Error('المادة غير موجودة');
@@ -1133,12 +1142,42 @@ function applyPlanTemplate_(data) {
   return out;
 }
 
+/**
+ * عدد حصص كل فصل في كل يوم (نفس الدالة في الواجهة وفي الحفظ):
+ *  الأساس = حصص اليوم العامة أو حصص الفصل (Class_Periods)، ثم قواعد الأيام بالترتيب: المدرسة كلها ثم الصف (الصف يغلب).
+ *  قاعدة ثابتة {kind:'fixed', day, n} — قاعدة تلقائية {kind:'auto', n, count}: أيامها من آخر توليد (auto[id])، وقبل التوليد لا تؤثر.
+ *  o = { days, periods, classPeriods: {id:n}, rules, auto: {ruleId:[days]}, classes: [{ID, Grade}] }
+ *  يرجع { max: أكبر عدد حصص في أي يوم، of: {classId: [حصص كل يوم]}, school: [حصص كل يوم للمدرسة] }
+ */
+function dayPlan_(o) {
+  const D = o.days, P = o.periods, rules = Array.isArray(o.rules) ? o.rules : [], auto = o.auto || {};
+  const ruleDays = r => r.kind === 'fixed' ? [r.day] : (auto[r.id] || []);
+  const apply = (arr, g) => {
+    [''].concat(g ? [g] : []).forEach(scope => rules.forEach(r => { if ((r.g || '') === scope) ruleDays(r).forEach(d => { if (d >= 0 && d < D) arr[d] = r.n; }); }));
+    return arr;
+  };
+  let max = P;
+  const of = {};
+  (o.classes || []).forEach(c => {
+    const cp = Math.floor(Number((o.classPeriods || {})[c.ID])), base = cp >= 1 && cp < P ? cp : P;
+    of[String(c.ID)] = apply(Array.from({ length: D }, () => base), String(c.Grade || ''));
+  });
+  const school = apply(Array.from({ length: D }, () => P), '');
+  rules.forEach(r => { if (r.n > max) max = r.n; });
+  return { max: Math.min(12, max), of, school };
+}
+/** قواعد الأيام المحفوظة (بعد التحقق) */
+function dayRules_() { const v = parseJson_(setting_('Day_Rules'), []); return Array.isArray(v) ? v : []; }
 /** حدود الجدول الحالية من الإعدادات (نفس منطق الواجهة) */
 function ttLimits_() {
   const periods = Math.max(1, Math.min(12, Math.floor(num_(setting_('Periods_Per_Day'))) || 7));
   const cp = parseJson_(setting_('Class_Periods'), {}), classPeriods = {};
   Object.keys(cp || {}).forEach(k => { const n = Math.floor(num_(cp[k])); if (n >= 1 && n < periods) classPeriods[k] = n; });
-  return { days: schoolDays_().length, periods, classPeriods };
+  const days = schoolDays_().length;
+  const plan = dayPlan_({ days, periods, classPeriods, rules: dayRules_(), auto: parseJson_(setting_('Day_Auto'), {}), classes: readSheet_('Classes') });
+  // limit(فصل، يوم) = عدد حصص الفصل في هذا اليوم
+  const limit = (cls, d) => (plan.of[cls] ? plan.of[cls][d] : periods);
+  return { days, periods: plan.max, basePeriods: periods, classPeriods, limit };
 }
 /**
  * مطابقة خانات الجدول مع خطة الحصص الحالية (مصدر الحقيقة = الخطة):
@@ -1147,7 +1186,7 @@ function ttLimits_() {
  *  - لا تسمح بخانتين لنفس الفصل في نفس الوقت، ولا بخانات أكثر من حصص البند (المثبتة والأقدم تبقى).
  */
 function syncTimetableRows_(rows) {
-  const { days, periods, classPeriods } = ttLimits_();
+  const { days, limit } = ttLimits_();
   const classes = {}; readSheet_('Classes').forEach(c => { classes[String(c.ID)] = 1; });
   const asg = {}, byCS = {};
   readSheet_('Assignments').forEach(a => {
@@ -1166,7 +1205,7 @@ function syncTimetableRows_(rows) {
     let a = asg[clean_(x.r.Assignment_ID)];
     if (!a && !clean_(x.r.Assignment_ID)) a = (byCS[cls + '|' + clean_(x.r.Subject_ID)] || [])[0];
     const slot = cls + '|' + x.d + '|' + x.p;
-    if (x.d < 0 || x.d >= days || x.p < 0 || x.p >= (classPeriods[cls] || periods) || !classes[cls] || !a || String(a.Class_ID) !== cls ||
+    if (x.d < 0 || x.d >= days || x.p < 0 || !classes[cls] || x.p >= limit(cls, x.d) || !a || String(a.Class_ID) !== cls ||
       seen[slot] || (used[a.ID] || 0) >= num_(a.Periods)) { dropped++; return; }
     seen[slot] = 1; used[a.ID] = (used[a.ID] || 0) + 1;
     if (clean_(x.r.Teacher_ID) !== clean_(a.Teacher_ID) || clean_(x.r.Subject_ID) !== clean_(a.Subject_ID) || clean_(x.r.Assignment_ID) !== clean_(a.ID)) remapped++;
@@ -1205,6 +1244,8 @@ function saveTimetable_(data) {
     if (seen[key]) throw new Error('يوجد أكثر من حصة لنفس الفصل في نفس الوقت');
     seen[key] = 1;
   });
+  // أيام القواعد التلقائية التي اختارها التوليد تُحفظ مع الجدول (قبل المطابقة لأنها تحدد نهاية كل يوم)
+  if (data.DayAuto !== undefined) saveSettings_({ values: { Day_Auto: data.DayAuto } });
   const res = syncTimetableRows_(rows);
   writeAll_('Timetable', res.rows);
   saveSetting_('Timetable_Saved_At', new Date().toISOString());
@@ -1891,6 +1932,42 @@ function saveSettings_(data) {
       });
       v = Object.keys(out).length ? JSON.stringify(out) : '';
     }
+    if (k === 'Day_Rules') {
+      // عدد حصص مختلف ليوم: [{id, g: الصف أو '' للمدرسة, kind: fixed|auto, day, n, count}]
+      const arr = Array.isArray(v) ? v : parseJson_(v, []), D = schoolDays_().length;
+      const grades = {}; readSheet_('Classes').forEach(c => { grades[clean_(c.Grade)] = 1; });
+      if (!Array.isArray(arr) || arr.length > 30) throw new Error('قواعد الأيام غير صحيحة');
+      const seen = {};
+      v = arr.map((r, i) => {
+        const g = clean_(r.g), kind = r.kind === 'auto' ? 'auto' : 'fixed', n = Math.floor(num_(r.n));
+        if (g && !grades[g]) throw new Error('قواعد الأيام: الصف «' + g + '» غير موجود');
+        if (!(n >= 1 && n <= 12)) throw new Error('قواعد الأيام: عدد الحصص من 1 إلى 12');
+        const out = { id: clean_(r.id).slice(0, 20) || ('R' + i), g, kind, n };
+        if (kind === 'fixed') {
+          out.day = Math.floor(num_(r.day));
+          if (!(out.day >= 0 && out.day < D)) throw new Error('قواعد الأيام: اختر اليوم');
+          if (seen[g + '|' + out.day]) throw new Error('قواعد الأيام: نفس اليوم مكرر' + (g ? ' لـ ' + g : ' للمدرسة'));
+          seen[g + '|' + out.day] = 1;
+        } else {
+          out.count = Math.floor(num_(r.count)) || 1;
+          if (!(out.count >= 1 && out.count < D)) throw new Error('قواعد الأيام: عدد الأيام التلقائية من 1 إلى ' + (D - 1));
+        }
+        return out;
+      });
+      if (new Set(v.map(r => r.id)).size !== v.length) throw new Error('قواعد الأيام غير صحيحة');
+      v = v.length ? JSON.stringify(v) : '';
+    }
+    if (k === 'Day_Auto') {
+      // أيام القواعد التلقائية من آخر توليد: {ruleId: [أيام]}
+      const m = typeof v === 'object' && v ? v : parseJson_(v, {}), D = schoolDays_().length, ids = {}, out = {};
+      dayRules_().forEach(r => { if (r.kind === 'auto') ids[r.id] = r.count; });
+      Object.keys(m || {}).forEach(id => {
+        if (!ids[id]) return;
+        const days = (Array.isArray(m[id]) ? m[id] : []).map(x => Math.floor(num_(x))).filter((d, i, a) => d >= 0 && d < D && a.indexOf(d) === i);
+        if (days.length) out[id] = days.slice(0, ids[id]);
+      });
+      v = Object.keys(out).length ? JSON.stringify(out) : '';
+    }
     if (k === 'Custom_Home') v = v === true || v === '1' || v === 1 ? '1' : '';
     if (k === 'Periods_Per_Day') {
       const n = Math.floor(num_(v));
@@ -2324,7 +2401,7 @@ function loadDemoData_() {
   return { success: true };
 }
 
-const api = { PAGES, LEVEL_NAMES, ROLE_PERMS, cleanPerms: cleanPerms_, can: can_, userPerms: userPerms_, permSheets: permSheets_, IMPORT_PAGE: IMPORT_PAGE_, CTL_SESSIONS: CTL_SESSIONS_, EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_, gradeName: gradeName_, gradeNo: gradeNo_, nidInfo: nidInfo_ };
+const api = { dayPlan: dayPlan_, PAGES, LEVEL_NAMES, ROLE_PERMS, cleanPerms: cleanPerms_, can: can_, userPerms: userPerms_, permSheets: permSheets_, IMPORT_PAGE: IMPORT_PAGE_, CTL_SESSIONS: CTL_SESSIONS_, EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_, gradeName: gradeName_, gradeNo: gradeNo_, nidInfo: nidInfo_ };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else root.SchoolEngine = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -176,5 +176,52 @@ assert(S.generate(bad).errors.some(e => e.type === 'classOverload'));
   assert.strictEqual(late, 0, 'shared star teachers: every star lesson at the start of the day with no empty period before it');
   console.log(`OK  priority max effort (shared star teachers): lateDays=0, rebuilds=${res.stats.rebuilds}, classGaps=${res.stats.classGaps}, repeats=${res.stats.repeats}, ${res.stats.ms}ms`);
 }
+// عدد حصص مختلف ليوم معيّن: الخميس (اليوم 4) 5 حصص لكل الفصول، ويوم 8 حصص لفصل واحد
+{
+  const inp = school(6, 5, 8);
+  inp.classes.forEach(c => { c.periods = 7; c.dayPeriods = [7, 7, 7, 7, 5]; });
+  inp.classes[0].dayPeriods = [8, 7, 7, 7, 5];
+  inp.timeLimitMs = 3000;
+  const res = S.generate(inp);
+  check(inp, res);
+  const lim = (c, d) => inp.classes.find(x => x.id === c).dayPeriods[d];
+  assert(res.placements.every(p => p.period < lim(p.classId, p.day)), 'no lesson after the day end');
+  assert.strictEqual(res.unplaced.length, 0, 'fixed short day: all placed');
+  assert(res.placements.some(p => p.classId === 'C0' && p.day === 0 && p.period === 7) || res.stats.placed === res.stats.total, 'long day usable');
+  console.log(`OK  fixed day periods: Thu=5 (C0 Sun=8), placed ${res.stats.placed}/${res.stats.total}, ${res.stats.ms}ms`);
+}
+// يوم تلقائي: يوم واحد 4 حصص للمدرسة كلها، والمعلم ma-T0 غير متاح يوم الاثنين كله ← الأفضل أن يكون الاثنين هو اليوم القصير
+{
+  const inp = school(6, 5, 7);
+  const t = inp.teachers.find(x => x.id === 'ma-T0');
+  t.unavailable = [0, 1, 2, 3, 4, 5, 6].map(p => '1-' + p);
+  inp.autoDays = [{ classIds: [], periods: 4, count: 1 }];
+  inp.timeLimitMs = 5000;
+  const res = S.generate(inp);
+  check(inp, res);
+  assert(Array.isArray(res.chosenDays) && res.chosenDays.length === 1 && res.chosenDays[0].days.length === 1, JSON.stringify(res.chosenDays));
+  const d = res.chosenDays[0].days[0];
+  assert(res.placements.every(p => p.day !== d || p.period < 4), 'chosen short day respected');
+  assert.strictEqual(res.unplaced.length, 0, 'auto day: all placed');
+  console.log(`OK  auto short day: chose day ${d} of ${res.stats.candidates} candidates, classGaps=${res.stats.classGaps}, ${res.stats.ms}ms`);
+}
+// نطاق الحصص: الرياضيات من الحصة 1 للحصة 3 (0..2) قدر الإمكان
+{
+  const inp = school(6, 5, 7);
+  inp.assignments.forEach(a => { if (a.subjectId === 'ma') a.range = [0, 2]; });
+  inp.timeLimitMs = 3000;
+  const res = S.generate(inp);
+  check(inp, res);
+  const ma = res.placements.filter(p => p.subjectId === 'ma'), out = ma.filter(p => p.period > 2).length;
+  assert.strictEqual(res.unplaced.length, 0, 'range: all placed');
+  assert.strictEqual(res.stats.rangeOut, out, 'stat = lessons outside the range');
+  // الحد الأدنى الممكن: معلم الرياضيات له 3 خانات داخل النطاق في اليوم فقط (15 في الأسبوع)
+  const load = {}; ma.forEach(p => { load[p.teacherId] = (load[p.teacherId] || 0) + 1; });
+  const minOut = Object.values(load).reduce((n, l) => n + Math.max(0, l - 3 * inp.days), 0);
+  assert(out <= minOut + 1, 'range respected as much as possible: ' + out + ' (min ' + minOut + ')');
+  const base = S.generate(Object.assign(school(6, 5, 7), { timeLimitMs: 3000 }));
+  const baseOut = base.placements.filter(p => p.subjectId === 'ma' && p.period > 2).length;
+  console.log(`OK  subject period range: math outside 1-3 = ${out}/${ma.length} (without range: ${baseOut}), classGaps=${res.stats.classGaps}`);
+}
 console.log(failed ? `${failed} failed` : 'all scheduler tests passed');
 process.exit(failed ? 1 : 0);

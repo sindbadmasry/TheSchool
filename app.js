@@ -19,7 +19,9 @@ const SYNC_MODE_KEY = 'school_sync_mode';
 const SUBJECT_COLORS = ['#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', '#14b8a6', '#06b6d4', '#3b82f6', '#6366f1', '#8b5cf6', '#ec4899', '#64748b'];
 const ROLE_NAMES = { admin: 'مدير', staff: 'موظف', teacher: 'معلم' };
 /** إعدادات لها نسخة في الوضع المخصص (KEY_X) */
-const MODE_KEYS = { Periods_Per_Day: 1, Class_Periods: 1, Default_Quota: 1 };
+/** ذاكرة خطة الحصص اليومية (خارج Alpine حتى لا تُطلق إعادة رسم) */
+const DP_CACHE_ = { key: null, cls: null, v: null };
+const MODE_KEYS = { Periods_Per_Day: 1, Class_Periods: 1, Default_Quota: 1, Day_Rules: 1, Day_Auto: 1 };
 const PLAN_MODE_KEY = 'school_plan_mode';
 /** عمليات تعمل على الوضع المعروض (المخصص أو الافتراضي) */
 const MODE_ACTIONS = { savePlanGrid: 1, saveAssignment: 1, deleteAssignment: 1, enforceQuota: 1, applyPlanFix: 1, applyPlanTemplate: 1, saveTimetable: 1, saveTeacher: 1, importTeachers: 1 };
@@ -311,7 +313,7 @@ function schoolApp() {
     planMode: 'default',
     cpEdit: { show: false, custom: false, values: {}, periods: 7, quota: '', grade: '' },
     clsModal: { show: false }, clsForm: {},
-    subModal: { show: false }, subForm: {},
+    subModal: { show: false }, subForm: {}, ttDayAuto: null, drEdit: { show: false, custom: false, rules: [] },
     tchModal: { show: false }, tchForm: { Unavailable: [] },
     userForm: { username: '', password: '', role: 'staff', teacherId: '', perms: Object.assign({}, SchoolEngine.ROLE_PERMS.staff) },
     permEdit: { username: '', role: '', perms: {} },
@@ -877,11 +879,54 @@ function schoolApp() {
     get periodsPerDay() { return this.periodsOf(); },
     /** الوضع الافتراضي دائماً (لوحة الآن والاحتياط = الجدول الفعلي) */
     get basePeriods() { return this.periodsOf(false); },
-    get basePeriodList() { return Array.from({ length: this.basePeriods }, (_, i) => i); },
+    get basePeriodList() { return Array.from({ length: this.maxOf(false) }, (_, i) => i); },
+    /** أكبر عدد حصص في يوم لوضع معين (مع أيام الحصص المختلفة) */
+    maxOf(custom) { return Math.min(12, Math.max(this.periodsOf(custom), ...this.dayRulesOf(custom).map(r => r.n))); },
     /** عدد حصص كل فصل في اليوم (لو أقل من العام) في الوضع الحالي */
     get classPeriodsMap() { return parseJson(this.modeSetting('Class_Periods', ''), {}) || {}; },
     classPeriods(cid) { const n = parseInt(this.classPeriodsMap[cid], 10); return n >= 1 && n < this.periodsPerDay ? n : this.periodsPerDay; },
-    classSlots(cid) { return this.days.length * this.classPeriods(cid); },
+    /** قواعد الأيام (يوم بعدد حصص مختلف — ثابت أو يختاره التوليد) للوضع الحالي */
+    dayRulesOf(custom) { const v = parseJson(this.modeSetting('Day_Rules', '', custom), []); return Array.isArray(v) ? v : []; },
+    get dayRules() { return this.dayRulesOf(); },
+    /** أيام القواعد التلقائية: من آخر توليد غير محفوظ وإلا المحفوظة */
+    get dayAuto() { return this.ttDayAuto || parseJson(this.modeSetting('Day_Auto', ''), {}) || {}; },
+    /** خطة الحصص لكل فصل في كل يوم (نفس دالة المحرك) */
+    get dayPlan() {
+      const key = [this.days.length, this.periodsPerDay, this.modeSetting('Class_Periods', ''), this.modeSetting('Day_Rules', ''), JSON.stringify(this.dayAuto)].join('§');
+      const cls = rawOf_(this.data.Classes);
+      if (DP_CACHE_.key === key && DP_CACHE_.cls === cls) return DP_CACHE_.v;
+      DP_CACHE_.key = key; DP_CACHE_.cls = cls;
+      return (DP_CACHE_.v = SchoolEngine.dayPlan({ days: this.days.length, periods: this.periodsPerDay, classPeriods: this.classPeriodsMap, rules: this.dayRules, auto: this.dayAuto, classes: this.data.Classes }));
+    },
+    /** عدد حصص الفصل في يوم معين */
+    classDayP(cid, d) { const a = this.dayPlan.of[cid]; return a ? a[d] : this.periodsPerDay; },
+    /** أكبر عدد حصص في أي يوم (عرض أعمدة الجدول) */
+    get maxPeriods() { return this.dayPlan.max; },
+    classSlots(cid) { let n = 0; for (let d = 0; d < this.days.length; d++) n += this.classDayP(cid, d); return n; },
+    ruleText(r) {
+      const n = r.n + ' حصص', who = r.g ? ' — ' + r.g : ' — المدرسة كلها';
+      if (r.kind === 'fixed') return (this.days[r.day] || '؟') + ': ' + n + who;
+      const ch = (this.dayAuto[r.id] || []).map(d => this.days[d]).filter(Boolean);
+      return (r.count === 1 ? 'يوم يختاره' : r.count + ' أيام يختارها') + ' التوليد: ' + n + who + (ch.length ? ' (حالياً: ' + ch.join('، ') + ')' : ' (لم يُختر بعد)');
+    },
+    /** نافذة قواعد الأيام */
+    openDayRules() {
+      this.drEdit = { show: true, custom: this.custom, rules: this.dayRules.map(r => Object.assign({}, r)) };
+    },
+    drAdd(kind) {
+      const used = new Set(this.drEdit.rules.map(r => r.id));
+      let i = 1; while (used.has('R' + i)) i++;
+      this.drEdit.rules.push(kind === 'auto' ? { id: 'R' + i, g: '', kind, n: Math.max(1, this.periodsPerDay - 1), count: 1 } : { id: 'R' + i, g: '', kind, day: this.days.length - 1, n: Math.max(1, this.periodsPerDay - 1) });
+    },
+    async saveDayRules() {
+      const e = this.drEdit, rules = e.rules.map(r => Object.assign({}, r, { n: Math.floor(this.num(r.n)), day: r.kind === 'fixed' ? Math.floor(this.num(r.day)) : undefined, count: r.kind === 'auto' ? Math.floor(this.num(r.count)) : undefined }));
+      const data = { values: { Day_Rules: rules } };
+      if (e.custom) data._mode = 'custom';
+      const go = async () => { if (await this.run('saveSettings', data, 'تم حفظ أيام الحصص المختلفة')) { this.drEdit.show = false; this.ttDayAuto = null; } };
+      const before = this.dayRulesOf(e.custom), shrink = rules.some(r => r.n < this.periodsOf(e.custom)) && JSON.stringify(before) !== JSON.stringify(rules);
+      if (shrink && (e.custom ? this.data.Timetable_X : this.data.Timetable).length) this.confirmAction('يوم بحصص أقل يحذف من الجدول المحفوظ الحصص التي صارت خارج اليوم. متابعة؟', go);
+      else go();
+    },
     /** الرئيسية: جدول المعلم من الوضع المخصص لو اختار المدير ذلك */
     /** خانة الجدول الفعلي (الافتراضي) لفصل */
     baseCell(cid, d, p) {
@@ -902,7 +947,7 @@ function schoolApp() {
         return o;
       });
     },
-    get periodList() { return Array.from({ length: this.periodsPerDay }, (_, i) => i); },
+    get periodList() { return Array.from({ length: this.maxPeriods }, (_, i) => i); },
     get periodTimes() { return String(this.setting('Period_Times', '')).split(/[,،]/).map(s => s.trim()); },
     periodLabel(p) { return 'الحصة ' + (p + 1); },
     get absenceAlert() { return Math.max(1, parseInt(this.setting('Absence_Alert', '5'), 10) || 5); },
@@ -972,7 +1017,7 @@ function schoolApp() {
     },
     teacherLoad(id) { return this.loads_().t[String(id)] || 0; },
     classLoad(id) { return this.loads_().c[String(id)] || 0; },
-    get totalSlots() { return this.days.length * this.periodsPerDay; },
+    get totalSlots() { return this.dayPlan.school.reduce((a, b) => a + b, 0); },
 
     /* ================= الرئيسية ================= */
     get todayAtt() {
@@ -1027,7 +1072,7 @@ function schoolApp() {
       const sd = this.schoolDay;
       if (!sd || !this.classes.length || !this.data.Timetable.length) return null;
       const cur = sd.isToday ? this.currentPeriod : null;
-      const n = this.basePeriods;
+      const n = this.maxOf(false);
       const autoP = cur === null || cur < 0 ? 0 : Math.min(cur, n - 1);
       const d = this.nowSel.d === null ? sd.d : this.nowSel.d;
       const p = this.nowSel.p === null ? autoP : this.nowSel.p;
@@ -1044,8 +1089,8 @@ function schoolApp() {
     moveNow(step) {
       const b = this.nowBoard; if (!b) return;
       let d = b.d, p = b.p + step;
-      if (p < 0) { if (d === 0) return; d--; p = this.basePeriods - 1; }
-      if (p >= this.basePeriods) { if (d >= this.days.length - 1) return; d++; p = 0; }
+      if (p < 0) { if (d === 0) return; d--; p = this.maxOf(false) - 1; }
+      if (p >= this.maxOf(false)) { if (d >= this.days.length - 1) return; d++; p = 0; }
       this.nowSel = { d, p };
     },
     /** جدول المعلم المسجل: اليوم، أو أقرب يوم دراسة قادم لو اليوم إجازة */
@@ -1058,7 +1103,7 @@ function schoolApp() {
       if (!sd) return null;
       const now = new Date(this.clock), d = sd.d, label = sd.label, isToday = sd.isToday;
       const mins = now.getHours() * 60 + now.getMinutes(), st = this.periodStarts;
-      const hp = this.periodsOf(this.homeCustom), idx = this.homeIdx;
+      const hp = this.maxOf(this.homeCustom), idx = this.homeIdx;
       const rows = Array.from({ length: hp }, (_, p) => p).map(p => ({ p, e: (idx[tid + '|' + d + '|' + p] || [])[0], time: this.periodTimes[p] || '', state: '' }));
       let lastP = -1;
       rows.forEach(r => { if (r.e) lastP = r.p; });
@@ -1232,12 +1277,12 @@ function schoolApp() {
         if (a && !this.isVacant(a) && String(a.Class_ID) === e.classId) { e.teacherId = String(a.Teacher_ID); e.subjectId = String(a.Subject_ID); }
         return e;
       });
-      this.ttDirty = false; this.swapFrom = null;
+      this.ttDirty = false; this.swapFrom = null; this.ttDayAuto = null;
       this.reindexTT();
     },
     /** فهرسة الجدول + فحص كل خانة: تعارضات المعلم/الفصل، عدم التواجد، الحدود اليومية، وتطابقها مع الخطة */
     reindexTT() {
-      const c = {}, t = {}, iss = new WeakMap(), D = this.days.length, P = this.periodsPerDay;
+      const c = {}, t = {}, iss = new WeakMap(), D = this.days.length;
       const add = (e, code) => { const r = rawOf_(e), l = iss.get(r); if (!l) iss.set(r, [code]); else if (l.indexOf(code) < 0) l.push(code); };
       const used = {}, dayA = {}, dayT = {};
       // المثبتة ثم الأقدم أولاً (نفس ترتيب المحرك عند الحفظ): الزيادة والتكرار يُحسبان على الأحدث
@@ -1247,7 +1292,7 @@ function schoolApp() {
         if (c[kc]) add(e, 'class'); else c[kc] = e;
         const kt = e.teacherId + '|' + e.day + '|' + e.period;
         (t[kt] = t[kt] || []).push(e);
-        if (e.day < 0 || e.day >= D || e.period < 0 || e.period >= Math.min(P, this.classPeriods(e.classId))) add(e, 'range');
+        if (e.day < 0 || e.day >= D || e.period < 0 || e.period >= this.classDayP(e.classId, e.day)) add(e, 'range');
         const a = this.byId_(this.planA, e.assignmentId);
         if (!a || String(a.Class_ID) !== e.classId) add(e, 'orphan');
         else if (this.isVacant(a)) add(e, 'vacant');
@@ -1323,7 +1368,7 @@ function schoolApp() {
       return m[String(tid)] || 0;
     },
     clickCell(classId, d, p) {
-      if (!this.can('timetable', 'e') || p >= this.classPeriods(classId)) return;
+      if (!this.can('timetable', 'e') || p >= this.classDayP(classId, d)) return;
       if (this.swapFrom) {
         const a = this.swapFrom; this.swapFrom = null;
         if (a.classId !== classId) return this.notify('التبديل يكون داخل نفس الفصل فقط', 'error');
@@ -1463,15 +1508,23 @@ function schoolApp() {
       setTimeout(async () => {
         try {
           const D = this.days.length, P = this.periodsPerDay;
+          // القواعد الثابتة تدخل في حصص كل يوم؛ القواعد التلقائية يختار التوليد أيامها (الصف يغلب المدرسة)
+          // «إكمال الناقص» يحافظ على الأيام المختارة سابقاً (لا يعيد اختيارها)
+          const keepDays = fill && this.dayRules.every(r => r.kind === 'fixed' || (this.dayAuto[r.id] || []).length);
+          const fixedPlan = keepDays ? this.dayPlan : SchoolEngine.dayPlan({ days: D, periods: P, classPeriods: this.classPeriodsMap, rules: this.dayRules.filter(r => r.kind === 'fixed'), auto: {}, classes: this.data.Classes });
+          const autoRules = keepDays ? [] : this.dayRules.filter(r => r.kind === 'auto');
+          const range = sid => { const m = /^(\d+)-(\d+)$/.exec(String((this.byId_(this.data.Subjects, sid) || {}).Period_Range || '')); return m ? [+m[1] - 1, +m[2] - 1] : null; };
           // «إكمال الناقص»: كل الخانات الحالية تبقى مكانها ويُوزَّع الناقص فقط في الخانات الفارغة
           const keep = fill ? this.tt : (this.genModal.keepLocked ? this.tt.filter(e => e.locked) : []);
           const wasLocked = new Set(this.tt.filter(e => e.locked).map(e => e.classId + '|' + e.day + '|' + e.period));
           const input = {
-            days: D, periods: P,
-            classes: this.data.Classes.map(c => ({ id: String(c.ID), name: c.Name, periods: this.classPeriods(c.ID) })),
+            days: D, periods: Math.max(P, ...this.dayRules.map(r => r.n)),
+            classes: this.data.Classes.map(c => ({ id: String(c.ID), name: c.Name, periods: this.classPeriods(c.ID), dayPeriods: fixedPlan.of[String(c.ID)] })),
+            // قاعدة الصف بعد قاعدة المدرسة فتغلبها
+            autoDays: autoRules.slice().sort((a, b) => (a.g ? 1 : 0) - (b.g ? 1 : 0)).map(r => ({ id: r.id, periods: r.n, count: r.count, classIds: r.g ? this.data.Classes.filter(c => String(c.Grade || '') === r.g).map(c => String(c.ID)) : [] })),
             teachers: this.data.Teachers.map(t => ({ id: String(t.ID), name: t.Name, maxPerDay: this.num(t.Max_Per_Day), unavailable: t._unav || [] })),
             // حصص «يحتاج مدرس» لا تدخل التوزيع: تبقى خاناتها فارغة
-            assignments: this.planA.filter(a => !this.isVacant(a)).map(a => ({ id: String(a.ID), classId: String(a.Class_ID), teacherId: String(a.Teacher_ID), subjectId: String(a.Subject_ID), periods: this.num(a.Periods), maxPerDay: this.num(a.Max_Per_Day), label: this.subjectName(a.Subject_ID), priority: this.isPriority(a.Subject_ID) })),
+            assignments: this.planA.filter(a => !this.isVacant(a)).map(a => ({ id: String(a.ID), classId: String(a.Class_ID), teacherId: String(a.Teacher_ID), subjectId: String(a.Subject_ID), periods: this.num(a.Periods), maxPerDay: this.num(a.Max_Per_Day), label: this.subjectName(a.Subject_ID), priority: this.isPriority(a.Subject_ID), range: range(a.Subject_ID) })),
             locked: keep.filter(e => !this.cellIssues(e).some(k => TT_FIX_[k])).map(e => ({ classId: e.classId, day: e.day, period: e.period, assignmentId: e.assignmentId })),
             priorityFirst: this.priorityActive,
             seed: Math.floor(Math.random() * 1e9),
@@ -1479,6 +1532,12 @@ function schoolApp() {
             timeLimitMs: this.priorityActive ? (this.genModal.thorough ? 25000 : 8000) : (this.genModal.thorough ? 15000 : 4000)
           };
           const res = await this.runScheduler_(JSON.parse(JSON.stringify(input)));
+          if (input.autoDays.length) {
+            // أيام القواعد التلقائية التي اختارها التوليد (تُحفظ مع الجدول)
+            const ch = {}; (res.chosenDays || []).forEach(x => { const r = input.autoDays[x.index]; if (r) ch[r.id] = x.days; });
+            this.ttDayAuto = ch;
+            res.dayText = input.autoDays.map(r => this.ruleText(Object.assign({}, autoRules.find(a => a.id === r.id))));
+          }
           this.tt = res.placements.map(p => ({ classId: p.classId, day: p.day, period: p.period, subjectId: p.subjectId, teacherId: p.teacherId, assignmentId: p.assignmentId, locked: p.locked && wasLocked.has(p.classId + '|' + p.day + '|' + p.period) }));
           this.ttDirty = true; this.swapFrom = null; this.reindexTT();
           res.lockedDropped = (res.warnings || []).filter(w => w.type === 'lockedDropped').length;
@@ -1503,8 +1562,11 @@ function schoolApp() {
       const rows = this.tt.map(e => ({ Class_ID: e.classId, Day: e.day, Period: e.period, Subject_ID: e.subjectId, Teacher_ID: e.teacherId, Assignment_ID: e.assignmentId, Locked: e.locked }));
       const bad = this.ttConflicts;
       this.ttDirty = false;
-      const res = await this.run('saveTimetable', { rows }, bad ? 'تم حفظ الجدول — يوجد ' + bad + ' تعارض (باللون الأحمر)' : 'تم حفظ الجدول');
+      const data = { rows };
+      if (this.ttDayAuto) data.DayAuto = this.ttDayAuto;
+      const res = await this.run('saveTimetable', data, bad ? 'تم حفظ الجدول — يوجد ' + bad + ' تعارض (باللون الأحمر)' : 'تم حفظ الجدول');
       if (!res) this.ttDirty = true;
+      else this.ttDayAuto = null;
     },
     openAsgModal(a) {
       this.asgForm = a ? Object.assign({}, a) : { Class_ID: this.asgClass, Subject_ID: '', Teacher_ID: '', Periods: 2, Max_Per_Day: 0, Notes: '' };
@@ -1724,8 +1786,20 @@ function schoolApp() {
     openClassModal(c) { this.clsForm = c ? Object.assign({}, c) : { Name: '', Grade: '', Section: '', Room: '', Homeroom_Teacher_ID: '', Notes: '', Gender_Mode: '' }; this.clsModal.show = true; },
     async saveClass() { if (await this.run('saveClass', this.clsForm, 'تم الحفظ')) this.clsModal.show = false; },
     deleteClass(c) { this.confirmAction('حذف الفصل "' + c.Name + '"؟', () => this.run('deleteClass', { id: c.ID }, 'تم الحذف')); },
-    openSubjectModal(s) { this.subForm = s ? Object.assign({}, s) : { Name: '', Color: SUBJECT_COLORS[this.data.Subjects.length % SUBJECT_COLORS.length], Notes: '' }; this.subModal.show = true; },
-    async saveSubject() { if (await this.run('saveSubject', this.subForm, 'تم الحفظ')) this.subModal.show = false; },
+    openSubjectModal(s) {
+      this.subForm = s ? Object.assign({}, s) : { Name: '', Color: SUBJECT_COLORS[this.data.Subjects.length % SUBJECT_COLORS.length], Notes: '' };
+      const m = /^(\d+)-(\d+)$/.exec(String(this.subForm.Period_Range || ''));
+      this.subForm._from = m ? m[1] : ''; this.subForm._to = m ? m[2] : '';
+      this.subModal.show = true;
+    },
+    async saveSubject() {
+      const f = this.subForm, a = String(f._from || '').trim(), b = String(f._to || '').trim();
+      if (!a !== !b) return this.notify('نطاق الحصص: اكتب «من حصة» و«إلى حصة» أو اتركهما فارغين', 'error');
+      const data = Object.assign({}, f, { Period_Range: a ? a + '-' + b : '' });
+      delete data._from; delete data._to;
+      if (await this.run('saveSubject', data, 'تم الحفظ')) this.subModal.show = false;
+    },
+    rangeText(s) { const m = /^(\d+)-(\d+)$/.exec(String((s && s.Period_Range) || '')); return m ? 'الحصص ' + m[1] + '–' + m[2] : ''; },
     deleteSubject(s) { this.confirmAction('حذف المادة "' + s.Name + '"؟', () => this.run('deleteSubject', { id: s.ID }, 'تم الحذف')); },
     /** المعلمون في الإدارة بعد البحث (الاسم، التخصص، الهاتف، المواد والفصول التي يدرّسها) وفلتر المادة */
     get filteredTeachers() {
