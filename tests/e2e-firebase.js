@@ -2124,14 +2124,33 @@ function del(url) {
 
   await step('رصد الكنترول كالجدول: Enter و↓↑ بين الطلاب، حفظ تلقائي «اتحفظ ✓»، وجدول كل المواد بالأسهم', async () => {
     // صف وامتحان لهما مواد وطلاب وغير معتمدين
-    const pick = await D(() => {
+    const findOpen = () => D(() => {
       const a = document.body._x_dataStack[0];
       for (const ss of ['mid', 'final', 'second']) for (const g of a.grades) {
         const R = a.ctlResultOf(g, ss);
-        if (R.subs.length && R.rows.length > 2 && !R.cfg.locked) return { ss, g };
+        if (R.subs.length >= 2 && R.rows.length > 2 && !R.cfg.locked) return { ss, g };
       }
       return null;
     });
+    let pick = await findOpen();
+    if (!pick) {
+      // خطوات سابقة (حذف البيانات / الترحيل) قد تترك الكنترول بلا مواد مفتوحة: نجهّز مواد صف فيه طلاب
+      const ready = await D(() => {
+        const a = document.body._x_dataStack[0];
+        for (const g of a.grades) {
+          if (a.ctlGradeStudents(g).length <= 2) continue;
+          const ss = ['mid', 'final'].find(x => !a.ctlCfgOf(g, x).locked);
+          if (ss) { a.ctlSetSession(ss); a.ctlSetGrade(g); a.openCtl('setup'); return { g, ss, subs: a.subjects.length }; }
+        }
+        return null;
+      });
+      assert(ready && ready.subs >= 2, 'no grade for control entry: ' + JSON.stringify(ready));
+      await page.waitForSelector('#ctlSetupSave', { state: 'visible' });
+      await D(() => { const a = document.body._x_dataStack[0]; a.ctlSetup.list.forEach((x, i) => { x.on = i < 3; x.max = 50; x.pass = 25; x.total = true; }); });
+      await page.click('#ctlSetupSave');
+      await idle(); await sent();
+      pick = await findOpen();
+    }
     assert(pick, 'no open control entry');
     await D(p => { const a = document.body._x_dataStack[0]; a.ctlSetSession(p.ss); a.ctlSetGrade(p.g); a.openCtl('entry'); a.setCtlAuto(true); a.setCtlGrid(false); a.ctl.cls = ''; a.ctl.q = ''; }, pick);
     await page.waitForSelector('#ctlEntryList input[data-gr="2"]', { state: 'visible' });
