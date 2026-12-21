@@ -1319,6 +1319,8 @@ function schoolTools() {
     },
     /** القاعدة فعالة: مفعلة وعليها مادة واحدة على الأقل */
     get priorityActive() { return this.priorityOn && this.prioritySubs.length > 0; },
+    /** الجدول الحالي (المولَّد الآن أو المحفوظ) وُلِّد بخيار «كسر النجمة لتوازن الأيام» */
+    get starBalanceOn() { return this.ttStarBalance !== null && this.ttStarBalance !== undefined ? !!this.ttStarBalance : this.modeSetting('Priority_Balance', '') === '1'; },
     isPriority(id) { return this.prioritySubs.indexOf(String(id)) >= 0; },
     /** معلمو مواد النجمة لأكثر من فصل (لا يكون المعلم في فصلين في نفس الحصة — سبب شائع لبدء يوم فصل بحصة فارغة) */
     get priorityTeachers() {
@@ -1330,8 +1332,17 @@ function schoolTools() {
     get genPrio() {
       const r = this.genModal.result;
       if (!r || !r.stats || r.stats.priorityLate === undefined || !this.priorityActive) return null;
-      const late = r.stats.priorityLate || 0, days = r.stats.priorityLateStart || 0, un = (r.unplaced || []).reduce((n, x) => n + x.count, 0);
-      return { late, days, un, ok: !late && !days && !un, partial: !late && (days > 0 || un > 0) };
+      // broken: نجمات كُسرت عمداً بخيار «كسر النجمة لتوازن الأيام» (وليست مخالفة حصص مثبتة)
+      const broken = r.stats.priorityBalance ? (r.stats.priorityBrokenNew !== undefined ? r.stats.priorityBrokenNew : r.stats.priorityBroken || 0) : 0;
+      const late = broken ? 0 : (r.stats.priorityLate || 0), days = r.stats.priorityLateStart || 0, un = (r.unplaced || []).reduce((n, x) => n + x.count, 0);
+      return { late, days, un, broken, strict: r.stats.strictImbalance, ok: !late && !broken && !days && !un, partial: !late && !broken && (days > 0 || un > 0) };
+    },
+    /** نتيجة خيار «كسر النجمة لتوازن الأيام» في نافذة التوليد ('' لو الخيار غير مستخدم) */
+    get genStarBalText() {
+      const r = this.genModal.result, p = this.genPrio;
+      if (!r || !r.starBalance || !p) return '';
+      if (p.broken) return '★ كُسرت قاعدة النجمة في ' + p.broken + ' حصة فقط لتقليل فرق الحصص بين الأيام من ' + p.strict + ' إلى ' + r.stats.dayImbalance + ' (تظهر بالبرتقالي في الجدول).';
+      return r.stats.dayImbalance ? '★ لم تُكسر قاعدة النجمة: كسرها لم يكن سيقلل فرق الأيام.' : '★ الأيام متوازنة دون الحاجة لكسر قاعدة النجمة ✓';
     },
     async setPriorityOn(on) {
       if (!!on === this.priorityOn) return;

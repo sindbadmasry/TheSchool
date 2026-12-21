@@ -820,7 +820,9 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   assert.strictEqual(JSON.stringify(db.Assignments), snapA, 'default plan untouched');
   // الجدول المخصص: حصة بعد حد الفصل (6) تُحذف عند المطابقة، والحصة 8 مسموحة لفصل آخر
   const other = A2.Class_ID, a1 = A1, a2 = A2;
-  ok(X('saveTimetable', { rows: [{ Class_ID: C1, Day: 0, Period: 6, Assignment_ID: a1.ID }, { Class_ID: other, Day: 0, Period: 7, Assignment_ID: a2.ID }] }));
+  ok(X('saveTimetable', { rows: [{ Class_ID: C1, Day: 0, Period: 6, Assignment_ID: a1.ID }, { Class_ID: other, Day: 0, Period: 7, Assignment_ID: a2.ID }], PriorityBalance: '1' }));
+  assert.strictEqual(db.Settings.find(r => r.Key === 'Priority_Balance_X').Value, '1', 'star-balance flag saved with the custom timetable');
+  assert(!(db.Settings.find(r => r.Key === 'Priority_Balance') || {}).Value, 'default flag untouched');
   assert(!db.Timetable_X.some(r => r.Class_ID === C1 && Number(r.Period) >= 6), 'class limit');
   assert(db.Timetable_X.some(r => r.Class_ID === other && Number(r.Period) === 7), 'custom 8th period');
   assert.strictEqual(JSON.stringify(db.Timetable || []), snapT, 'default timetable untouched');
@@ -946,7 +948,17 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   ok(A('saveTimetable', { rows: [r9(0), r9(1)], DayAuto: { U: [1, 2], zz: [0] } }));
   assert.strictEqual(set('Day_Auto'), JSON.stringify({ U: [1] }));
   assert.deepStrictEqual(db.Timetable.map(r => +r.Day), [1]);
+  // خيار «كسر النجمة لتوازن الأيام» يُحفظ مع الجدول (مخالفاته تنبيه لا تعارض)، وقيمته فارغة أو 1 فقط
+  ok(A('saveTimetable', { rows: [], PriorityBalance: '1' }));
+  assert.strictEqual(set('Priority_Balance'), '1');
+  ok(A('saveTimetable', { rows: [], PriorityBalance: 'x' }));
+  assert.strictEqual(set('Priority_Balance'), '');
+  ok(A('saveTimetable', { rows: [], PriorityBalance: true }));
+  assert.strictEqual(set('Priority_Balance'), '1');
   ok(A('saveTimetable', { rows: [] }));
+  assert.strictEqual(set('Priority_Balance'), '1', 'unchanged when not sent');
+  ok(A('saveTimetable', { rows: [], PriorityBalance: '' }));
+  assert.strictEqual(set('Priority_Balance'), '');
   ok(A('saveSettings', { values: { Day_Rules: [], Day_Auto: '' } }));
   assert.strictEqual(set('Day_Rules'), '');
   // نطاق الحصص في المادة

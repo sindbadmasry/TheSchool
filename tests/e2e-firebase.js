@@ -1794,6 +1794,51 @@ function del(url) {
       return { okBefore, swapMsg, stayed, block, block2 };
     }, subs);
     assert(man.okBefore === 0 && /قاعدة الأولوية/.test(man.swapMsg) && man.stayed && /قاعدة الأولوية.*لا توضع بعد/.test(man.block) && /قاعدة الأولوية.*لا توضع قبل/.test(man.block2), JSON.stringify(man));
+    // خيار «كسر النجمة لتوازن الأيام»: يظهر مع القاعدة، نتيجته في نافذة التوليد، ويُحفظ مع الجدول
+    await page.click('button:has-text("توليد تلقائي")');
+    await page.waitForSelector('[data-gen-star-balance]', { state: 'visible' });
+    assert(!(await page.isChecked('[data-gen-star-balance] input')), 'option off by default');
+    await page.check('[data-gen-star-balance] input');
+    await page.click('button:has-text("ابدأ التوليد")');
+    await page.waitForFunction(() => !!document.body._x_dataStack[0].genModal.result, null, { timeout: 60000 });
+    await page.waitForSelector('[data-gen-star-result]', { state: 'visible' });
+    const sb = await app(([ids, m]) => { const a = document.body._x_dataStack[0], r = a.genModal.result;
+      return Object.assign(eval(m)(ids, a.tt), { on: r.starBalance, broken: r.stats.priorityBroken, strict: r.stats.strictImbalance, imb: r.stats.dayImbalance, un: r.unplaced.length,
+        conf: a.ttConflicts, prio: a.ttIssueCounts.prio || 0, bal: a.ttIssueCounts.prioBal || 0, text: a.genStarBalText }); }, [subs, measure]);
+    console.log('   كسر النجمة للتوازن: ' + JSON.stringify(sb));
+    assert(sb.on === true && sb.conf === 0 && sb.prio === 0 && sb.un === 0 && /★/.test(sb.text) && sb.imb <= sb.strict, JSON.stringify(sb));
+    assert(sb.broken ? sb.bal > 0 && sb.broken <= sb.strict - sb.imb : sb.inv === 0 && sb.bal === 0, 'breaks only within the balance gain: ' + JSON.stringify(sb));
+    await shot('f60-star-balance-gen');
+    await page.locator('.fixed:visible button:has(.fa-xmark)').first().click();
+    await D(() => { document.body._x_dataStack[0].genModal.show = false; });
+    await page.click('button:has-text("حفظ الجدول")');
+    await idle();
+    const sv = await app(() => { const a = document.body._x_dataStack[0]; a.loadTT(); return { set: a.modeSetting('Priority_Balance', ''), on: a.starBalanceOn, dirty: a.ttDirty }; });
+    assert(sv.set === '1' && sv.on === true && !sv.dirty, 'flag saved with the timetable: ' + JSON.stringify(sv));
+    // مع الخيار: النجمة بعد العادية تنبيه برتقالي (لا تعارض)، لكن التبديل اليدوي لا يصنع كسراً جديداً
+    const sbm = await app(ids => { const a = document.body._x_dataStack[0];
+      const free = (x, d) => { const t = a.teacherById(x.Teacher_ID); return !(t && t._unav && (t._unav.includes(d + '-0') || t._unav.includes(d + '-1'))); };
+      let c, P, N, d = -1;
+      for (const k of a.classes) {
+        const asg = a.planA.filter(x => String(x.Class_ID) === String(k.ID) && !a.isVacant(x));
+        P = asg.find(x => ids.includes(String(x.Subject_ID))); N = asg.find(x => !ids.includes(String(x.Subject_ID)) && (!P || String(x.Teacher_ID) !== String(P.Teacher_ID)));
+        if (!P || !N || a.classPeriods(k.ID) < 2) continue;
+        d = a.days.findIndex((_, i) => free(P, i) && free(N, i));
+        if (d >= 0) { c = String(k.ID); break; }
+      }
+      if (!c) return { err: 'no class/day' };
+      const cell = (x, p) => ({ classId: c, day: d, period: p, subjectId: String(x.Subject_ID), teacherId: String(x.Teacher_ID), assignmentId: String(x.ID), locked: false });
+      a.tt = [cell(N, 0), cell(P, 1)]; a.reindexTT();
+      const warn = { conf: a.ttConflicts, bal: a.ttIssueCounts.prioBal || 0, prio: a.ttIssueCounts.prio || 0, orange: a.isTTWarn(a.cellAt(c, d, 1)) };
+      a.ttStarBalance = false; a.reindexTT();
+      const strictConf = a.ttConflicts;
+      a.ttStarBalance = true; a.tt = [cell(P, 0), cell(N, 1)]; a.reindexTT();
+      a.swapCells(c, d, 0, d, 1);
+      const swapMsg = a.toast.message, stayed = a.cellAt(c, d, 0).assignmentId === String(P.ID);
+      a.loadTT();
+      return { warn, strictConf, swapMsg, stayed };
+    }, subs);
+    assert(sbm.warn.conf === 0 && sbm.warn.bal === 2 && sbm.warn.prio === 0 && sbm.warn.orange && sbm.strictConf === 2 && /قاعدة الأولوية/.test(sbm.swapMsg) && sbm.stayed, JSON.stringify(sbm));
     await D(() => { document.body._x_dataStack[0].ttView = 'plan'; });
     await page.uncheck('[data-priority-toggle]');
     await idle();

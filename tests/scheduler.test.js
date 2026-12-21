@@ -227,16 +227,25 @@ assert(S.generate(bad).errors.some(e => e.type === 'classOverload'));
 {
   const perDay = (inp, res) => { const m = {}; res.placements.forEach(p => { const k = p.classId; (m[k] = m[k] || Array(inp.days).fill(0))[p.day]++; }); return m; };
   const spread = m => Math.max(...Object.values(m).map(a => Math.max(...a) - Math.min(...a)));
+  const star = inp => { inp.priorityFirst = true; inp.assignments.forEach(a => { if (a.subjectId === 'ar' || a.subjectId === 'ma') a.priority = true; }); return inp; };
+  // بدون أولوية، ومع أولوية النجمة ومعلمو النجمة يكفون لبدء كل الأيام بها: متوازن تماماً بلا فراغات ولا أيام متأخرة
   for (const prio of [false, true]) {
-    const inp = school(6, 5, 8); inp.timeLimitMs = 3000;
-    if (prio) { inp.priorityFirst = true; inp.assignments.forEach(a => { if (a.subjectId === 'ar' || a.subjectId === 'ma') a.priority = true; }); }
+    const inp = prio ? star(school(6, 5, 8, { teacherCap: 12 })) : school(6, 5, 8); inp.timeLimitMs = 3000;
     const res = S.generate(inp); check(inp, res);
     assert.strictEqual(res.unplaced.length, 0);
     const m = perDay(inp, res);
-    // بدون أولوية: متوازن تماماً. مع أولوية النجمة التوازن بعدها (لا يكسر بداية اليوم بالنجمة) فيُسمح بفرق بسيط
-    if (!prio) { assert(Object.values(m).every(a => a.every(n => n === 6 || n === 7)), 'balanced days: ' + JSON.stringify(m)); assert.strictEqual(res.stats.dayImbalance, 0); }
-    else assert(res.stats.dayImbalance <= 3 && spread(m) <= 2 && res.stats.priorityLate === 0, 'balanced days with priority: ' + JSON.stringify(m));
+    assert(Object.values(m).every(a => a.every(n => n === 6 || n === 7)), 'balanced days: ' + JSON.stringify(m));
+    assert.strictEqual(res.stats.dayImbalance, 0); assert.strictEqual(res.stats.classGaps, 0); assert.strictEqual(res.stats.splits, 0);
+    if (prio) { assert.strictEqual(res.stats.priorityLate, 0); assert.strictEqual(res.stats.priorityLateStart, 0); }
     console.log(`OK  balanced days${prio ? ' + priority' : ''}: per day ${JSON.stringify(Object.values(m)[0])}, spread=${spread(m)}, imbalance=${res.stats.dayImbalance}, classGaps=${res.stats.classGaps}, late=${res.stats.priorityLate || 0}`);
+  }
+  // حالة صعبة: معلم النجمة مشترك بين 4 فصول فبعض الأيام تبدأ متأخرة حتماً — التوازن لا يكسر القاعدة أبداً ويقترب من التساوي
+  {
+    const inp = star(school(6, 5, 8)); inp.timeLimitMs = 3000;
+    const res = S.generate(inp); check(inp, res);
+    const m = perDay(inp, res);
+    assert(res.unplaced.length === 0 && res.stats.priorityLate === 0 && res.stats.dayImbalance <= 8, 'hard priority balance: ' + JSON.stringify(m) + ' ' + res.stats.dayImbalance);
+    console.log(`OK  balanced days + shared star teachers: spread=${spread(m)}, imbalance=${res.stats.dayImbalance}, classGaps=${res.stats.classGaps}, lateDays=${res.stats.priorityLateStart}, inversions=0`);
   }
   // يوم مخصص: الخميس 4 حصص ← نصيبه أقل (32 × 4/36 ≈ 3.6) وباقي الأيام 7.1
   const inp = school(6, 5, 8); inp.timeLimitMs = 3000;
@@ -245,6 +254,37 @@ assert(S.generate(bad).errors.some(e => e.type === 'classOverload'));
   const m = perDay(inp, res);
   assert(Object.values(m).every(a => a[4] <= 4 && a.slice(0, 4).every(n => n >= 7 && n <= 8)), 'proportional days: ' + JSON.stringify(m));
   console.log(`OK  custom short day keeps proportion: ${JSON.stringify(Object.values(m)[0])}, imbalance=${res.stats.dayImbalance}`);
+}
+// كسر النجمة لتوازن الأيام (priorityBalance): فصل 30 حصة (6 يومياً)، مادة نجمة حصة كل يوم ومعلمها غير متاح
+// أول 4 حصص يوم 0 — مع الالتزام بالقاعدة يبدأ يوم 0 متأخراً وحصصه أقل؛ مع الخيار تُكسر نجمة واحدة فقط
+{
+  const forced = (pb, nMax, unav) => {
+    const teachers = [{ id: 'TS', name: 'TS', unavailable: unav === false ? [] : ['0-0', '0-1', '0-2', '0-3'] }];
+    const assignments = [{ id: 'AS', classId: 'C0', subjectId: 'S', teacherId: 'TS', periods: 5, maxPerDay: 1, priority: true }];
+    for (let i = 1; i <= 5; i++) { teachers.push({ id: 'T' + i, name: 'T' + i, unavailable: [] }); assignments.push({ id: 'A' + i, classId: 'C0', subjectId: 'N' + i, teacherId: 'T' + i, periods: 5, maxPerDay: nMax }); }
+    return { days: 5, periods: 8, classes: [{ id: 'C0', name: 'C0' }], teachers, assignments, priorityFirst: true, priorityBalance: pb, seed: 3, timeLimitMs: 2000 };
+  };
+  const days = r => { const m = Array(5).fill(0); r.placements.forEach(p => m[p.day]++); return m; };
+  // بدون الخيار: القاعدة لا تُكسر أبداً (يوم 0 = النجمة في الحصة 5 وقبلها فراغ)
+  const strict = S.generate(forced(false, 2)); check(forced(false, 2), strict);
+  assert.strictEqual(strict.stats.priorityLate, 0, 'strict: no star after normal');
+  assert(strict.stats.dayImbalance >= 2, 'strict: day 0 is short ' + JSON.stringify(days(strict)));
+  // مع الخيار: الأيام متساوية بكسر نجمة واحدة في أقرب مكان متاح لمعلمها (الحصة 5)، بلا فراغات ولا أيام متأخرة
+  const bal = S.generate(forced(true, 2)); check(forced(true, 2), bal);
+  assert.deepStrictEqual(days(bal), [6, 6, 6, 6, 6], 'balanced with one break: ' + JSON.stringify(days(bal)));
+  assert.strictEqual(bal.stats.priorityBroken, 1, 'exactly one star broken'); assert.strictEqual(bal.stats.priorityBrokenNew, 1);
+  assert.strictEqual(bal.stats.priorityBalance, true);
+  assert(bal.stats.strictImbalance >= 2 && bal.stats.priorityBroken <= bal.stats.strictImbalance - bal.stats.dayImbalance, 'breaks never exceed the balance gain');
+  assert.strictEqual(bal.placements.find(p => p.subjectId === 'S' && p.day === 0).period, 4, 'star as early as its teacher allows');
+  assert.strictEqual(bal.stats.classGaps, 0); assert.strictEqual(bal.stats.priorityLateStart, 0);
+  // مستحيل مع القاعدة (حد المادة حصة في اليوم): حصة تبقى غير موزعة — ومع الخيار تكتمل بكسر نجمة واحدة
+  const s1 = S.generate(forced(false, 1)), b1 = S.generate(forced(true, 1));
+  assert.strictEqual(s1.stats.placed, 29, 'strict leaves the star lesson that cannot fit'); assert.strictEqual(s1.stats.priorityLate, 0);
+  assert.strictEqual(b1.stats.placed, 30, 'with the option all lessons are placed'); assert.strictEqual(b1.stats.priorityBroken, 1);
+  // الخيار مفعل لكن التوازن ممكن مع القاعدة: لا كسر إطلاقاً
+  const none = S.generate(forced(true, 2, false)); check(forced(true, 2, false), none);
+  assert.strictEqual(none.stats.priorityLate, 0, 'no break when not needed'); assert.strictEqual(none.stats.priorityBalance, false); assert.strictEqual(none.stats.dayImbalance, 0);
+  console.log(`OK  break star only for day balance: strict ${JSON.stringify(days(strict))} imbalance=${strict.stats.dayImbalance} → ${JSON.stringify(days(bal))} with ${bal.stats.priorityBroken} break; impossible case placed ${s1.stats.placed} → ${b1.stats.placed}; not needed → 0 breaks`);
 }
 console.log(failed ? `${failed} failed` : 'all scheduler tests passed');
 process.exit(failed ? 1 : 0);

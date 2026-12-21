@@ -24,12 +24,25 @@
  * عدد حصص مختلف لكل يوم:
  *  - class.dayPeriods = [عدد حصص الفصل في كل يوم] (اختياري، وإلا class.periods أو periods لكل الأيام).
  *  - autoDays = [{ classIds, periods, count }]: «count يوم في الأسبوع بعدد periods حصة» بدون تحديد اليوم —
- *    التوليد يجرّب اختيارات الأيام ويأخذ الأفضل (الأقل في غير الموزع ثم مخالفات الأولوية ثم التكلفة)، ويرجعه في chosenDays.
+ *    التوليد يجرّب اختيارات الأيام ويأخذ الأفضل (الأقل في غير الموزع ثم مخالفات الأولوية ثم فراغات الطلاب ثم البعد
+ *    عن توازن الأيام ثم التكلفة)، ويرجعه في chosenDays.
  *
- * توازن أيام الفصل — تفضيل قوي:
+ * توازن أيام الفصل — أقوى التفضيلات بعد فراغات الطلاب وقاعدة النجمة:
  *  حصص الفصل تتوزع على الأيام بالتساوي قدر الإمكان (مثلاً 37 حصة على 5 أيام = 7 أو 8 كل يوم).
  *  لو للأيام أعداد حصص مخصصة (dayPeriods/autoDays) يكون نصيب اليوم بنسبة حصصه (اليوم القصير يأخذ أقل).
+ *  مرحلة التوازن (الأخيرة) فيها: حركة «نقل مركبة» — آخر حصة في اليوم الزائد تنتقل لآخر اليوم الناقص بسلاسل كيمبي
+ *  مع تمهيد/ترتيب يحفظ قاعدة النجمة وبدون فراغات — داخل التلدين، وبحث شامل دوري لكل الفصول غير المتوازنة
+ *  مع «سلسلة إزاحة للتوازن» (لو انتقل البعد لفصل آخر يُكمَل بإصلاحه حتى مستويين)، ثم «إعادة بناء الفصل كله»
+ *  ببحث شامل محدود للفصل الذي بقي غير متوازن (rebuildClass)، وأخيراً صقل يزيل تفريق المادة في اليوم (fixSplits).
+ *  تفريق المادة مسموح مؤقتاً أثناء البحث لأنه يسهّل نقل الحصص، ثم يُزال بتبديلات داخل اليوم لا تغير التوازن.
  *  يرجع مجموع البعد عن النصيب في stats.dayImbalance (0 = متوازن تماماً).
+ *
+ * كسر النجمة للتوازن (priorityBalance، اختياري مع priorityFirst):
+ *  لو بقي بُعد عن التوازن مع الالتزام الكامل بالنجمة، تُجرَّب مرحلة يُسمح فيها بنجمة بعد مادة عادية —
+ *  كل نجمة مكسورة لازم يقابلها نقص حصة على الأقل في البعد، وبأقرب مكان ممكن. الناتج يُقبل فقط لو قلّ البعد
+ *  ولم تزد الأيام المتأخرة ولا فراغات الطلاب ولا تفريق المواد؛ وإلا يبقى الجدول الملتزم. يرجع stats.priorityBroken (كل النجمات المكسورة،
+ *  ومنها المثبتة) و stats.priorityBrokenNew (المكسورة بهذه المرحلة) و stats.strictImbalance (البعد مع الالتزام الكامل)
+ *  و stats.priorityBalance (هل كُسرت نجمة جديدة فعلاً).
  *
  * نطاق حصص المادة (assignment.range = [من، إلى] بالترقيم من 0) — تفضيل وليس قيداً:
  *  الحصة خارج النطاق مكلفة (أكثر كلما بعدت)، فيضعها التوليد داخله قدر الإمكان، ويرجع عدد الخارجة في stats.rangeOut.
@@ -47,6 +60,16 @@
   const W_RANGE = 8;        // حصة خارج نطاق حصص المادة المفضل
   const W_RANGE_D = 4;      // + لكل حصة بُعد عن النطاق
   const W_DAY_BAL = 14;     // توازن أيام الفصل: كل حصة زيادة/نقص عن نصيب اليوم (وتتضاعف مع البعد)
+  const DEEP_EVERY = 250;   // كل كم ms يعمل البحث الشامل للتوازن أثناء التلدين
+  const DEEP_BUDGET = 60;    // وأقصى زمن له في كل مرة (ms)
+  const REBUILD_NODES = 30000; // حد البحث الشامل لإعادة بناء فصل كامل (لكل توزيع أيام)
+  const CHAIN_SLACK = 2;    // سلسلة التوازن: أقصى زيادة مؤقتة في التكلفة (بوحدات حصة توازن) تُكمَّل منها بحركة تالية
+  // أوزان مرحلة التوازن (الأخيرة): حصة بُعد عن التوازن = 8×14 = 112 (أكبر من فراغات المعلم وتكرار المادة)،
+  // وفراغ الطالب = 25×10 = 250 (لا يُضحّى به للتوازن إلا نادراً)، واليوم المتأخر (نجمة بعد فراغ) = 3000
+  const STAGE_BAL = 8, STAGE_GAP = 25, STAGE_LATE = 3000;
+  // صقل التوازن: تفريق المادة = 16×12 = 192 — أقل من حصتي توازن (224) فلا يُفك توازن فصل لإصلاح تفريق،
+  // وأكبر من حصة واحدة فيُصلح بتبديل داخل اليوم
+  const STAGE_SPLIT = 16;
 
   function rng(seed) {
     let a = (seed >>> 0) || 1;
@@ -153,7 +176,13 @@
       });
       return Object.assign({}, input, { classes, autoDays: null });
     };
-    const keyOf = res => { const un = res.unplaced.reduce((n, x) => n + x.count, 0) + (res.errors.length ? 1e6 : 0); return [un, res.stats.priorityLate || 0, res.stats.priorityLateStart || 0, res.stats.score]; };
+    // المقارنة بين المحاولات: الحصص الموزعة، ثم قاعدة النجمة، ثم فراغات الطلاب، ثم توازن أيام الفصل، ثم باقي الجودة
+    // (مع «كسر النجمة للتوازن»: التوازن قبل عدد النجمات المكسورة)
+    const keyOf = res => {
+      const un = res.unplaced.reduce((n, x) => n + x.count, 0) + (res.errors.length ? 1e6 : 0), st = res.stats;
+      return input.priorityBalance && input.priorityFirst ? [un, st.dayImbalance, st.priorityBroken || 0, st.priorityLateStart || 0, st.classGaps, st.score]
+        : [un, st.priorityLate || 0, st.priorityLateStart || 0, st.classGaps, st.dayImbalance, st.score];
+    };
     const less = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
     const share = Math.max(150, (total * 0.45) / cands.length);
     let best = null, bestKey = null, bestChoice = null;
@@ -222,11 +251,27 @@
       }
     }
     const balDev = (c, d, n) => { const k = c * D + d; return n > balHi[k] ? n - balHi[k] : n < balLo[k] ? balLo[k] - n : 0; };
-    // مع أولوية النجمة: التوازن يُفعَّل في التحسين النهائي فقط (بعد ضمان بداية اليوم بالنجمة، ومحمياً بعقوبة اليوم المتأخر)
-    let balW = anyPr ? 0 : 1, gapMul = 1;
+    // مع أولوية النجمة: التوازن يُفعَّل في مرحلة التوازن فقط (بعد ضمان بداية اليوم بالنجمة، ومحمياً بعقوبة اليوم المتأخر)
+    let balW = anyPr ? 0 : 1, gapMul = 1, splitMul = 1;
     const balCost = (c, d, n) => { const v = balDev(c, d, n); return v && balW ? balW * W_DAY_BAL * v * (v + 1) / 2 : 0; };
     const classDayN = (st, c, d) => { let n = 0; const b = c * S + d * P; for (let p = 0; p < P; p++) if (st.classOcc[b + p] >= 0) n++; return n; };
     let lateDayW = 0; // عقوبة «يوم متأخر» (خانة فارغة قبل نجمة) — تُرفع في التحسين النهائي حتى لا يزيد عدد هذه الأيام
+    // قاعدة النجمة: إلزامية (prOK في canPlace). مع خيار priorityBalance تصبح مرحلة «كسر النجمة للتوازن» مرنة (relaxPr)
+    // بتكلفة لكل نجمة بعد عادية (brkW) أقل من تكلفة حصة بُعد عن التوازن — ولا تزيد النجمات المكسورة إلا مع نقص فعلي في البعد.
+    let prW = W_PRIORITY, brkW = 0, relaxPr = false;
+    // prFree: الحركات المركبة تمر بحالات وسيطة تكسر ترتيب النجمة — يُسمح بها مؤقتاً ثم يُفحص الناتج النهائي
+    let prFree = false;
+    const wantRelax = anyPr && !!input.priorityBalance;
+    let strictImbalance = -1, strictBroken = 0, relaxUsed = false, deepFixes = 0;
+    // حالة مشتركة لأدوات التحسين (بدون حجز ذاكرة في الحلقات)
+    const keysC = [], keysT = [], keysA = [], kSet = [], kFrom = [], imb = [];
+    let lcInv = 0, lcBad = 0, lcImb = 0;
+    const touched = new Int32Array(C); let touchStamp = 0;
+    let classUnits = null; // حصص كل فصل (غير المثبتة) — لإعادة بناء فصل كامل (rebuildClass)
+
+    const R4 = newRec();
+    // إطار لكل مستوى من سلسلة التوازن (حركة مركبة + معلومات أيام الفصل) — المستوى 0 يستخدمه التلدين أيضاً
+    const FR = [newFrame(), newFrame(), newFrame()];
 
     let best = null;
     let attempt = 0, repairs = 0, rebuilds = 0;
@@ -257,21 +302,22 @@
         if (best.unplaced.some(u => !unitLocked[u])) improve(st, rand, Math.min(started + timeLimit * 0.8, now() + timeLimit * 0.04));
       }
     }
+    fillFree(st);
     if (anyPr) {
       // أقصى جهد لقاعدة الأولوية: تحسين ← هدم وإعادة بناء الأيام المتأخرة ← تحسين نهائي لا يزيدها
       const tA = now(), rest = Math.max(0, end - tA);
-      improve(st, rand, tA + rest * 0.35);
-      rebuildLate(st, best, rand, tA + rest * 0.85);
-      // التحسين النهائي: توازن الأيام بدون زيادة فراغات الطلاب (فراغ الطالب أغلى بكثير هنا)
-      lateDayW = 1000; balW = 1; gapMul = 4;
-      improve(st, rand, end, 0.6);
-      lateDayW = 0; gapMul = 1;
+      improve(st, rand, tA + rest * 0.15);
+      rebuildLate(st, best, rand, tA + rest * 0.75);
+      // مرحلة التوازن: توازن الأيام أهم من باقي التفضيلات، لكن بدون زيادة فراغات الطلاب أو الأيام المتأخرة
+      lateDayW = STAGE_LATE; balW = STAGE_BAL; gapMul = STAGE_GAP;
+      balanceStage(st, rand, end);
+      lateDayW = 0; balW = 1; gapMul = 1; splitMul = 1;
     } else {
       const tA = now();
       improve(st, rand, tA + (end - tA) * 0.6);
-      gapMul = 4;
-      improve(st, rand, end, 0.6);
-      gapMul = 1;
+      balW = STAGE_BAL; gapMul = STAGE_GAP;
+      balanceStage(st, rand, end);
+      balW = 1; gapMul = 1; splitMul = 1;
     }
 
     const placements = [];
@@ -294,7 +340,10 @@
       unplaced: Object.keys(unplacedMap).map(k => unplacedMap[k]),
       errors: prep.errors,
       warnings: prep.warnings,
-      stats: Object.assign({ total: U, placed: placements.length, attempts: attempt, repairs, rebuilds, ms: Math.round(now() - started) }, score)
+      stats: Object.assign({ total: U, placed: placements.length, attempts: attempt, repairs, rebuilds, deepFixes, ms: Math.round(now() - started) }, score,
+        // خيار «كسر النجمة للتوازن»: هل كُسرت النجمة فعلاً، وكم كان البعد عن التوازن مع الالتزام الكامل بها
+        wantRelax ? { priorityBalance: relaxUsed && score.priorityBroken > strictBroken, priorityBrokenNew: relaxUsed ? score.priorityBroken - strictBroken : 0,
+          strictImbalance: relaxUsed ? strictImbalance : score.dayImbalance } : {})
     };
 
     /* ---------------- الحالة ---------------- */
@@ -339,8 +388,33 @@
       if (st.dayA[unitA[u] * D + d] >= a.maxPerDay) return false;
       const tm = teachers[t].maxPerDay;
       if (tm && st.dayT[t * D + d] >= tm) return false;
-      if (anyPr && !unitLocked[u] && !prOK(st, u, s)) return false;
+      if (anyPr && !prFree && !unitLocked[u] && !prOK(st, u, s)) return false;
       return true;
+    }
+
+    /**
+     * حصص لم توزع ولها الآن خانة فارغة صالحة (بدون إزاحة أي حصة) توضع مباشرة —
+     * مهم لما يستحيل توزيع الكل: سلاسل الإزاحة قد تترك حصة ثانية بلا مكان رغم وجود خانة لها.
+     * الأفضل خانة لا تترك فراغاً (تملأ فراغاً أو بعد آخر حصة مباشرة) في اليوم الأقل حصصاً.
+     */
+    function fillFree(st) {
+      if (!best.unplaced.length) return;
+      const left = [];
+      for (let i = 0; i < best.unplaced.length; i++) {
+        const u = best.unplaced[i], c = unitC[u];
+        let bs = -1, bc = Infinity;
+        if (!unitLocked[u]) for (let s = 0; s < S; s++) {
+          if (!canPlace(st, u, s)) continue;
+          const d = (s / P) | 0, p0 = s % P, b = c * S + d * P;
+          let last = -1, n = 0;
+          for (let p = 0; p < P; p++) if (st.classOcc[b + p] >= 0) { last = p; n++; }
+          const gapD = p0 < last ? -1 : p0 - last - 1;
+          const cost = gapD * 10 + n + p0 * 0.01;
+          if (cost < bc) { bc = cost; bs = s; }
+        }
+        if (bs >= 0) place(st, u, bs); else left.push(u);
+      }
+      best.unplaced = left;
     }
 
     /* ---------------- المرحلة 1: الإنشاء ---------------- */
@@ -482,17 +556,20 @@
       for (let p = 0; p < p0; p++) { const x = st.classOcc[base + p]; if (x < 0 || conf.indexOf(x) >= 0) empty++; }
       return unitPr[u] ? p0 * 2 + empty * 6 : empty * 1.5;
     }
-    /** في يوم الفصل: inv = (حصة نجمة، حصة عادية قبلها)، gap = (حصة نجمة، خانة فارغة قبلها) */
+    /**
+     * في يوم الفصل: inv = (حصة نجمة، حصة عادية قبلها)، gap = (حصة نجمة، خانة فارغة قبلها)،
+     * bad = عدد حصص النجمة التي جاءت بعد حصة عادية (النجمات «المكسورة»)
+     */
     function priorityLate(st, c, d) {
-      let normal = 0, empty = 0, inv = 0, gap = 0;
+      let normal = 0, empty = 0, inv = 0, gap = 0, bad = 0;
       const base = c * S + d * P, avail = classes[c].avail;
       for (let p = 0; p < P; p++) {
         const x = st.classOcc[base + p];
         if (x < 0) { if (avail[d * P + p]) empty++; }
-        else if (unitPr[x]) { inv += normal; gap += empty; }
+        else if (unitPr[x]) { inv += normal; gap += empty; if (normal) bad++; }
         else normal++;
       }
-      PL.inv = inv; PL.gap = gap;
+      PL.inv = inv; PL.gap = gap; PL.bad = bad;
       return PL;
     }
     function classDayCost(st, c, d) {
@@ -504,7 +581,8 @@
       rc += balCost(c, d, last + 1 - gaps);
       if (!anyPr) return gaps * W_CLASS_GAP * gapMul + rc;
       const x = priorityLate(st, c, d);
-      return gaps * W_CLASS_GAP * gapMul + rc + x.inv * W_PRIORITY + x.gap * W_PRIORITY_GAP + (x.gap > 0 ? lateDayW : 0);
+      lcInv += x.inv; lcBad += x.bad; lcImb += balDev(c, d, last + 1 - gaps);
+      return gaps * W_CLASS_GAP * gapMul + rc + x.inv * prW + x.bad * brkW + x.gap * W_PRIORITY_GAP + (x.gap > 0 ? lateDayW : 0);
     }
     function teacherDayCost(st, t, d) {
       let first = -1, last = -1, n = 0;
@@ -526,10 +604,10 @@
     }
     function assignDayCost(st, g, d) {
       const x = dayParts(st, g, d);
-      return x.rep * W_SPREAD + x.split * W_SPLIT + x.single * W_SINGLE;
+      return x.rep * W_SPREAD + x.split * W_SPLIT * splitMul + x.single * W_SINGLE;
     }
     function fullScore(st) {
-      let classGaps = 0, teacherGaps = 0, repeats = 0, splits = 0, singles = 0, priorityLateN = 0, priorityGapN = 0, priorityDaysLateStart = 0, rangeOut = 0, rangeCostSum = 0, dayImbalance = 0, balSum = 0;
+      let classGaps = 0, teacherGaps = 0, repeats = 0, splits = 0, singles = 0, priorityLateN = 0, priorityGapN = 0, priorityDaysLateStart = 0, priorityBroken = 0, rangeOut = 0, rangeCostSum = 0, dayImbalance = 0, balSum = 0;
       for (let c = 0; c < C; c++) for (let d = 0; d < D; d++) {
         let last = -1;
         for (let p = P - 1; p >= 0; p--) if (st.classOcc[c * S + d * P + p] >= 0) { last = p; break; }
@@ -539,16 +617,16 @@
         if (anyRange) for (let p = 0; p <= last; p++) { const x = st.classOcc[c * S + d * P + p]; if (x >= 0) { const k = rangeCost(x, p); if (k) { rangeOut++; rangeCostSum += k; } } }
         if (anyPr) {
           const x = priorityLate(st, c, d);
-          priorityLateN += x.inv; priorityGapN += x.gap;
+          priorityLateN += x.inv; priorityGapN += x.gap; priorityBroken += x.bad;
           // «يوم متأخر»: حصة نجمة قبلها خانة فارغة (اليوم لا يبدأ بها، أو فراغ بين حصص النجمة)
           if (x.gap > 0) priorityDaysLateStart++;
         }
       }
       for (let t = 0; t < T; t++) for (let d = 0; d < D; d++) teacherGaps += teacherDayCost(st, t, d) / W_TEACHER_GAP;
       for (let g = 0; g < G; g++) for (let d = 0; d < D; d++) { const x = dayParts(st, g, d); repeats += x.rep; splits += x.split ? 1 : 0; singles += x.single; }
-      let score = classGaps * W_CLASS_GAP + teacherGaps * W_TEACHER_GAP + priorityLateN * W_PRIORITY + priorityGapN * W_PRIORITY_GAP + rangeCostSum + balSum;
+      let score = classGaps * W_CLASS_GAP + teacherGaps * W_TEACHER_GAP + priorityLateN * prW + priorityBroken * brkW + priorityGapN * W_PRIORITY_GAP + rangeCostSum + balSum;
       for (let g = 0; g < G; g++) for (let d = 0; d < D; d++) score += assignDayCost(st, g, d);
-      return { classGaps, teacherGaps, repeats, splits, singles, pairs, priorityLate: priorityLateN, priorityGaps: priorityGapN, priorityLateStart: priorityDaysLateStart, rangeOut, dayImbalance, score };
+      return { classGaps, teacherGaps, repeats, splits, singles, pairs, priorityLate: priorityLateN, priorityGaps: priorityGapN, priorityLateStart: priorityDaysLateStart, priorityBroken, rangeOut, dayImbalance, score };
     }
 
     /**
@@ -562,7 +640,10 @@
       const keyOf = un => { const f = fullScore(st); return [un, f.priorityLate, f.priorityLateStart, f.score]; };
       let cur = keyOf(best.unplaced.length);
       const late = [], grp = [], days = [], q = [];
-      while (now() < deadline) {
+      // توقف مبكر لو لم يتحسن (غير الموزع، المخالفات، الأيام المتأخرة) فترة — فيبقى وقت أكبر لتوازن الأيام
+      const t0 = now(), stallMs = Math.max(250, (deadline - t0) * 0.3);
+      let lastGain = t0;
+      while (now() < deadline && now() - lastGain < stallMs) {
         late.length = 0;
         for (let c = 0; c < C; c++) for (let d = 0; d < D; d++) { const x = priorityLate(st, c, d); if (x.gap > 0 || x.inv > 0) late.push(c * D + d); }
         if (!late.length) break;
@@ -587,71 +668,460 @@
         let better = false, i = 0;
         for (; i < 3; i++) if (nk[i] !== cur[i]) { better = nk[i] < cur[i]; break; }
         if (i === 3) better = nk[3] <= cur[3] + 6 * rand();
+        else if (better) lastGain = now();
         if (better) { cur = nk; best.unplaced = un; rebuilds++; }
         else { restoreState(st, snap); best.unplaced = unSnap; }
       }
     }
 
     /* ---------------- المرحلة 2: التحسين ---------------- */
-    function improve(st, rand, deadline, tf) {
+    // مفاتيح الأيام التي تتأثر بالحركة: (فصل، يوم) و(معلم، يوم) و(مادة الفصل، يوم) — التكلفة الكلية مجموع تكاليفها
+    function addKey(arr, k) { if (arr.indexOf(k) < 0) arr.push(k); }
+    function clearKeys() { keysC.length = 0; keysT.length = 0; keysA.length = 0; }
+    function addUnitKeys(x, d1, d2) {
+      addKey(keysC, unitC[x] * D + d1); addKey(keysC, unitC[x] * D + d2);
+      addKey(keysT, unitT[x] * D + d1); addKey(keysT, unitT[x] * D + d2);
+      addKey(keysA, unitG[x] * D + d1); addKey(keysA, unitG[x] * D + d2);
+    }
+    /** تكلفة الأيام المتأثرة (ويجمع معها: مخالفات النجمة، النجمات المكسورة، البعد عن التوازن في lcInv/lcBad/lcImb) */
+    function localCost(st) {
+      lcInv = 0; lcBad = 0; lcImb = 0;
+      let sum = 0;
+      for (let i = 0; i < keysC.length; i++) sum += classDayCost(st, (keysC[i] / D) | 0, keysC[i] % D);
+      for (let i = 0; i < keysT.length; i++) sum += teacherDayCost(st, (keysT[i] / D) | 0, keysT[i] % D);
+      for (let i = 0; i < keysA.length; i++) sum += assignDayCost(st, (keysA[i] / D) | 0, keysA[i] % D);
+      return sum;
+    }
+    // مرحلة كسر النجمة: لا تزيد النجمات المكسورة إلا بقدر النقص في البعد عن التوازن (في الأيام المتأثرة) أو أقل
+    function relaxOK(dBad, dImb) { return !relaxPr || dBad <= 0 || dBad <= -dImb; }
+    /**
+     * سلسلة كيمبي بين خانتين لنفس الفصل: كل حصة تنتقل للخانة الأخرى، ومعها حصة نفس المعلم وحصة نفس الفصل
+     * الموجودة هناك… حتى تنغلق السلسلة — فلا ينشأ تعارض فصل/معلم، ويمكن إعادة ترتيب أيام عدة فصول معاً.
+     */
+    function kempe(st, c, s1, s2) {
+      kSet.length = 0; kFrom.length = 0;
+      const add = (x, from) => { if (x < 0 || kSet.indexOf(x) >= 0) return true; if (unitLocked[x] || kSet.length >= 30) return false; kSet.push(x); kFrom.push(from); return true; };
+      if (!add(st.classOcc[c * S + s1], s1) || !add(st.classOcc[c * S + s2], s2)) return false;
+      for (let i = 0; i < kSet.length; i++) {
+        const x = kSet[i], to = kFrom[i] === s1 ? s2 : s1;
+        if (!add(st.teachOcc[unitT[x] * S + to], to) || !add(st.classOcc[unitC[x] * S + to], to)) return false;
+      }
+      return kSet.length > 0;
+    }
+    function newRec() { return { n: 0, set: [], from: [], delta: 0, inv: 0, bad: 0, imb: 0 }; }
+    /** تنفيذ سلسلة كيمبي مع فرق التكلفة والمخالفات في rec (للتراجع لاحقاً)؛ false لو تعذرت والحالة كما هي */
+    function chainApply(st, c, s1, s2, rec) {
+      if (s1 === s2 || !kempe(st, c, s1, s2)) return false;
+      const d1 = (s1 / P) | 0, d2 = (s2 / P) | 0, n = kSet.length;
+      clearKeys();
+      for (let i = 0; i < n; i++) addUnitKeys(kSet[i], d1, d2);
+      const before = localCost(st), inv0 = lcInv, bad0 = lcBad, imb0 = lcImb;
+      for (let i = 0; i < n; i++) remove(st, kSet[i]);
+      let k = 0;
+      for (; k < n; k++) { const x = kSet[k], to = kFrom[k] === s1 ? s2 : s1; if (!canPlace(st, x, to)) break; place(st, x, to); }
+      if (k < n) { for (let i = 0; i < k; i++) remove(st, kSet[i]); for (let i = 0; i < n; i++) place(st, kSet[i], kFrom[i]); return false; }
+      rec.n = n;
+      for (let i = 0; i < n; i++) { rec.set[i] = kSet[i]; rec.from[i] = kFrom[i]; }
+      rec.delta = localCost(st) - before; rec.inv = lcInv - inv0; rec.bad = lcBad - bad0; rec.imb = lcImb - imb0;
+      return true;
+    }
+    function chainUndo(st, rec) {
+      for (let i = 0; i < rec.n; i++) remove(st, rec.set[i]);
+      for (let i = 0; i < rec.n; i++) place(st, rec.set[i], rec.from[i]);
+    }
+
+    /* ---------------- توازن أيام الفصل: حركات مركبة وبحث شامل ---------------- */
+    function newFrame() {
+      return { R1: newRec(), R2: newRec(), R3: newRec(), R5: newRec(), pre: false, post: false, fix: false, inv: 0, bad: 0, imb: 0, cnt: new Int16Array(D), last: new Int16Array(D) };
+    }
+    function dayInfo(st, c, F) {
+      for (let d = 0; d < D; d++) {
+        let n = 0, last = -1; const b = c * S + d * P;
+        for (let p = 0; p < P; p++) if (st.classOcc[b + p] >= 0) { n++; last = p; }
+        F.cnt[d] = n; F.last[d] = last;
+      }
+    }
+    /** التحسن في البعد عن التوازن لو انتقلت حصة من d1 إلى d2 (بعد dayInfo) */
+    function moveGain(c, d1, d2, F) { return balDev(c, d1, F.cnt[d1]) + balDev(c, d2, F.cnt[d2]) - balDev(c, d1, F.cnt[d1] - 1) - balDev(c, d2, F.cnt[d2] + 1); }
+    function classImb(st, c) { let v = 0; for (let d = 0; d < D; d++) v += balDev(c, d, classDayN(st, c, d)); return v; }
+    function refreshImb(st) {
+      imb.length = 0;
+      for (let c = 0; c < C; c++) if (classImb(st, c)) imb.push(c);
+    }
+    /**
+     * نقل حصة من يوم d1 إلى يوم d2 لنفس الفصل كحركة مركبة من سلاسل كيمبي:
+     *  تمهيد اختياري (a↔b): تبديل داخل d1 يجعل حصة أخرى هي الأخيرة، أو تبديل بين اليومين
+     *  النقل: آخر حصة في d1 ← أول خانة فارغة في d2 (فلا ينشأ فراغ)
+     *  ترتيب: لو وصلت نجمة بعد حصة عادية تُبدَّل مع أول حصة عادية في d2،
+     *         ولو بقيت في d1 حصة عادية قبل نجمة (بعد التمهيد) تُبدَّل مع آخر نجمة
+     * الحالات الوسيطة قد تكسر ترتيب النجمة مؤقتاً؛ الناتج يُرفض لو زادت المخالفات (compoundOK).
+     * يرجع فرق التكلفة والحالة مطبقة (undoCompound للتراجع)، أو NaN لو تعذرت والحالة كما هي.
+     */
+    function compound(st, c, d1, d2, a, b, F) {
+      F.pre = false; F.post = false; F.fix = false;
+      const keepFree = prFree;
+      prFree = anyPr;
+      let delta = NaN;
+      do {
+        if (a >= 0) { if (!chainApply(st, c, a, b, F.R1)) break; F.pre = true; }
+        const base = c * S, av = classes[c].avail;
+        let last = -1, free = -1;
+        for (let p = P - 1; p >= 0; p--) if (st.classOcc[base + d1 * P + p] >= 0) { last = p; break; }
+        for (let p = 0; p < P; p++) if (st.classOcc[base + d2 * P + p] < 0 && av[d2 * P + p]) { free = p; break; }
+        if (last < 0 || free < 0 || !chainApply(st, c, d1 * P + last, d2 * P + free, F.R2)) { if (F.pre) chainUndo(st, F.R1); break; }
+        const x = st.classOcc[base + d2 * P + free];
+        if (anyPr && x >= 0 && unitPr[x]) {
+          let q = -1;
+          for (let p = 0; p < free; p++) { const y = st.classOcc[base + d2 * P + p]; if (y >= 0 && !unitPr[y]) { q = p; break; } }
+          if (q >= 0) {
+            if (!chainApply(st, c, d2 * P + q, d2 * P + free, F.R3)) { chainUndo(st, F.R2); if (F.pre) chainUndo(st, F.R1); break; }
+            F.post = true;
+          }
+        }
+        if (anyPr) {
+          let q = -1, r = -1;
+          for (let p = 0; p < P; p++) { const y = st.classOcc[base + d1 * P + p]; if (y < 0) continue; if (!unitPr[y]) { if (q < 0) q = p; } else if (q >= 0) r = p; }
+          if (q >= 0 && r > q) {
+            if (!chainApply(st, c, d1 * P + q, d1 * P + r, F.R5)) { if (F.post) chainUndo(st, F.R3); chainUndo(st, F.R2); if (F.pre) chainUndo(st, F.R1); break; }
+            F.fix = true;
+          }
+        }
+        delta = F.R2.delta; F.inv = F.R2.inv; F.bad = F.R2.bad; F.imb = F.R2.imb;
+        if (F.pre) { delta += F.R1.delta; F.inv += F.R1.inv; F.bad += F.R1.bad; F.imb += F.R1.imb; }
+        if (F.post) { delta += F.R3.delta; F.inv += F.R3.inv; F.bad += F.R3.bad; F.imb += F.R3.imb; }
+        if (F.fix) { delta += F.R5.delta; F.inv += F.R5.inv; F.bad += F.R5.bad; F.imb += F.R5.imb; }
+      } while (false);
+      prFree = keepFree;
+      return delta;
+    }
+    function undoCompound(st, F) { if (F.fix) chainUndo(st, F.R5); if (F.post) chainUndo(st, F.R3); chainUndo(st, F.R2); if (F.pre) chainUndo(st, F.R1); }
+    /** القيد الإلزامي: لا مخالفة نجمة جديدة — وفي مرحلة كسر النجمة: لا كسر إلا مع نقص التوازن */
+    function compoundOK(F) { return relaxPr ? relaxOK(F.bad, F.imb) : F.inv <= 0; }
+    /** حركة توازن داخل التلدين: فصل غير متوازن، نقل يحسّن (وأحياناً محايد يفتح طريقاً آخر)، وتمهيد عشوائي */
+    function balanceMove(st, rand, temp) {
+      const c = imb[(rand() * imb.length) | 0], F = FR[0];
+      dayInfo(st, c, F);
+      const wantGain = rand() < 0.75;
+      let d1 = -1, d2 = -1, seen = 0;
+      for (let x = 0; x < D; x++) {
+        if (!F.cnt[x]) continue;
+        for (let y = 0; y < D; y++) {
+          if (x === y) continue;
+          const g = moveGain(c, x, y, F);
+          if (wantGain ? g <= 0 : g !== 0) continue;
+          if (rand() * ++seen < 1) { d1 = x; d2 = y; }
+        }
+      }
+      if (d1 < 0) return;
+      const l1 = F.last[d1], l2 = F.last[d2], r = rand();
+      let a = -1, b = -1;
+      if (r < 0.35 && l1 > 0) { a = d1 * P + ((rand() * l1) | 0); b = d1 * P + l1; }
+      else if (r < 0.65 && l2 >= 0) { a = d1 * P + ((rand() * (l1 + 1)) | 0); b = d2 * P + ((rand() * (l2 + 1)) | 0); }
+      const delta = compound(st, c, d1, d2, a, b, F);
+      if (delta !== delta) return;
+      if (compoundOK(F) && (delta <= 0 || rand() < Math.exp(-delta / temp))) return;
+      undoCompound(st, F);
+    }
+    /**
+     * كل حركات النقل المركبة لفصل (كل تمهيد داخل اليوم أو بين اليومين)؛ تُقبل الحركة لو فرق التكلفة < budget.
+     * «سلسلة إزاحة للتوازن»: لو الحركة لم تكفِ (مثلاً نقلت البعد لفصل آخر أو تركت فراغاً عند فصل آخر)
+     * نكمل منها بحركة تالية على الفصل المتأثر (حتى مستويين إضافيين) ونقبل لو المجموع تحسّن.
+     */
+    function fixClass(st, c, deadline, level, budget) {
+      const F = FR[level];
+      dayInfo(st, c, F);
+      for (let d1 = 0; d1 < D; d1++) {
+        if (!F.cnt[d1]) continue;
+        for (let d2 = 0; d2 < D; d2++) {
+          if (d1 === d2 || moveGain(c, d1, d2, F) <= 0) continue;
+          const l1 = F.last[d1], l2 = F.last[d2], nOpt = 1 + Math.max(0, l1) + (l1 + 1) * (l2 + 1);
+          for (let k = 0; k < nOpt; k++) {
+            let a = -1, b = -1;
+            if (k > 0 && k <= l1) { a = d1 * P + k - 1; b = d1 * P + l1; }
+            else if (k > l1) { const j = k - 1 - Math.max(0, l1); a = d1 * P + ((j / (l2 + 1)) | 0); b = d2 * P + j % (l2 + 1); }
+            if ((k & 7) === 0 && now() > deadline) return false;
+            const delta = compound(st, c, d1, d2, a, b, F);
+            if (delta !== delta) continue;
+            if (compoundOK(F)) {
+              if (delta < budget - 1e-9) return true;
+              if (level + 1 < FR.length && delta < budget + CHAIN_SLACK * W_DAY_BAL * balW && chase(st, c, F, deadline, level, budget - delta)) return true;
+            }
+            undoCompound(st, F);
+          }
+        }
+      }
+      return false;
+    }
+    /** متابعة سلسلة التوازن: الفصول التي مستها الحركة — إصلاح فراغ نشأ عندها، أو نقل يحسّن توازنها */
+    function chase(st, c, F, deadline, level, budget) {
+      touchStamp++;
+      const list = [];
+      const mark = R => { for (let i = 0; i < R.n; i++) { const cc = unitC[R.set[i]]; if (touched[cc] !== touchStamp) { touched[cc] = touchStamp; list.push(cc); } } };
+      if (F.pre) mark(F.R1);
+      mark(F.R2); if (F.post) mark(F.R3); if (F.fix) mark(F.R5);
+      const G = FR[level + 1];
+      for (let i = 0; i < list.length; i++) {
+        const cc = list[i];
+        // فراغ في يوم الفصل: آخر حصة في اليوم تنتقل للفراغ (سلسلة كيمبي داخل اليوم)
+        for (let d = 0; d < D; d++) {
+          const base = cc * S + d * P;
+          let last = -1, gap = -1;
+          for (let p = P - 1; p >= 0; p--) if (st.classOcc[base + p] >= 0) { last = p; break; }
+          for (let p = 0; p < last; p++) if (st.classOcc[base + p] < 0) { gap = p; break; }
+          if (gap < 0) continue;
+          const prev = prFree; prFree = anyPr;
+          const ok = chainApply(st, cc, d * P + gap, d * P + last, G.R2);
+          prFree = prev;
+          if (!ok) continue;
+          if (G.R2.delta < budget - 1e-9 && (relaxPr ? relaxOK(G.R2.bad, G.R2.imb) : G.R2.inv <= 0)) return true;
+          chainUndo(st, G.R2);
+        }
+        if (classImb(st, cc) && fixClass(st, cc, deadline, level + 1, budget)) return true;
+        if (now() > deadline) return false;
+      }
+      return false;
+    }
+    /** بحث شامل (VND) على كل الفصول غير المتوازنة حتى لا يوجد تحسين أو ينتهي الوقت */
+    /**
+     * إعادة بناء فصل كامل (بحث شامل محدود): فصل بقي غير متوازن بعد الحركات المركبة تُرفع كل حصصه (غير المثبتة)
+     * ثم تُرتَّب يوماً يوماً وحصة حصة من الأولى — بعدد متوازن لكل يوم، بلا فراغات، بقاعدة النجمة، والمادة المكررة
+     * في اليوم متتالية — مع تثبيت باقي الفصول. الأيام التي لا يتغير عددها تُملأ أولاً، وكل خانة تجرّب مادتها الحالية
+     * أولاً (أقل تغيير ممكن). يُقبل الترتيب لو قلّت التكلفة الكلية، وإلا تعود الحالة كما كانت.
+     */
+    function rebuildClass(st, c, deadline, budget) {
+      if (prFree) return false;
+      if (!classUnits) {
+        classUnits = []; for (let k = 0; k < C; k++) classUnits.push([]);
+        for (let u = 0; u < U; u++) if (!unitLocked[u]) classUnits[unitC[u]].push(u);
+      }
+      const mine = classUnits[c];
+      if (!mine.length) return false;
+      for (let i = 0; i < mine.length; i++) if (st.unitSlot[mine[i]] < 0) return false;
+      const b = c * S, cur = new Int16Array(D), lockP = new Int16Array(D).fill(-1);
+      let total = 0;
+      for (let d = 0; d < D; d++) for (let p = 0; p < P; p++) {
+        const x = st.classOcc[b + d * P + p];
+        if (x >= 0) { cur[d]++; total++; if (unitLocked[x]) lockP[d] = p; }
+      }
+      // توزيعات العدد المتوازنة (كل يوم بين balLo و balHi) مرتبة بأقل تغيير عن الحالي
+      const combos = [], vec = new Int16Array(D);
+      (function gen(d, left) {
+        if (combos.length > 64) return;
+        if (d === D) { if (!left) combos.push(Array.from(vec)); return; }
+        for (let n = balLo[c * D + d]; n <= balHi[c * D + d] && n <= left; n++) { if (lockP[d] >= n) continue; vec[d] = n; gen(d + 1, left - n); }
+      })(0, total);
+      if (!combos.length) return false;
+      const chg = v => { let x = 0; for (let d = 0; d < D; d++) x += Math.abs(v[d] - cur[d]); return x; };
+      combos.sort((x, y) => chg(x) - chg(y));
+      // المواد (التكليفات) في الفصل: مجمعة لأن حصص نفس التكليف متماثلة
+      const la = [], lu = [], kOf = {};
+      for (let i = 0; i < mine.length; i++) {
+        const ai = unitA[mine[i]];
+        if (kOf[ai] === undefined) { kOf[ai] = la.length; la.push(ai); lu.push([]); }
+        lu[kOf[ai]].push(mine[i]);
+      }
+      const K = la.length;
+      const origK = new Int16Array(D * P).fill(-1), origDay = new Uint8Array(K * D);
+      for (let d = 0; d < D; d++) for (let p = 0; p < P; p++) {
+        const x = st.classOcc[b + d * P + p];
+        if (x >= 0 && !unitLocked[x]) { const k = kOf[unitA[x]]; origK[d * P + p] = k; origDay[k * D + d] = 1; }
+      }
+      const snap = cloneState(st), f0 = fullScore(st).score;
+      for (let i = 0; i < mine.length; i++) remove(st, mine[i]);
+      let nodes = 0, stop = false;
+      const order = [], pref = [];
+      const prefOf = s => {
+        const d = (s / P) | 0, o = origK[s], l = [];
+        if (o >= 0) l.push(o);
+        for (let k = 0; k < K; k++) if (k !== o && origDay[k * D + d]) l.push(k);
+        for (let k = 0; k < K; k++) if (k !== o && !origDay[k * D + d]) l.push(k);
+        return l;
+      };
+      // نفس المادة مرتين في اليوم: متتالية فقط
+      const seqOK = (u, s, d, p) => { const g = unitG[u]; if (!st.dayG[g * D + d]) return true; const y = p > 0 ? st.classOcc[b + s - 1] : -1; return y >= 0 && unitG[y] === g; };
+      const dfs = i => {
+        if (stop) return false;
+        if (++nodes > budget || ((nodes & 1023) === 0 && now() > deadline)) { stop = true; return false; }
+        if (i === order.length) return fullScore(st).score < f0 - 1e-9;
+        const s = order[i], d = (s / P) | 0, p = s % P, l = pref[i];
+        for (let j = 0; j < l.length; j++) {
+          const k = l[j], q = lu[k];
+          if (!q.length) continue;
+          const u = q[q.length - 1];
+          if (!seqOK(u, s, d, p) || !canPlace(st, u, s)) continue;
+          q.pop(); place(st, u, s);
+          if (dfs(i + 1)) return true;
+          remove(st, u); q.push(u);
+          if (stop) return false;
+        }
+        // معلم المادة مشغول بفصل آخر في هذه الخانة: تبديل حصتين في يوم ذلك الفصل يحرره
+        // (نفس اليوم فلا يتغير توازنه، وبلا فراغ ولا تفريق مادة ولا كسر لترتيب النجمة)
+        for (let j = 0; j < l.length; j++) {
+          const k = l[j], q = lu[k];
+          if (!q.length) continue;
+          const u = q[q.length - 1], x = st.teachOcc[unitT[u] * S + s];
+          if (x < 0 || unitLocked[x] || unitC[x] === c || !seqOK(u, s, d, p)) continue;
+          const b2 = unitC[x] * S + d * P;
+          for (let p2 = 0; p2 < P; p2++) {
+            const s2 = d * P + p2, y = st.classOcc[b2 + p2];
+            if (s2 === s || y < 0 || unitLocked[y]) continue;
+            remove(st, x); remove(st, y);
+            let okX = false, okY = false;
+            if (canPlace(st, x, s2)) { place(st, x, s2); okX = true; if (canPlace(st, y, s)) { place(st, y, s); okY = true; } }
+            if (okY && canPlace(st, u, s) && !dayParts(st, unitG[x], d).split && !dayParts(st, unitG[y], d).split) {
+              q.pop(); place(st, u, s);
+              if (dfs(i + 1)) return true;
+              remove(st, u); q.push(u);
+            }
+            if (okY) remove(st, y);
+            if (okX) remove(st, x);
+            place(st, x, s); place(st, y, s2);
+            if (stop) return false;
+          }
+        }
+        return false;
+      };
+      for (let ci = 0; ci < combos.length && ci < 6 && !stop; ci++) {
+        const v = combos[ci];
+        // الأيام التي لا يتغير عددها أولاً (تحتفظ بترتيبها لو أمكن)، ثم الأيام المتغيرة
+        const days = [];
+        for (let d = 0; d < D; d++) if (v[d] === cur[d]) days.push(d);
+        for (let d = 0; d < D; d++) if (v[d] !== cur[d]) days.push(d);
+        order.length = 0; pref.length = 0;
+        for (let i = 0; i < D; i++) { const d = days[i]; for (let p = 0; p < v[d]; p++) if (st.classOcc[b + d * P + p] < 0) { order.push(d * P + p); pref.push(prefOf(d * P + p)); } }
+        if (order.length !== mine.length) continue;
+        if (dfs(0)) return true;
+      }
+      restoreState(st, snap);
+      return false;
+    }
+    function deepBalance(st, rand, deadline) {
+      for (let round = 0; round < 50; round++) {
+        refreshImb(st);
+        if (!imb.length) return;
+        const list = imb.slice();
+        for (let i = list.length - 1; i > 0; i--) { const j = (rand() * (i + 1)) | 0, t = list[i]; list[i] = list[j]; list[j] = t; }
+        let any = false;
+        for (let i = 0; i < list.length; i++) {
+          if (now() > deadline) return;
+          if (classImb(st, list[i]) && (fixClass(st, list[i], deadline, 0, 0) || rebuildClass(st, list[i], deadline, REBUILD_NODES))) { any = true; deepFixes++; }
+        }
+        if (!any) return;
+      }
+    }
+    /**
+     * إصلاح تفريق المادة في اليوم (نفس المادة مرتين غير متتاليتين): سلسلة كيمبي داخل نفس اليوم تنقل إحدى الحصتين
+     * بجوار الأخرى — لا يتغير توازن أي فصل. يُنفَّذ أفضل نقل لو قلّت التكلفة (بأوزان الصقل التي تجعل التفريق مكلفاً)،
+     * وإلا يُعاد بناء الفصل كله (rebuildClass).
+     */
+    function fixSplits(st, deadline) {
+      if (!G) return;
+      // فراغ الطالب أغلى بكثير من التفريق هنا: الإصلاح لا يصنع فراغاً
+      const gm = gapMul; gapMul = Math.max(gapMul, STAGE_GAP) * 4;
+      fixSplits_(st, deadline);
+      gapMul = gm;
+    }
+    function fixSplits_(st, deadline) {
+      const R = FR[0].R5;
+      for (let round = 0; round < 3; round++) {
+        let any = false;
+        for (let g = 0; g < G; g++) for (let d = 0; d < D; d++) {
+          if (st.dayG[g * D + d] < 2 || !dayParts(st, g, d).split) continue;
+          if (now() > deadline) return;
+          const b = groupClass[g] * S + d * P, ps = [];
+          for (let p = 0; p < P; p++) { const y = st.classOcc[b + p]; if (y >= 0 && unitG[y] === g) ps.push(p); }
+          let bd = -1e-9, ba = -1, bt = -1;
+          for (let i = 0; i < ps.length; i++) for (let j = 0; j < ps.length; j++) {
+            if (i === j) continue;
+            for (let e = -1; e <= 1; e += 2) {
+              const pt = ps[j] + e;
+              if (pt < 0 || pt >= P || ps.indexOf(pt) >= 0) continue;
+              if (!chainApply(st, groupClass[g], d * P + ps[i], d * P + pt, R)) continue;
+              const dl = R.delta; chainUndo(st, R);
+              if (dl < bd) { bd = dl; ba = ps[i]; bt = pt; }
+            }
+          }
+          if (ba >= 0 && chainApply(st, groupClass[g], d * P + ba, d * P + bt, R)) any = true;
+          // لم يُصلح بنقل حصة واحدة: إعادة بناء الفصل كله (لا تنتج تفريقاً، وتُقبل فقط لو قلّت التكلفة)
+          else if (rebuildClass(st, groupClass[g], Math.min(now() + 80, deadline), REBUILD_NODES)) any = true;
+        }
+        if (!any) return;
+      }
+    }
+    /**
+     * مرحلة التوازن (الأخيرة): تلدين مع حركات النقل المركبة وبحث شامل دوري، ثم بحث شامل نهائي وصقل.
+     * مع خيار priorityBalance: لو بقي بُعد عن التوازن بعد 75% من المرحلة، تُجرَّب «كسر النجمة للتوازن» على نسخة،
+     * ويُقبل الناتج فقط لو قلّ البعد فعلاً بعدد لا يقل عن النجمات المكسورة، ولم تزد الأيام المتأخرة ولا فراغات الطلاب
+     * — وإلا يُسترجع الجدول الملتزم بالقاعدة.
+     */
+    function balanceStage(st, rand, end) {
+      const tB = now(), hardEnd = wantRelax ? tB + (end - tB) * 0.75 : end;
+      // تفريق المادة في اليوم مسموح مؤقتاً أثناء البحث (يسهّل نقل الحصص بين الأيام)، ثم يُزال في الصقل
+      // بتكلفة عالية — غالباً بتبديل داخل اليوم لا يغير التوازن
+      splitMul = 1;
+      improve(st, rand, hardEnd - (hardEnd - tB) * 0.12, 0.6, true);
+      deepBalance(st, rand, hardEnd - (hardEnd - tB) * 0.08);
+      splitMul = STAGE_SPLIT;
+      if (now() < hardEnd - 30) improve(st, rand, hardEnd, 0.1, true);
+      fixSplits(st, now() + Math.max(40, (hardEnd - tB) * 0.04));
+      if (!wantRelax) return;
+      const f0 = fullScore(st);
+      strictImbalance = f0.dayImbalance; strictBroken = f0.priorityBroken;
+      if (!f0.dayImbalance) { improve(st, rand, end, 0.1, true); return; }
+      const snap = cloneState(st), unSnap = best.unplaced.slice(), w = [prW, brkW];
+      // نفس أوزان مرحلة التوازن، والنجمة المكسورة (90 + 5 لكل حصة عادية قبلها) أقل قليلاً من حصة توازن (112):
+      // تُكسر النجمة فقط لو قلّ البعد بقدرها على الأقل (relaxOK)، وبأقل عدد وأقرب مكان ممكن
+      relaxPr = true; prFree = true;
+      prW = 5; brkW = 90;
+      // حصة تعذّر توزيعها بسبب القاعدة تُكمل يومها الناقص (ويُحسب كسرها ضمن الشرط النهائي)
+      fillFree(st);
+      const tR = now();
+      splitMul = 1;
+      improve(st, rand, end - (end - tR) * 0.2, 0.6, true);
+      deepBalance(st, rand, end - (end - tR) * 0.1);
+      splitMul = STAGE_SPLIT;
+      improve(st, rand, end, 0.1, true);
+      relaxPr = false; prFree = false;
+      fixSplits(st, now() + Math.max(40, (end - tR) * 0.04));
+      prW = w[0]; brkW = w[1];
+      const f1 = fullScore(st);
+      // يُقبل فقط لو قلّ البعد، وعدد النجمات المكسورة الجديدة (غير المثبتة سابقاً) لا يزيد عن مقدار النقص،
+      // ولم تزد الأيام المتأخرة ولا فراغات الطلاب ولا تفريق المواد
+      if (f1.dayImbalance < f0.dayImbalance && f1.priorityBroken - f0.priorityBroken <= f0.dayImbalance - f1.dayImbalance && f1.priorityLateStart <= f0.priorityLateStart && f1.classGaps <= f0.classGaps && f1.splits <= f0.splits) relaxUsed = true;
+      else { restoreState(st, snap); best.unplaced = unSnap; }
+    }
+
+    function improve(st, rand, deadline, tf, timeOnly) {
       const movable = [];
       for (let u = 0; u < U; u++) if (!unitLocked[u] && st.unitSlot[u] >= 0) movable.push(u);
       if (!movable.length) return;
-      // مع أولوية المواد: أقصى جهد — البحث يستمر حتى نهاية الوقت ويستخدم سلاسل كيمبي أيضاً
-      const iters = anyPr ? 2e9 : Math.min(4000000, 4000 * movable.length);
+      // مع أولوية المواد أو في مرحلة التوازن: أقصى جهد — البحث يستمر حتى نهاية الوقت
+      const iters = anyPr || timeOnly ? 2e9 : Math.min(4000000, 4000 * movable.length);
       const T0 = 3 * (tf || 1), T1 = 0.05; // tf < 1: تحسين نهائي يبدأ بحرارة أقل
-      const keysC = [], keysT = [], keysA = [];
-      const addKey = (arr, k) => { if (arr.indexOf(k) < 0) arr.push(k); };
-      const localCost = () => {
-        let sum = 0;
-        for (let i = 0; i < keysC.length; i++) sum += classDayCost(st, (keysC[i] / D) | 0, keysC[i] % D);
-        for (let i = 0; i < keysT.length; i++) sum += teacherDayCost(st, (keysT[i] / D) | 0, keysT[i] % D);
-        for (let i = 0; i < keysA.length; i++) sum += assignDayCost(st, (keysA[i] / D) | 0, keysA[i] % D);
-        return sum;
-      };
-      /**
-       * سلسلة كيمبي بين خانتين لنفس الفصل: كل حصة تنتقل للخانة الأخرى، ومعها حصة نفس المعلم وحصة نفس الفصل
-       * الموجودة هناك… حتى تنغلق السلسلة — فلا ينشأ تعارض فصل/معلم، ويمكن إعادة ترتيب أيام عدة فصول معاً.
-       */
-      const kSet = [], kFrom = [];
-      const kempe = (c, s1, s2) => {
-        kSet.length = 0; kFrom.length = 0;
-        const add = (x, from) => { if (x < 0 || kSet.indexOf(x) >= 0) return true; if (unitLocked[x] || kSet.length >= 30) return false; kSet.push(x); kFrom.push(from); return true; };
-        if (!add(st.classOcc[c * S + s1], s1) || !add(st.classOcc[c * S + s2], s2)) return false;
-        for (let i = 0; i < kSet.length; i++) {
-          const x = kSet[i], to = kFrom[i] === s1 ? s2 : s1;
-          if (!add(st.teachOcc[unitT[x] * S + to], to) || !add(st.classOcc[unitC[x] * S + to], to)) return false;
-        }
-        return kSet.length > 0;
-      };
+      const balOn = balW > 0;
+      if (balOn) refreshImb(st);
       // الحرارة تنخفض حسب التقدم في عدد المحاولات أو الوقت (أيهما أسبق) حتى لو انتهى الوقت مبكراً
       const t0 = now(), span = Math.max(1, deadline - t0);
-      let prog = 0;
+      let prog = 0, lastDeep = t0;
       for (let it = 0; it < iters; it++) {
-        if ((it & 1023) === 0) { const tn = now(); if (tn > deadline) break; prog = Math.max(it / iters, (tn - t0) / span); }
+        if ((it & 1023) === 0) {
+          const tn = now(); if (tn > deadline) break;
+          prog = Math.max(it / iters, (tn - t0) / span);
+          if (balOn && (it & 8191) === 0) {
+            refreshImb(st);
+            // بحث شامل دوري للفصول غير المتوازنة (حركات مركبة يصعب أن يصلها التلدين عشوائياً)
+            if (imb.length && tn - lastDeep > DEEP_EVERY) { deepBalance(st, rand, Math.min(deadline, tn + DEEP_BUDGET)); lastDeep = now(); refreshImb(st); }
+          }
+        }
         const temp = T0 * Math.pow(T1 / T0, Math.max(prog, it / iters));
+        if (balOn && imb.length && rand() < 0.2) { balanceMove(st, rand, temp); continue; }
         if (anyPr && rand() < 0.35) {
           const u = movable[(rand() * movable.length) | 0], s1 = st.unitSlot[u];
           // غالباً داخل نفس اليوم (إعادة ترتيب اليوم لعدة فصول معاً) وأحياناً مع يوم آخر
           const s2 = rand() < 0.6 ? ((s1 / P) | 0) * P + ((rand() * P) | 0) : (rand() * S) | 0;
-          if (s2 === s1 || !kempe(unitC[u], s1, s2)) continue;
-          const d1 = (s1 / P) | 0, d2 = (s2 / P) | 0;
-          keysC.length = 0; keysT.length = 0; keysA.length = 0;
-          for (let i = 0; i < kSet.length; i++) {
-            const x = kSet[i];
-            addKey(keysC, unitC[x] * D + d1); addKey(keysC, unitC[x] * D + d2);
-            addKey(keysT, unitT[x] * D + d1); addKey(keysT, unitT[x] * D + d2);
-            addKey(keysA, unitG[x] * D + d1); addKey(keysA, unitG[x] * D + d2);
-          }
-          const before = localCost();
-          for (let i = 0; i < kSet.length; i++) remove(st, kSet[i]);
-          let k = 0;
-          for (; k < kSet.length; k++) { const x = kSet[k], to = kFrom[k] === s1 ? s2 : s1; if (!canPlace(st, x, to)) break; place(st, x, to); }
-          if (k < kSet.length) { for (let i = 0; i < k; i++) remove(st, kSet[i]); for (let i = 0; i < kSet.length; i++) place(st, kSet[i], kFrom[i]); continue; }
-          const delta = localCost() - before;
-          if (delta <= 0 || rand() < Math.exp(-delta / temp)) continue;
-          for (let i = 0; i < kSet.length; i++) remove(st, kSet[i]);
-          for (let i = 0; i < kSet.length; i++) place(st, kSet[i], kFrom[i]);
+          if (!chainApply(st, unitC[u], s1, s2, R4)) continue;
+          if (relaxOK(R4.bad, R4.imb) && (R4.delta <= 0 || rand() < Math.exp(-R4.delta / temp))) continue;
+          chainUndo(st, R4);
           continue;
         }
         const u = movable[(rand() * movable.length) | 0];
@@ -662,21 +1132,16 @@
         const v = st.classOcc[c * S + s2];
         if (v >= 0 && unitLocked[v]) continue;
         const d1 = (s1 / P) | 0, d2 = (s2 / P) | 0;
-        keysC.length = 0; keysT.length = 0; keysA.length = 0;
-        addKey(keysC, c * D + d1); addKey(keysC, c * D + d2);
-        addKey(keysT, unitT[u] * D + d1); addKey(keysT, unitT[u] * D + d2);
-        addKey(keysA, unitG[u] * D + d1); addKey(keysA, unitG[u] * D + d2);
-        if (v >= 0) {
-          addKey(keysT, unitT[v] * D + d1); addKey(keysT, unitT[v] * D + d2);
-          addKey(keysA, unitG[v] * D + d1); addKey(keysA, unitG[v] * D + d2);
-        }
-        const before = localCost();
+        clearKeys();
+        addUnitKeys(u, d1, d2);
+        if (v >= 0) addUnitKeys(v, d1, d2);
+        const before = localCost(st), bad0 = lcBad, imb0 = lcImb;
         remove(st, u); if (v >= 0) remove(st, v);
         let ok = canPlace(st, u, s2);
         if (ok) { place(st, u, s2); if (v >= 0) { ok = canPlace(st, v, s1); if (ok) place(st, v, s1); else remove(st, u); } }
         if (!ok) { place(st, u, s1); if (v >= 0) place(st, v, s2); continue; }
-        const delta = localCost() - before;
-        if (delta <= 0 || rand() < Math.exp(-delta / temp)) continue;
+        const delta = localCost(st) - before;
+        if (relaxOK(lcBad - bad0, lcImb - imb0) && (delta <= 0 || rand() < Math.exp(-delta / temp))) continue;
         // تراجع
         remove(st, u); if (v >= 0) remove(st, v);
         place(st, u, s1); if (v >= 0) place(st, v, s2);

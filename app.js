@@ -21,7 +21,7 @@ const ROLE_NAMES = { admin: 'مدير', staff: 'موظف', teacher: 'معلم' }
 /** إعدادات لها نسخة في الوضع المخصص (KEY_X) */
 /** ذاكرة خطة الحصص اليومية (خارج Alpine حتى لا تُطلق إعادة رسم) */
 const DP_CACHE_ = { key: null, cls: null, v: null };
-const MODE_KEYS = { Periods_Per_Day: 1, Class_Periods: 1, Default_Quota: 1, Day_Rules: 1, Day_Auto: 1 };
+const MODE_KEYS = { Periods_Per_Day: 1, Class_Periods: 1, Default_Quota: 1, Day_Rules: 1, Day_Auto: 1, Priority_Balance: 1 };
 const PLAN_MODE_KEY = 'school_plan_mode';
 /** عمليات تعمل على الوضع المعروض (المخصص أو الافتراضي) */
 const MODE_ACTIONS = { savePlanGrid: 1, saveAssignment: 1, deleteAssignment: 1, enforceQuota: 1, applyPlanFix: 1, saveTimetable: 1, saveTeacher: 1, importTeachers: 1 };
@@ -208,7 +208,8 @@ const TT_ISSUE_TEXT_ = {
   teacher: 'المعلم عنده حصة أخرى في نفس الوقت', unav: 'المعلم غير متاح في هذا الوقت', class: 'أكثر من حصة للفصل في نفس الخانة',
   orphan: 'البند لم يعد في خطة الحصص', vacant: 'بند «يحتاج مدرس» لا يوضع في الجدول', extra: 'زيادة عن عدد حصص المادة في الخطة',
   range: 'خارج أيام/حصص الجدول الحالية (لا تظهر)', tday: 'تجاوز الحد اليومي للمعلم', aday: 'تجاوز الحد اليومي للمادة',
-  prio: 'قاعدة الأولوية ★: مادة نجمة بعد مادة عادية في نفس اليوم'
+  prio: 'قاعدة الأولوية ★: مادة نجمة بعد مادة عادية في نفس اليوم',
+  prioBal: 'نجمة ★ بعد مادة عادية — مسموحة لتوازن أيام الفصل (خيار التوليد)'
 };
 const TT_HARD_ = { teacher: 1, unav: 1, class: 1, orphan: 1, vacant: 1, extra: 1, range: 1, prio: 1 };
 /** مخالفات يحلها «إصلاح» بالحذف مباشرة */
@@ -290,7 +291,7 @@ function schoolApp() {
     ttView: 'grid', ttMode: 'class', ttClass: '', ttTeacher: '',
     tt: [], ttIndex: { c: {}, t: {}, iss: new WeakMap(), v: 0 }, ttDirty: false, swapFrom: null,
     cellModal: { show: false, classId: '', day: 0, period: 0 },
-    genModal: { show: false, mode: 'full', keepLocked: true, thorough: false, result: null },
+    genModal: { show: false, mode: 'full', keepLocked: true, thorough: false, starBalance: false, result: null },
     asgClass: '', asgModal: { show: false }, asgForm: {},
 
     // الدرجات
@@ -313,7 +314,7 @@ function schoolApp() {
     planMode: 'default',
     cpEdit: { show: false, custom: false, values: {}, periods: 7, quota: '', grade: '' },
     clsModal: { show: false }, clsForm: {},
-    subModal: { show: false }, subForm: {}, ttDayAuto: null, drEdit: { show: false, custom: false, rules: [] },
+    subModal: { show: false }, subForm: {}, ttDayAuto: null, ttStarBalance: null, drEdit: { show: false, custom: false, rules: [] },
     tchModal: { show: false }, tchForm: { Unavailable: [] },
     userForm: { username: '', password: '', role: 'staff', teacherId: '', perms: Object.assign({}, SchoolEngine.ROLE_PERMS.staff) },
     permEdit: { username: '', role: '', perms: {} },
@@ -1279,7 +1280,7 @@ function schoolApp() {
         if (a && !this.isVacant(a) && String(a.Class_ID) === e.classId) { e.teacherId = String(a.Teacher_ID); e.subjectId = String(a.Subject_ID); }
         return e;
       });
-      this.ttDirty = false; this.swapFrom = null; this.ttDayAuto = null;
+      this.ttDirty = false; this.swapFrom = null; this.ttDayAuto = null; this.ttStarBalance = null;
       this.reindexTT();
     },
     /** فهرسة الجدول + فحص كل خانة: تعارضات المعلم/الفصل، عدم التواجد، الحدود اليومية، وتطابقها مع الخطة */
@@ -1321,7 +1322,9 @@ function schoolApp() {
         Object.values(byCD).forEach(l => {
           let minNormal = Infinity, maxPr = -1;
           l.forEach(e => { if (this.isPriority(e.subjectId)) maxPr = Math.max(maxPr, e.period); else minNormal = Math.min(minNormal, e.period); });
-          if (maxPr > minNormal) l.forEach(e => { const pr = this.isPriority(e.subjectId); if (pr ? e.period > minNormal : e.period < maxPr) add(e, 'prio'); });
+          // الجدول مولَّد بخيار «كسر النجمة لتوازن الأيام»: المخالفة تنبيه (برتقالي) وليست تعارضاً
+          const k = this.starBalanceOn ? 'prioBal' : 'prio';
+          if (maxPr > minNormal) l.forEach(e => { const pr = this.isPriority(e.subjectId); if (pr ? e.period > minNormal : e.period < maxPr) add(e, k); });
         });
       }
       this.ttIndex = { c, t, iss, v: (this.ttIndex.v || 0) + 1 };
@@ -1435,21 +1438,27 @@ function schoolApp() {
     swapCells(classId, d1, p1, d2, p2) {
       const a = this.cellAt(classId, d1, p1), b = this.cellAt(classId, d2, p2);
       if ((a && a.locked) || (b && b.locked)) return this.notify('ألغِ تثبيت الحصة أولاً قبل نقلها', 'error');
-      const hardOf = e => (e ? this.cellIssues(e).filter(k => TT_HARD_[k]) : []);
+      // كسر النجمة المسموح (prioBal) يخص التوليد فقط لأنه يقلل فرق الأيام — التبديل اليدوي لا ينشئ كسراً جديداً
+      const blocks = k => TT_HARD_[k] || k === 'prioBal';
+      const hardOf = e => (e ? this.cellIssues(e).filter(blocks) : []);
       const before = new Set([...hardOf(a), ...hardOf(b)]);
+      const starFlags = () => this.tt.filter(e => e.classId === classId && this.cellIssues(e).some(k => k === 'prio' || k === 'prioBal')).length;
+      const flags0 = starFlags();
       const move = (x, d, p) => { if (x) { x.day = d; x.period = p; } };
       move(a, d2, p2); move(b, d1, p1);
       this.tt = this.tt.slice(); this.reindexTT();
       const fresh = [...hardOf(a), ...hardOf(b)].filter(k => !before.has(k));
-      if (fresh.length) {
-        const why = [a, b].filter(Boolean).flatMap(x => this.cellIssueTexts(x).filter((t, i) => TT_HARD_[this.cellIssues(x)[i]]));
+      const isStar = k => k === 'prio' || k === 'prioBal', other = fresh.filter(k => !isStar(k));
+      const starNew = fresh.some(isStar) || starFlags() > flags0;
+      if (other.length || starNew) {
+        const why = [a, b].filter(Boolean).flatMap(x => this.cellIssueTexts(x).filter((t, i) => other.indexOf(this.cellIssues(x)[i]) >= 0));
         move(a, d1, p1); move(b, d2, p2);
         this.tt = this.tt.slice(); this.reindexTT();
-        return this.notify('لم يتم التبديل: ' + (why[0] || 'ينشئ تعارضاً'), 'error');
+        return this.notify('لم يتم التبديل: ' + (why[0] || (starNew ? TT_ISSUE_TEXT_.prio : 'ينشئ تعارضاً')), 'error');
       }
       this.ttDirty = true;
-      const warn = [a, b].filter(Boolean).some(x => this.isTTWarn(x));
-      this.notify(warn ? 'تم التبديل (تنبيه: تجاوز حد يومي — باللون البرتقالي)' : 'تم التبديل', warn ? 'error' : 'ok');
+      const warn = [a, b].filter(Boolean).flatMap(x => (this.isTTWarn(x) ? this.cellIssueTexts(x) : []))[0];
+      this.notify(warn ? 'تم التبديل (تنبيه باللون البرتقالي: ' + warn + ')' : 'تم التبديل', warn ? 'error' : 'ok');
     },
     clearTT() {
       this.confirmAction('مسح الجدول الحالي (ما عدا الحصص المثبتة)؟ لن يُحفظ إلا بعد الضغط على حفظ.', () => {
@@ -1483,7 +1492,7 @@ function schoolApp() {
       const max = list.reduce((m, x) => Math.max(m, x.load), 0);
       return { list, need: max ? Math.ceil(max / Math.max(1, this.days.length)) : 0 };
     },
-    openGenerate(mode) { this.genModal = { show: true, mode: mode || 'full', keepLocked: true, thorough: false, result: null }; },
+    openGenerate(mode) { this.genModal = { show: true, mode: mode || 'full', keepLocked: true, thorough: false, starBalance: this.starBalanceOn, result: null }; },
     /** تشغيل المولّد في الخلفية (Web Worker) حتى لا تتجمد الشاشة؛ وإن تعذر يعمل مباشرة */
     runScheduler_(input) {
       const direct = () => window.SchoolScheduler.generate(input);
@@ -1529,6 +1538,8 @@ function schoolApp() {
             assignments: this.planA.filter(a => !this.isVacant(a)).map(a => ({ id: String(a.ID), classId: String(a.Class_ID), teacherId: String(a.Teacher_ID), subjectId: String(a.Subject_ID), periods: this.num(a.Periods), maxPerDay: this.num(a.Max_Per_Day), label: this.subjectName(a.Subject_ID), priority: this.isPriority(a.Subject_ID), range: range(a.Subject_ID) })),
             locked: keep.filter(e => !this.cellIssues(e).some(k => TT_FIX_[k])).map(e => ({ classId: e.classId, day: e.day, period: e.period, assignmentId: e.assignmentId })),
             priorityFirst: this.priorityActive,
+            // كسر قاعدة النجمة فقط لو قلّ فرق الحصص بين أيام الفصل (وبقدره)
+            priorityBalance: this.priorityActive && !!this.genModal.starBalance,
             seed: Math.floor(Math.random() * 1e9),
             // قاعدة الأولوية ★ تحتاج بحثاً أطول (أقصى جهد)
             timeLimitMs: this.priorityActive ? (this.genModal.thorough ? 25000 : 8000) : (this.genModal.thorough ? 15000 : 4000)
@@ -1541,6 +1552,8 @@ function schoolApp() {
             res.dayText = input.autoDays.map(r => this.ruleText(Object.assign({}, autoRules.find(a => a.id === r.id))));
           }
           this.tt = res.placements.map(p => ({ classId: p.classId, day: p.day, period: p.period, subjectId: p.subjectId, teacherId: p.teacherId, assignmentId: p.assignmentId, locked: p.locked && wasLocked.has(p.classId + '|' + p.day + '|' + p.period) }));
+          res.starBalance = input.priorityBalance;
+          this.ttStarBalance = input.priorityBalance;
           this.ttDirty = true; this.swapFrom = null; this.reindexTT();
           res.lockedDropped = (res.warnings || []).filter(w => w.type === 'lockedDropped').length;
           this.genModal.result = res;
@@ -1566,9 +1579,10 @@ function schoolApp() {
       this.ttDirty = false;
       const data = { rows };
       if (this.ttDayAuto) data.DayAuto = this.ttDayAuto;
+      if (this.ttStarBalance !== null) data.PriorityBalance = this.ttStarBalance ? '1' : '';
       const res = await this.run('saveTimetable', data, bad ? 'تم حفظ الجدول — يوجد ' + bad + ' تعارض (باللون الأحمر)' : 'تم حفظ الجدول');
       if (!res) this.ttDirty = true;
-      else this.ttDayAuto = null;
+      else { this.ttDayAuto = null; this.ttStarBalance = null; }
     },
     openAsgModal(a) {
       this.asgForm = a ? Object.assign({}, a) : { Class_ID: this.asgClass, Subject_ID: '', Teacher_ID: '', Periods: 2, Max_Per_Day: 0, Notes: '' };

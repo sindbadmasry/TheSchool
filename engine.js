@@ -143,7 +143,7 @@ function allowed_(action, data, user) {
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
 const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name',
   'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section', 'Quota_Priority',
-  'Class_Periods', 'Custom_Home', 'Priority_First', 'Priority_Subjects', 'Day_Rules', 'Day_Auto'];
+  'Class_Periods', 'Custom_Home', 'Priority_First', 'Priority_Subjects', 'Day_Rules', 'Day_Auto', 'Priority_Balance'];
 /**
  * الوضع المخصص: نفس العمليات (الخطة، الجدول، النصاب، عدد الحصص) تعمل على نسخة منفصلة عند إرسال _mode = 'custom' (للمدير فقط).
  * الجداول البديلة، وحقل النصاب البديل، ومفاتيح الإعدادات البديلة (Periods_Per_Day_X ...).
@@ -151,7 +151,8 @@ const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'P
 const ALT_SHEETS_ = { Assignments: 'Assignments_X', Timetable: 'Timetable_X' };
 /** إعدادات ميزات محذوفة: تُمسح عند أول حفظ للإعدادات */
 const OBSOLETE_SETTINGS_ = { Default_Plan: 1, Default_Plan_X: 1 };
-const MODE_SETTINGS_ = { Periods_Per_Day: 1, Class_Periods: 1, Default_Quota: 1, Day_Rules: 1, Day_Auto: 1 };
+// Priority_Balance: الجدول المحفوظ وُلِّد بخيار «كسر النجمة لتوازن الأيام» (مخالفاته تظهر كتنبيه لا تعارض)
+const MODE_SETTINGS_ = { Periods_Per_Day: 1, Class_Periods: 1, Default_Quota: 1, Day_Rules: 1, Day_Auto: 1, Priority_Balance: 1 };
 let CUSTOM_ = false;
 const sn_ = n => (CUSTOM_ && ALT_SHEETS_[n]) || n;
 const sk_ = k => (CUSTOM_ && MODE_SETTINGS_[k] ? k + '_X' : k);
@@ -1195,6 +1196,8 @@ function saveTimetable_(data) {
   });
   // أيام القواعد التلقائية التي اختارها التوليد تُحفظ مع الجدول (قبل المطابقة لأنها تحدد نهاية كل يوم)
   if (data.DayAuto !== undefined) saveSettings_({ values: { Day_Auto: data.DayAuto } });
+  // الجدول وُلِّد بخيار «كسر النجمة لتوازن الأيام» أم لا (يُحفظ مع الجدول)
+  if (data.PriorityBalance !== undefined) saveSettings_({ values: { Priority_Balance: data.PriorityBalance } });
   const res = syncTimetableRows_(rows);
   writeAll_('Timetable', res.rows);
   saveSetting_('Timetable_Saved_At', new Date().toISOString());
@@ -1857,7 +1860,7 @@ function saveSettings_(data) {
     }
     if (k === 'Quota_Priority') v = v === 'quota' ? 'quota' : 'plan';
     // أولوية التوزيع من الحصة الأولى: تفعيل + مواد النجمة (معرّفات مواد موجودة)
-    if (k === 'Priority_First') v = v === true || v === '1' || v === 1 ? '1' : '';
+    if (k === 'Priority_First' || k === 'Priority_Balance') v = v === true || v === '1' || v === 1 ? '1' : '';
     if (k === 'Priority_Subjects') {
       const ids = {}; readSheet_('Subjects').forEach(x => { ids[String(x.ID)] = 1; });
       const arr = (Array.isArray(v) ? v : parseJson_(v, [])).map(String).filter((x, i, a) => ids[x] && a.indexOf(x) === i);
