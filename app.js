@@ -378,6 +378,7 @@ function schoolApp() {
       else { obj.from = ''; obj.to = ''; }
     },
     notify(message, type = 'ok') {
+      if (type === 'error' && this.fieldErr) this.fieldErr(message);
       clearTimeout(this.toast.timer);
       this.toast.message = message; this.toast.type = type; this.toast.show = true;
       this.toast.timer = setTimeout(() => this.toast.show = false, 3200);
@@ -1613,7 +1614,9 @@ function schoolApp() {
       }
       await save(false);
     },
-    deleteAsg(a) { this.confirmAction('حذف ' + this.subjectName(a.Subject_ID) + ' من خطة ' + this.className(a.Class_ID) + '؟', () => this.run('deleteAssignment', { id: a.ID }, 'تم الحذف')); },
+    /** مفتاح بند الخطة للحذف مع «تراجع» (الوضع المخصص نسخة بنفس الأرقام) */
+    asgKey(a) { return 'asg:' + (this.custom ? 'x:' : '') + a.ID; },
+    deleteAsg(a) { this.softDelete(this.asgKey(a), 'حُذفت ' + this.subjectName(a.Subject_ID) + ' من خطة ' + this.className(a.Class_ID), this.quietCall('deleteAssignment', { id: a.ID })); },
     async copyPlan(fromClassId) {
       const src = this.classAssignments(fromClassId).filter(a => !this.isVacant(a));
       const target = this.asgClass;
@@ -1794,15 +1797,26 @@ function schoolApp() {
     deletePayment(p) { if (p._pending) return this.notify('انتظر حتى يُرسل الإيصال للخادم', 'error'); this.confirmAction('حذف إيصال ' + this.fmt(p.Amount) + ' ج؟', () => this.run('deleteFeePayment', { id: p.ID }, 'تم الحذف')); },
     openPlanModal(f) { this.planForm = f ? Object.assign({}, f) : { Name: '', Grade: '', Amount: '', Notes: '' }; this.planModal.show = true; },
     async savePlan() { if (await this.run('saveFeePlan', this.planForm, 'تم الحفظ')) this.planModal.show = false; },
-    deletePlan(f) { this.confirmAction('حذف بند "' + f.Name + '"؟', () => this.run('deleteFeePlan', { id: f.ID }, 'تم الحذف')); },
+    deletePlan(f) { this.softDelete('fee:' + f.ID, 'حُذف بند "' + f.Name + '"', this.quietCall('deleteFeePlan', { id: f.ID })); },
     openExpModal() { this.expForm = { Date: this.today(), Description: '', Category: '', Amount: '', Notes: '' }; this.expModal.show = true; },
-    async saveExpense() { if (await this.run('saveExpense', this.expForm, 'تم تسجيل المصروف')) this.expModal.show = false; },
-    deleteExpense(p) { if (p._pending) return this.notify('انتظر حتى يُرسل المصروف للخادم', 'error'); this.confirmAction('حذف المصروف "' + p.Description + '"؟', () => this.run('deleteExpense', { id: p.ID }, 'تم الحذف')); },
+    async saveExpense() {
+      // نفس شروط الخادم قبل وضعه في الطابور (حتى لا يُرفض لاحقاً بعد غلق النموذج)
+      if (!String(this.expForm.Description || '').trim()) return this.notify('أدخل البيان', 'error');
+      if (!(this.num(this.expForm.Amount) > 0)) return this.notify('أدخل المبلغ', 'error');
+      if (await this.run('saveExpense', this.expForm, 'تم تسجيل المصروف')) this.expModal.show = false;
+    },
+    deleteExpense(p) { if (p._pending) return this.notify('انتظر حتى يُرسل المصروف للخادم', 'error'); this.softDelete('exp:' + p.ID, 'حُذف المصروف "' + p.Description + '"', this.quietCall('deleteExpense', { id: p.ID })); },
 
     /* ================= الإدارة ================= */
     openClassModal(c) { this.clsForm = c ? Object.assign({}, c) : { Name: '', Grade: '', Section: '', Room: '', Homeroom_Teacher_ID: '', Notes: '', Gender_Mode: '' }; this.clsModal.show = true; },
     async saveClass() { if (await this.run('saveClass', this.clsForm, 'تم الحفظ')) this.clsModal.show = false; },
-    deleteClass(c) { this.confirmAction('حذف الفصل "' + c.Name + '"؟', () => this.run('deleteClass', { id: c.ID }, 'تم الحذف')); },
+    deleteClass(c) {
+      // نفس شروط الخادم قبل إخفاء الصف (حتى لا يختفي ثم يرجع)
+      const id = String(c.ID);
+      if (this.data.Students.some(s => String(s.Class_ID) === id)) return this.notify('لا يمكن حذف فصل به طلاب. انقل الطلاب أولاً.', 'error');
+      if (this.data.Assignments.some(a => String(a.Class_ID) === id)) return this.notify('احذف خطة حصص هذا الفصل أولاً.', 'error');
+      this.softDelete('cls:' + id, 'حُذف الفصل "' + c.Name + '"', this.quietCall('deleteClass', { id: c.ID }));
+    },
     openSubjectModal(s) {
       this.subForm = s ? Object.assign({}, s) : { Name: '', Color: SUBJECT_COLORS[this.data.Subjects.length % SUBJECT_COLORS.length], Notes: '' };
       const m = /^(\d+)-(\d+)$/.exec(String(this.subForm.Period_Range || ''));
@@ -1817,7 +1831,12 @@ function schoolApp() {
       if (await this.run('saveSubject', data, 'تم الحفظ')) this.subModal.show = false;
     },
     rangeText(s) { const m = /^(\d+)-(\d+)$/.exec(String((s && s.Period_Range) || '')); return m ? 'الحصص ' + m[1] + '–' + m[2] : ''; },
-    deleteSubject(s) { this.confirmAction('حذف المادة "' + s.Name + '"؟', () => this.run('deleteSubject', { id: s.ID }, 'تم الحذف')); },
+    deleteSubject(s) {
+      const id = String(s.ID);
+      if (this.data.Assignments.some(a => String(a.Subject_ID) === id)) return this.notify('المادة مستخدمة في خطة الحصص', 'error');
+      if (this.data.Exams.some(x => String(x.Subject_ID) === id)) return this.notify('المادة عليها امتحانات مسجلة', 'error');
+      this.softDelete('sub:' + id, 'حُذفت المادة "' + s.Name + '"', this.quietCall('deleteSubject', { id: s.ID }));
+    },
     /** المعلمون في الإدارة بعد البحث (الاسم، التخصص، الهاتف، المواد والفصول التي يدرّسها) وفلتر المادة */
     get filteredTeachers() {
       const words = nameKey(this.tchSearch).split(' ').filter(Boolean), sub = this.tchSubject;
@@ -1856,6 +1875,7 @@ function schoolApp() {
     },
     /** حفظ المعلم مع مواده وفصوله (المادة في فصل مع معلم آخر تُنقل منه بعد التأكيد) */
     async saveTeacher() {
+      if (!String(this.tchForm.Name || '').trim()) return this.notify('أدخل اسم المعلم', 'error');
       const err = this.tchTeachingError();
       if (err) return this.notify(err, 'error');
       const moves = this.tchMoves(), q = this.num(this.tchForm.Quota) || (this.tchForm.Quota === '' || this.tchForm.Quota === null || this.tchForm.Quota === undefined ? this.defaultQuota : 0), total = this.tchTeachingTotal;
@@ -1867,11 +1887,16 @@ function schoolApp() {
       if (warn) this.confirmAction(warn + 'متابعة؟', () => go(!!moves.length));
       else go(false);
     },
-    deleteTeacher(t) { this.confirmAction('حذف المعلم "' + t.Name + '"؟', () => this.run('deleteTeacher', { id: t.ID }, 'تم الحذف')); },
+    deleteTeacher(t) {
+      const id = String(t.ID);
+      if (this.data.Assignments.some(a => String(a.Teacher_ID) === id)) return this.notify('المعلم مسند له حصص في خطة الحصص. غيّرها أولاً.', 'error');
+      if (this.data.Users.some(u => String(u.Teacher_ID) === id)) return this.notify('المعلم مرتبط بحساب مستخدم. احذف الحساب أولاً.', 'error');
+      this.softDelete('tch:' + id, 'حُذف المعلم "' + t.Name + '"', this.quietCall('deleteTeacher', { id: t.ID }));
+    },
     async addUser() {
       const f = this.userForm;
       const data = { username: f.username, password: f.password, role: f.role, teacherId: f.teacherId, perms: f.role === 'admin' ? null : SchoolEngine.cleanPerms(f.perms) };
-      if (await this.run('addUser', data, 'تمت إضافة المستخدم')) this.userForm = { username: '', password: '', role: 'staff', teacherId: '', perms: Object.assign({}, SchoolEngine.ROLE_PERMS.staff) };
+      if (await this.withFe('usr', () => this.run('addUser', data, 'تمت إضافة المستخدم'))) this.userForm = { username: '', password: '', role: 'staff', teacherId: '', perms: Object.assign({}, SchoolEngine.ROLE_PERMS.staff) };
     },
     /** الدور يغيّر الصلاحيات المبدئية (يمكن تعديلها بعد ذلك صفحة صفحة) */
     setUserRole(role) { this.userForm.role = role; this.userForm.perms = Object.assign({}, SchoolEngine.ROLE_PERMS[role] || {}); },
@@ -1895,7 +1920,10 @@ function schoolApp() {
     async savePermEdit() {
       if (await this.run('setUserPerms', { username: this.permEdit.username, perms: SchoolEngine.cleanPerms(this.permEdit.perms) }, 'تم حفظ الصلاحيات — تُطبق عند المزامنة القادمة على جهاز المستخدم')) this.permEdit = { username: '', role: '', perms: {} };
     },
-    deleteUser(u) { this.confirmAction('حذف المستخدم ' + u.Username + '؟', () => this.run('deleteUser', { username: u.Username }, 'تم الحذف')); },
+    deleteUser(u) {
+      if (u.Username === this.user.username) return this.notify('لا يمكنك حذف حسابك الحالي', 'error');
+      this.softDelete('usr:' + u.Username, 'حُذف المستخدم ' + u.Username, this.quietCall('deleteUser', { username: u.Username }));
+    },
     async resetPassword() {
       if (await this.run('resetPassword', this.resetForm, 'تم تغيير كلمة المرور')) this.resetForm = { username: '', password: '' };
     },

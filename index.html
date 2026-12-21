@@ -30,6 +30,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 [x-cloak] { display: none !important; }
 .tt-flash { outline: 3px solid #6366f1; outline-offset: 2px; animation: ttflash .6s ease-in-out 5 alternate; position: relative; z-index: 2; }
 @keyframes ttflash { from { outline-color: #6366f1; transform: scale(1); } to { outline-color: rgba(99,102,241,.25); transform: scale(1.06); } }
+.undo-timer { width: 100%; animation: undotimer 5s linear forwards; }
+.inp[data-bad] { border-color: #f43f5e !important; box-shadow: 0 0 0 3px rgba(244,63,94,.15); }
+.fe-msg { color: #e11d48; font-size: 12px; font-weight: 800; margin-top: 4px; }
+.fe-msg::before { content: "\f06a"; font-family: "Font Awesome 6 Free"; font-weight: 900; margin-left: 4px; }
+@keyframes undotimer { from { width: 100%; } to { width: 0; } }
 .tt-drop { outline: 3px dashed #6366f1; outline-offset: 1px; }
 .custom-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; }
 .custom-scrollbar::-webkit-scrollbar-thumb { background-color: #cbd5e1; border-radius: 10px; }
@@ -88,6 +93,19 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 <div x-show="toast.show" x-cloak x-transition class="fixed top-4 inset-x-4 z-[4000] flex justify-center pointer-events-none">
   <div class="px-5 py-3 rounded-2xl shadow-2xl font-black text-sm text-white max-w-md text-center" :class="toast.type === 'error' ? 'bg-rose-600' : 'bg-emerald-600'" x-text="toast.message"></div>
 </div>
+<!-- تراجع عن الحذف البسيط (5 ثوانٍ قبل الإرسال للخادم) -->
+<template x-for="b in (undoBox.show ? [undoBox] : [])" :key="b.key">
+  <div class="fixed inset-x-3 bottom-24 lg:bottom-6 z-[3500] flex justify-center pointer-events-none" data-undo-bar>
+    <div class="pointer-events-auto w-full max-w-md bg-slate-900 text-white rounded-2xl shadow-2xl overflow-hidden">
+      <div class="flex items-center gap-3 px-4 py-2">
+        <i class="fa-solid fa-trash-can text-rose-300"></i>
+        <div class="flex-1 min-w-0 text-sm font-bold truncate" x-text="b.text"></div>
+        <button @click="undoDel()" class="shrink-0 min-h-[40px] px-4 rounded-xl bg-white/15 hover:bg-white/25 font-black text-sm text-amber-300" data-undo><i class="fa-solid fa-rotate-left ml-1"></i>تراجع</button>
+      </div>
+      <div class="h-1 bg-white/10"><div class="h-full bg-amber-300 undo-timer"></div></div>
+    </div>
+  </div>
+</template>
 
 <!-- شاشة الدخول -->
 <div x-show="!isLoggedIn" x-cloak class="fixed inset-0 z-[2000] bg-gradient-to-br from-indigo-50 to-slate-100 flex items-center justify-center p-6 overflow-y-auto">
@@ -952,7 +970,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         </div>
         <div class="space-y-2">
           <template x-for="a in classAssignments(asgClass)" :key="a.ID">
-            <div class="card p-3 flex items-center gap-3" :class="isVacant(a) && 'border-2 border-amber-300 bg-amber-50/60'" :data-vacant="isVacant(a) ? 1 : null">
+            <div x-show="!isDel(asgKey(a))" class="card p-3 flex items-center gap-3" :class="isVacant(a) && 'border-2 border-amber-300 bg-amber-50/60'" :data-vacant="isVacant(a) ? 1 : null">
               <span class="w-3 h-10 rounded-full" :style="'background:' + subjectColor(a.Subject_ID)"></span>
               <div class="flex-1">
                 <p class="font-black text-sm"><span x-text="subjectName(a.Subject_ID)"></span><i x-show="priorityOn && isPriority(a.Subject_ID)" class="fa-solid fa-star text-amber-400 text-xs mr-1" title="أولوية من الحصة الأولى"></i></p>
@@ -1221,26 +1239,70 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 <label class="btn bg-emerald-600 text-white text-xs flex items-center justify-center cursor-pointer"><i class="fa-solid fa-upload ml-1"></i> رفع شيت Excel<input type="file" accept=".xlsx,.xls,.ods,.csv" @change="ctlEntryUpload($event)" class="hidden" id="ctlXlsUp"></label>
               </div>
               <p class="text-[10px] font-bold text-slate-400">الشيت فيه كل المواد بأرقام الجلوس: املأه (رقم أو «غ» للغائب) ثم ارفعه، راجع الدرجات ثم احفظ.</p>
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-bold text-slate-600">
+                <label class="flex items-center gap-2 cursor-pointer min-h-[36px]"><input type="checkbox" class="w-4 h-4 accent-indigo-600" :checked="ctlAuto" @change="setCtlAuto($event.target.checked)" data-ctl-auto> حفظ تلقائي بعد الكتابة</label>
+                <div x-show="wide" class="seg text-[11px]" data-ctl-layout>
+                  <button @click="setCtlGrid(false)" :class="!ctlGrid && 'on'"><i class="fa-solid fa-list-ol ml-1"></i>مادة مادة</button>
+                  <button @click="setCtlGrid(true)" :class="ctlGrid && 'on'" data-ctl-grid-btn><i class="fa-solid fa-table-cells ml-1"></i>كل المواد (جدول)</button>
+                </div>
+                <span class="text-[10px] text-slate-400">Enter أو ↓ للطالب التالي، ↑ للسابق<span x-show="ctlGridOn">، ← → بين المواد</span></span>
+              </div>
               <div x-show="ctl.upload" class="text-[11px] font-bold p-2 rounded-xl" :class="ctl.upload && (ctl.upload.bad.length || ctl.upload.unknown) ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'">
                 <p x-text="ctl.upload ? 'من ' + ctl.upload.file + ': ' + ctl.upload.filled + ' درجة' + (ctl.upload.unknown ? ' — ' + ctl.upload.unknown + ' صف لم يُعرف طالبه' : '') : ''"></p>
                 <template x-for="b in (ctl.upload ? ctl.upload.bad.slice(0, 8) : [])" :key="b"><p class="text-rose-700" x-text="'✗ ' + b"></p></template>
               </div>
               <p x-show="ctlCfg.locked" class="text-[11px] font-black text-emerald-700 bg-emerald-50 p-2 rounded-xl"><i class="fa-solid fa-lock ml-1"></i> النتيجة معتمدة — الرصد مغلق</p>
             </div>
-            <div class="card divide-y" id="ctlEntryList">
-              <template x-for="r in ctlEntryRows.slice(0, ctl.limit)" :key="r.id">
+            <div x-show="!ctlGridOn" class="card divide-y" id="ctlEntryList">
+              <template x-for="(r, i) in ctlEntryRows.slice(0, ctl.limit)" :key="r.id">
                 <div class="flex items-center gap-2 p-2">
                   <span class="w-14 text-center font-black text-indigo-700 tabular-nums text-sm shrink-0" x-text="r.seat || '—'"></span>
                   <div class="flex-1 min-w-0"><p class="font-black text-sm truncate" x-text="r.name"></p><p class="text-[10px] font-bold text-slate-400" x-text="r.className + (ctl.session === 'second' && r.cells[ctl.subject] ? ' — آخر العام: ' + (r.cells[ctl.subject] || {}).before + '/' + (r.cells[ctl.subject] || {}).beforeMax : '')"></p></div>
-                  <input type="text" inputmode="decimal" :value="(entry.map[ctl.subject] || {})[r.id]" @input="entry.map[ctl.subject] && ((entry.map[ctl.subject] || {})[r.id] = $event.target.value)" :disabled="!!ctlCfg.locked" class="w-16 inp inp-sm text-center font-black tabular-nums" :data-sid="r.id"
-                    :class="ctlBad(ctl.subject, (entry.map[ctl.subject] || {})[r.id]) ? 'border-rose-500 bg-rose-50 text-rose-700' : (String((entry.map[ctl.subject] || {})[r.id]) !== (entry.base[ctl.subject] || {})[r.id] ? 'border-amber-400 bg-amber-50' : '')">
-                  <button @click="ctlAbsent(r.id)" :disabled="!!ctlCfg.locked" class="w-9 h-9 rounded-xl font-black text-sm shrink-0" :class="(entry.map[ctl.subject] || {})[r.id] === 'غ' ? 'bg-rose-500 text-white' : 'bg-slate-100 text-slate-400'">غ</button>
+                  <input type="text" inputmode="decimal" enterkeyhint="next" :value="(entry.map[ctl.subject] || {})[r.id]" @input="ctlEntryInput(ctl.subject, r.id, $event.target.value)" @keydown="ctlEntryKey($event)" @focus="$event.target.select()" :disabled="!!ctlCfg.locked" class="w-16 inp inp-sm text-center font-black tabular-nums" :data-sid="r.id" :data-gr="i"
+                    :class="ctlCellCls(ctl.subject, r.id)">
+                  <button @click="ctlAbsent(r.id); ctlArm()" :disabled="!!ctlCfg.locked" class="w-9 h-9 rounded-xl font-black text-sm shrink-0" :class="(entry.map[ctl.subject] || {})[r.id] === 'غ' ? 'bg-rose-500 text-white' : 'bg-slate-100 text-slate-400'">غ</button>
                 </div>
               </template>
               <p x-show="!ctlEntryRows.length" class="text-center text-slate-400 font-bold py-8 text-sm">لا يوجد طلاب</p>
             </div>
-            <button x-show="ctlEntryRows.length > ctl.limit" @click="ctl.limit += 200" class="w-full btn btn-s">عرض المزيد</button>
-            <div class="sticky bottom-20 z-10">
+            <!-- كل المواد كجدول (كمبيوتر): الأسهم و Enter تتنقل بين الخانات -->
+            <template x-if="ctlGridOn">
+              <div class="card overflow-hidden" data-ctl-grid>
+                <div class="overflow-auto max-h-[70vh]" id="ctlGrid">
+                  <table class="w-full text-xs text-center border-separate border-spacing-0">
+                    <thead class="sticky top-0 z-10">
+                      <tr class="bg-indigo-950 text-white">
+                        <th class="p-2 sticky right-0 bg-indigo-950 z-10">الجلوس</th><th class="p-2 text-right sticky right-14 bg-indigo-950 z-10 min-w-[10rem]">الطالب</th>
+                        <template x-for="sb in ctlSubjects" :key="sb.id"><th class="p-2 whitespace-nowrap"><span x-text="sb.name"></span><span class="block text-[9px] text-indigo-300" x-text="'من ' + sb.max"></span></th></template>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <template x-for="(r, i) in ctlGridRows.slice(0, ctl.limit)" :key="r.id">
+                        <tr class="odd:bg-white even:bg-slate-50">
+                          <td class="p-1.5 font-black text-indigo-700 tabular-nums sticky right-0 bg-inherit w-14" x-text="r.seat || '—'"></td>
+                          <td class="p-1.5 text-right font-bold sticky right-14 bg-inherit"><p class="truncate max-w-[14rem]" x-text="r.name"></p><p class="text-[10px] text-slate-400" x-text="r.className"></p></td>
+                          <template x-for="(sb, j) in ctlSubjects" :key="sb.id">
+                            <td class="p-1">
+                              <template x-if="entry.map[sb.id] && (r.id in entry.map[sb.id])">
+                                <input type="text" inputmode="decimal" :value="entry.map[sb.id][r.id]" @input="ctlEntryInput(sb.id, r.id, $event.target.value)" @keydown="ctlEntryKey($event)" @focus="$event.target.select()" :disabled="!!ctlCfg.locked"
+                                  class="w-14 inp inp-sm !px-1 text-center font-black tabular-nums" :class="ctlCellCls(sb.id, r.id, 1)" :data-gr="i" :data-gc="j" :data-grid-sid="r.id" :data-grid-sub="sb.id">
+                              </template>
+                              <template x-if="!(entry.map[sb.id] && (r.id in entry.map[sb.id]))"><span class="text-slate-300">—</span></template>
+                            </td>
+                          </template>
+                        </tr>
+                      </template>
+                    </tbody>
+                  </table>
+                  <p x-show="!ctlGridRows.length" class="text-center text-slate-400 font-bold py-8 text-sm">لا يوجد طلاب</p>
+                </div>
+              </div>
+            </template>
+            <button x-show="(ctlGridOn ? ctlGridRows : ctlEntryRows).length > ctl.limit" @click="ctl.limit += 200" class="w-full btn btn-s">عرض المزيد</button>
+            <div class="sticky bottom-20 lg:bottom-4 z-10 space-y-1.5">
+              <div x-show="ctlAuto && ctlSaveText" class="flex justify-center"><span class="px-3 py-1 rounded-full text-[11px] font-black shadow" data-ctl-save-st :data-st="ctlSaveSt"
+                :class="{ saved: 'bg-emerald-600 text-white', saving: 'bg-indigo-600 text-white', wait: 'bg-slate-700 text-white', bad: 'bg-amber-500 text-white', offline: 'bg-rose-600 text-white', error: 'bg-rose-600 text-white' }[ctlSaveSt] || ''">
+                <i class="fa-solid ml-1" :class="ctlSaveSt === 'saving' ? 'fa-spinner fa-spin' : ctlSaveSt === 'saved' ? 'fa-cloud' : ctlSaveSt === 'wait' ? 'fa-pen' : 'fa-triangle-exclamation'"></i><span x-text="ctlSaveText"></span></span></div>
               <button @click="ctlEntrySave()" :disabled="!!ctlCfg.locked || !ctlChanges.n" class="w-full btn btn-p shadow-lg disabled:opacity-50" id="ctlEntrySave">
                 <i class="fa-solid fa-floppy-disk ml-1"></i> <span x-text="ctlChanges.n ? 'حفظ ' + ctlChanges.n + ' درجة' + (ctlChanges.bad ? ' (' + ctlChanges.bad + ' خطأ)' : '') : (ctlChanges.bad ? ctlChanges.bad + ' درجة غير صحيحة' : 'لا توجد تعديلات')"></span>
               </button>
@@ -1663,7 +1725,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <button @click="openExpModal()" class="w-full btn bg-rose-600 text-white py-3"><i class="fa-solid fa-receipt ml-1"></i> تسجيل مصروف</button>
         <div class="card p-4 divide-y">
           <template x-for="p in filteredExpenses" :key="p.ID">
-            <div class="flex justify-between items-center py-2 text-sm">
+            <div x-show="!isDel('exp:' + p.ID)" class="flex justify-between items-center py-2 text-sm">
               <div><p class="font-black" x-text="p.Description"></p><p class="text-[10px] text-slate-400 font-bold"><i x-show="p._pending" class="fa-regular fa-clock text-amber-500 ml-1" title="في انتظار الإرسال"></i><span x-text="p.Date + (p.Category ? ' — ' + p.Category : '') + ' — ' + p.User"></span></p></div>
               <div class="flex items-center gap-1"><span class="font-black text-rose-600 tabular-nums" x-text="fmt(p.Amount)"></span><button x-show="can('finance', 'd')" @click="deleteExpense(p)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button></div>
             </div>
@@ -1677,7 +1739,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <p class="text-xs font-bold text-slate-500">بنود الرسوم المطلوبة من كل طالب. اترك "الصف" فارغاً ليُطبق البند على كل الصفوف. يمكن تحديد خصم لكل طالب من بياناته.</p>
         <button @click="openPlanModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> بند جديد</button>
         <template x-for="f in data.FeePlans" :key="f.ID">
-          <div class="card p-3 flex items-center gap-3">
+          <div x-show="!isDel('fee:' + f.ID)" class="card p-3 flex items-center gap-3">
             <div class="flex-1"><p class="font-black text-sm" x-text="f.Name"></p><p class="text-[11px] text-slate-500 font-bold" x-text="f.Grade || 'كل الصفوف'"></p></div>
             <span class="font-black text-indigo-600" x-text="fmt(f.Amount) + ' ج'"></span>
             <button @click="openPlanModal(f)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
@@ -1781,7 +1843,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         </div>
         <button x-show="can('data', 'e')" @click="openClassModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> فصل جديد</button>
         <template x-for="c in classes" :key="c.ID">
-          <div class="card p-3 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <div x-show="!isDel('cls:' + c.ID)" class="card p-3 flex flex-wrap items-center gap-x-2 gap-y-1" data-cls-row>
             <div class="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center"><i class="fa-solid fa-door-open"></i></div>
             <div class="flex-1 min-w-[9rem]"><p class="font-black text-sm" x-text="c.Name"></p><p class="text-[11px] text-slate-500 font-bold" x-text="[c.Grade, c.Room ? 'غرفة ' + c.Room : '', c.Homeroom_Teacher_ID ? 'رائد: ' + teacherName(c.Homeroom_Teacher_ID) : ''].filter(Boolean).join(' — ')"></p></div>
             <span x-show="c.Gender_Mode" class="chip" :class="c.Gender_Mode === 'بنات' ? 'bg-pink-50 text-pink-700' : (c.Gender_Mode === 'بنين' ? 'bg-sky-50 text-sky-700' : 'bg-slate-100 text-slate-600')" x-text="c.Gender_Mode"></span>
@@ -1797,7 +1859,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <div x-show="can('data') && admView === 'subjects'" class="space-y-2">
         <button x-show="can('data', 'e')" @click="openSubjectModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> مادة جديدة</button>
         <template x-for="s in subjects" :key="s.ID">
-          <div class="card p-3 flex items-center gap-3">
+          <div x-show="!isDel('sub:' + s.ID)" class="card p-3 flex items-center gap-3" data-sub-row>
             <span class="w-4 h-10 rounded-full" :style="'background:' + subjectColor(s.ID)"></span>
             <p class="flex-1 font-black text-sm"><span x-text="s.Name"></span><i x-show="priorityOn && isPriority(s.ID)" class="fa-solid fa-star text-amber-400 text-xs mr-1" title="أولوية من الحصة الأولى"></i></p>
             <span x-show="rangeText(s)" class="chip bg-sky-50 text-sky-700" x-text="rangeText(s)" data-sub-range></span>
@@ -1836,7 +1898,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         </div>
         <p x-show="teachers.length && !filteredTeachers.length" class="card p-4 text-center text-sm font-bold text-slate-400" data-tch-empty>لا يوجد معلم مطابق للبحث</p>
         <template x-for="t in filteredTeachers" :key="t.ID">
-          <div class="card p-3 flex items-center gap-3" data-tch-row>
+          <div x-show="!isDel('tch:' + t.ID)" class="card p-3 flex items-center gap-3" data-tch-row>
             <div class="w-11 h-11 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-black" x-text="String(t.Name).charAt(0)"></div>
             <div class="flex-1 min-w-0"><p class="font-black text-sm" x-text="t.Name"></p><p class="text-[11px] text-slate-500 font-bold truncate" x-text="[t.Specialty, t.Phone, (t._unav || []).length ? 'غير متاح ' + t._unav.length + ' حصة' : ''].filter(Boolean).join(' — ')"></p><p class="text-[10px] text-indigo-600 font-bold truncate" x-text="teachingOf(t.ID).map(g => subjectName(g.Subject_ID) + ' ' + g.Periods + '×' + g.Classes.length).join(' • ')"></p></div>
             <span class="chip" :class="teacherQuota(t) && teacherLoad(t.ID) > teacherQuota(t) ? 'bg-rose-100 text-rose-700' : 'bg-indigo-50 text-indigo-700'" x-text="loadText(t) + ' حصة'"></span>
@@ -1850,7 +1912,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <div x-show="isAdmin && admView === 'users'" class="space-y-3">
         <div class="card p-4 divide-y">
           <template x-for="u in data.Users" :key="u.Username">
-            <div class="flex justify-between items-center py-2">
+            <div x-show="!isDel('usr:' + u.Username)" class="flex justify-between items-center py-2">
               <div><p class="font-black text-sm" x-text="u.Username"></p><p class="text-[10px] text-slate-400 font-bold" x-text="(ROLE_NAMES[u.Role] || u.Role) + (u.Teacher_ID ? ' — ' + teacherName(u.Teacher_ID) : '') + ' — ' + permSummary(u)"></p></div>
               <div class="flex gap-1">
                 <button x-show="u.Role !== 'admin'" @click="openPermEdit(u)" class="p-2 text-slate-400" title="الصلاحيات" data-perm-edit><i class="fa-solid fa-user-shield"></i></button>
@@ -1864,10 +1926,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button @click="userAddOpen = !userAddOpen" class="w-full flex items-center gap-2 font-black text-sm text-indigo-700 text-right" data-user-add-head><i class="fa-solid fa-user-plus"></i><span class="flex-1">مستخدم جديد</span><i class="fa-solid text-xs text-slate-400" :class="userAddOpen ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
           <div x-show="userAddOpen" class="space-y-2">
           <div class="grid grid-cols-2 gap-2">
-            <input type="text" x-model="userForm.username" placeholder="اسم المستخدم" class="inp inp-sm">
-            <input type="text" x-model="userForm.password" placeholder="كلمة المرور (6 أحرف على الأقل)" class="inp inp-sm">
+            <div><input type="text" x-model="userForm.username" placeholder="اسم المستخدم" class="inp inp-sm w-full" data-fe="usr.username" :data-bad="fe['usr.username'] ? 1 : null"><p x-show="fe['usr.username']" x-cloak class="fe-msg" x-text="fe['usr.username']"></p></div>
+            <div><input type="text" x-model="userForm.password" placeholder="كلمة المرور (6 أحرف على الأقل)" class="inp inp-sm w-full" data-fe="usr.password" :data-bad="fe['usr.password'] ? 1 : null"><p x-show="fe['usr.password']" x-cloak class="fe-msg" x-text="fe['usr.password']"></p></div>
             <select :value="userForm.role" @change="setUserRole($event.target.value)" class="inp inp-sm" data-user-role><option value="staff">موظف (شؤون طلاب)</option><option value="teacher">معلم</option><option value="admin">مدير</option></select>
-            <select x-show="userForm.role === 'teacher'" x-model="userForm.teacherId" class="inp inp-sm"><option value="">-- المعلم --</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name + ' (' + loadText(t) + ')'"></option></template></select>
+            <select x-show="userForm.role === 'teacher'" x-model="userForm.teacherId" class="inp inp-sm" data-fe="usr.teacher" :data-bad="fe['usr.teacher'] ? 1 : null"><option value="">-- المعلم --</option><template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name + ' (' + loadText(t) + ')'"></option></template></select><p x-show="fe['usr.teacher'] && userForm.role === 'teacher'" x-cloak class="fe-msg col-span-2" x-text="fe['usr.teacher']"></p>
           </div>
           <div x-show="userForm.role !== 'admin'">
           <div class="rounded-2xl border overflow-hidden" data-perm-grid>
@@ -2141,15 +2203,16 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <button @click="stuModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
     </div>
     <div class="space-y-3">
-      <div><label class="lbl">اسم الطالب رباعي</label><input type="text" x-model="stuForm.Name" class="inp"></div>
+      <div><label class="lbl">اسم الطالب رباعي</label><input type="text" x-model="stuForm.Name" class="inp" data-fe="stu.Name" :data-bad="fe['stu.Name'] ? 1 : null"><p x-show="fe['stu.Name']" x-cloak class="fe-msg" x-text="fe['stu.Name']"></p></div>
       <div>
         <label class="lbl">الرقم القومي <span class="text-slate-400">(يحدد النوع وتاريخ الميلاد تلقائياً)</span></label>
-        <input type="text" inputmode="numeric" maxlength="14" x-model="stuForm.National_ID" @input="applyNid(stuForm)" class="inp tracking-wider" dir="ltr" :class="nidState(stuForm.National_ID) === 'bad' ? 'border-rose-400' : ''">
+        <input type="text" inputmode="numeric" maxlength="14" x-model="stuForm.National_ID" @input="applyNid(stuForm)" class="inp tracking-wider" dir="ltr" data-fe="stu.NID" :data-bad="fe['stu.NID'] ? 1 : null" :class="nidState(stuForm.National_ID) === 'bad' ? 'border-rose-400' : ''">
         <p x-show="nidState(stuForm.National_ID) === 'bad'" class="text-[10px] font-bold text-rose-600 mt-1">الرقم القومي 14 رقماً ويبدأ بـ 2 أو 3</p>
+        <p x-show="fe['stu.NID']" x-cloak class="fe-msg" x-text="fe['stu.NID']"></p>
       </div>
       <div class="grid grid-cols-2 gap-2">
-        <div><label class="lbl">الفصل</label><select x-model="stuForm.Class_ID" class="inp"><option value="" :selected="!stuForm.Class_ID">بدون فصل (يوزَّع لاحقاً)</option><template x-for="c in classes" :key="c.ID"><option :value="c.ID" :selected="stuForm.Class_ID === c.ID" x-text="c.Name"></option></template></select></div>
-        <div x-show="!stuForm.Class_ID"><label class="lbl">الصف</label><input type="text" x-model="stuForm.Grade" list="gradeList" placeholder="الصف الأول" class="inp"><datalist id="gradeList"><template x-for="g in gradeOptions" :key="g"><option :value="g"></option></template></datalist></div>
+        <div><label class="lbl">الفصل</label><select x-model="stuForm.Class_ID" class="inp" data-fe="stu.Class" :data-bad="fe['stu.Class'] ? 1 : null"><option value="" :selected="!stuForm.Class_ID">بدون فصل (يوزَّع لاحقاً)</option><template x-for="c in classes" :key="c.ID"><option :value="c.ID" :selected="stuForm.Class_ID === c.ID" x-text="c.Name"></option></template></select><p x-show="fe['stu.Class']" x-cloak class="fe-msg" x-text="fe['stu.Class']"></p></div>
+        <div x-show="!stuForm.Class_ID"><label class="lbl">الصف</label><input type="text" x-model="stuForm.Grade" list="gradeList" placeholder="الصف الأول" class="inp" :data-bad="fe['stu.Class'] ? 1 : null"><datalist id="gradeList"><template x-for="g in gradeOptions" :key="g"><option :value="g"></option></template></datalist></div>
         <div><label class="lbl">النوع</label><select x-model="stuForm.Gender" class="inp" :disabled="nidState(stuForm.National_ID) === 'ok'" :title="nidState(stuForm.National_ID) === 'ok' ? 'من الرقم القومي' : ''"><option value="">—</option><option>ذكر</option><option>أنثى</option></select></div>
         <div><label class="lbl">تاريخ الميلاد</label><input type="date" x-model="stuForm.Birth_Date" class="inp"></div>
         <div><label class="lbl">الحالة</label><select x-model="stuForm.Status" class="inp"><option>نشط</option><option>منقول</option><option>متخرج</option></select></div>
@@ -2794,14 +2857,14 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <button @click="examModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
     </div>
     <div class="space-y-3">
-      <div><label class="lbl">الاسم</label><input type="text" x-model="examForm.Name" placeholder="مثال: اختبار شهر أكتوبر" class="inp"></div>
+      <div><label class="lbl">الاسم</label><input type="text" x-model="examForm.Name" placeholder="مثال: اختبار شهر أكتوبر" class="inp" data-fe="exam.Name" :data-bad="fe['exam.Name'] ? 1 : null"><p x-show="fe['exam.Name']" x-cloak class="fe-msg" x-text="fe['exam.Name']"></p></div>
       <div class="grid grid-cols-2 gap-2">
-        <div><label class="lbl">الفصل</label><select x-model="examForm.Class_ID" class="inp"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select></div>
-        <div><label class="lbl">المادة</label><select x-model="examForm.Subject_ID" class="inp"><option value="">-- اختر --</option><template x-for="s in subjects" :key="s.ID"><option :value="s.ID" x-text="s.Name"></option></template></select></div>
-        <div><label class="lbl">الفترة</label><select x-model="examForm.Term" class="inp"><template x-for="t in terms" :key="t"><option :value="t" x-text="t"></option></template></select></div>
+        <div><label class="lbl">الفصل</label><select x-model="examForm.Class_ID" class="inp" data-fe="exam.Class" :data-bad="fe['exam.Class'] ? 1 : null"><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select><p x-show="fe['exam.Class']" x-cloak class="fe-msg" x-text="fe['exam.Class']"></p></div>
+        <div><label class="lbl">المادة</label><select x-model="examForm.Subject_ID" class="inp" data-fe="exam.Subject" :data-bad="fe['exam.Subject'] ? 1 : null"><option value="">-- اختر --</option><template x-for="s in subjects" :key="s.ID"><option :value="s.ID" x-text="s.Name"></option></template></select><p x-show="fe['exam.Subject']" x-cloak class="fe-msg" x-text="fe['exam.Subject']"></p></div>
+        <div><label class="lbl">الفترة</label><select x-model="examForm.Term" class="inp" data-fe="exam.Term" :data-bad="fe['exam.Term'] ? 1 : null"><template x-for="t in terms" :key="t"><option :value="t" x-text="t"></option></template></select><p x-show="fe['exam.Term']" x-cloak class="fe-msg" x-text="fe['exam.Term']"></p></div>
         <div><label class="lbl">التاريخ</label><input type="date" x-model="examForm.Date" class="inp"></div>
-        <div><label class="lbl">الدرجة النهائية</label><input type="number" step="any" x-model="examForm.Max_Score" class="inp"></div>
-        <div><label class="lbl">درجة النجاح</label><input type="number" step="any" x-model="examForm.Pass_Score" class="inp"></div>
+        <div><label class="lbl">الدرجة النهائية</label><input type="number" step="any" x-model="examForm.Max_Score" class="inp" data-fe="exam.Max" :data-bad="fe['exam.Max'] ? 1 : null"><p x-show="fe['exam.Max']" x-cloak class="fe-msg" x-text="fe['exam.Max']"></p></div>
+        <div><label class="lbl">درجة النجاح</label><input type="number" step="any" x-model="examForm.Pass_Score" class="inp" data-fe="exam.Pass" :data-bad="fe['exam.Pass'] ? 1 : null"><p x-show="fe['exam.Pass']" x-cloak class="fe-msg" x-text="fe['exam.Pass']"></p></div>
       </div>
       <div><label class="lbl">نوع التقييم</label><select x-model="examForm.Category" class="inp" id="examCategory"><template x-for="c in EXAM_CATEGORIES" :key="c"><option :value="c" x-text="c" :selected="c === examForm.Category"></option></template></select></div>
       <button @click="saveExamInfo()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black" x-text="examForm.ID ? 'حفظ' : 'حفظ ورصد الدرجات'"></button>
@@ -2848,7 +2911,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
     <div class="space-y-3">
       <div x-show="!payForm.Student_ID">
         <label class="lbl">ابحث عن الطالب</label>
-        <input type="search" x-model="payForm.search" placeholder="الاسم أو الكود" class="inp">
+        <input type="search" x-model="payForm.search" placeholder="الاسم أو الكود" class="inp" data-fe="pay.Student" :data-bad="fe['pay.Student'] ? 1 : null"><p x-show="fe['pay.Student']" x-cloak class="fe-msg" x-text="fe['pay.Student']"></p>
         <div class="mt-1 space-y-1">
           <template x-for="s in payStudentOptions" :key="s.ID">
             <button @click="payForm.Student_ID = s.ID; payForm.Amount = Math.max(0, studentRemaining(s)) || ''" class="w-full text-right p-2 rounded-xl bg-slate-50 text-sm font-black" x-text="s.Name + ' — ' + className(s.Class_ID)"></button>
@@ -2860,7 +2923,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <button @click="payForm.Student_ID = ''" class="text-slate-400"><i class="fa-solid fa-xmark"></i></button>
       </div>
       <div class="grid grid-cols-2 gap-2">
-        <div><label class="lbl">المبلغ</label><input type="number" step="any" x-model="payForm.Amount" class="inp"></div>
+        <div><label class="lbl">المبلغ</label><input type="number" step="any" x-model="payForm.Amount" class="inp" data-fe="pay.Amount" :data-bad="fe['pay.Amount'] ? 1 : null"><p x-show="fe['pay.Amount']" x-cloak class="fe-msg" x-text="fe['pay.Amount']"></p></div>
         <div><label class="lbl">التاريخ</label><input type="date" x-model="payForm.Date" class="inp"></div>
       </div>
       <div><label class="lbl">ملاحظات</label><input type="text" x-model="payForm.Notes" placeholder="مثال: القسط الأول" class="inp"></div>
@@ -2874,10 +2937,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   <div class="bg-white w-full max-w-md rounded-t-[2rem] sm:rounded-[2rem] p-6">
     <div class="flex justify-between items-center mb-4"><h3 class="font-black text-xl">بند رسوم</h3><button @click="planModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button></div>
     <div class="space-y-3">
-      <div><label class="lbl">البند</label><input type="text" x-model="planForm.Name" placeholder="مصروفات دراسية / كتب / زي / أتوبيس" class="inp"></div>
+      <div><label class="lbl">البند</label><input type="text" x-model="planForm.Name" placeholder="مصروفات دراسية / كتب / زي / أتوبيس" class="inp" data-fe="fee.Name" :data-bad="fe['fee.Name'] ? 1 : null"><p x-show="fe['fee.Name']" x-cloak class="fe-msg" x-text="fe['fee.Name']"></p></div>
       <div class="grid grid-cols-2 gap-2">
         <div><label class="lbl">الصف</label><select x-model="planForm.Grade" class="inp"><option value="">كل الصفوف</option><template x-for="g in grades" :key="g"><option :value="g" x-text="g"></option></template></select></div>
-        <div><label class="lbl">المبلغ</label><input type="number" step="any" x-model="planForm.Amount" class="inp"></div>
+        <div><label class="lbl">المبلغ</label><input type="number" step="any" x-model="planForm.Amount" class="inp" data-fe="fee.Amount" :data-bad="fe['fee.Amount'] ? 1 : null"><p x-show="fe['fee.Amount']" x-cloak class="fe-msg" x-text="fe['fee.Amount']"></p></div>
       </div>
       <button @click="savePlan()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">حفظ</button>
     </div>
@@ -2889,10 +2952,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   <div class="bg-white w-full max-w-md rounded-t-[2rem] sm:rounded-[2rem] p-6">
     <div class="flex justify-between items-center mb-4"><h3 class="font-black text-xl text-rose-700">تسجيل مصروف</h3><button @click="expModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button></div>
     <div class="space-y-3">
-      <div><label class="lbl">البيان</label><input type="text" x-model="expForm.Description" class="inp"></div>
+      <div><label class="lbl">البيان</label><input type="text" x-model="expForm.Description" class="inp" data-fe="exp.Description" :data-bad="fe['exp.Description'] ? 1 : null"><p x-show="fe['exp.Description']" x-cloak class="fe-msg" x-text="fe['exp.Description']"></p></div>
       <div class="grid grid-cols-2 gap-2">
         <div><label class="lbl">التصنيف</label><input type="text" x-model="expForm.Category" list="expCats" placeholder="مرتبات / صيانة / أدوات" class="inp"></div>
-        <div><label class="lbl">المبلغ</label><input type="number" step="any" x-model="expForm.Amount" class="inp"></div>
+        <div><label class="lbl">المبلغ</label><input type="number" step="any" x-model="expForm.Amount" class="inp" data-fe="exp.Amount" :data-bad="fe['exp.Amount'] ? 1 : null"><p x-show="fe['exp.Amount']" x-cloak class="fe-msg" x-text="fe['exp.Amount']"></p></div>
       </div>
       <div><label class="lbl">التاريخ</label><input type="date" x-model="expForm.Date" class="inp"></div>
       <datalist id="expCats"><template x-for="c in [...new Set(data.Expenses.map(e => e.Category).filter(Boolean).concat(['مرتبات','صيانة','كهرباء ومياه','أدوات مكتبية','نظافة']))]" :key="c"><option :value="c"></option></template></datalist>
@@ -2911,7 +2974,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div x-show="showSection"><label class="lbl">الشعبة</label><input type="text" x-model="clsForm.Section" placeholder="أ" class="inp"></div>
       </div>
       <datalist id="gradesList"><template x-for="g in grades" :key="g"><option :value="g"></option></template></datalist>
-      <div><label class="lbl">اسم الفصل (يظهر في الجدول)</label><input type="text" x-model="clsForm.Name" :placeholder="showSection ? (clsForm.Grade || '') + ' ' + (clsForm.Section || '') : 'مثال: 1/1 أو فصل 1'" @focus="if (showSection && !clsForm.Name && clsForm.Grade) clsForm.Name = (String(clsForm.Grade).replace('الصف ', '') + ' ' + (clsForm.Section || '')).trim()" class="inp"></div>
+      <div><label class="lbl">اسم الفصل (يظهر في الجدول)</label><input type="text" x-model="clsForm.Name" :placeholder="showSection ? (clsForm.Grade || '') + ' ' + (clsForm.Section || '') : 'مثال: 1/1 أو فصل 1'" @focus="if (showSection && !clsForm.Name && clsForm.Grade) clsForm.Name = (String(clsForm.Grade).replace('الصف ', '') + ' ' + (clsForm.Section || '')).trim()" class="inp" data-fe="cls.Name" :data-bad="fe['cls.Name'] ? 1 : null"><p x-show="fe['cls.Name']" x-cloak class="fe-msg" x-text="fe['cls.Name']"></p></div>
       <div class="grid grid-cols-2 gap-2">
         <div><label class="lbl">نوع الفصل</label><select x-model="clsForm.Gender_Mode" class="inp"><option value="">-</option><option>مشترك</option><option>بنين</option><option>بنات</option></select></div>
         <div><label class="lbl">الغرفة</label><input type="text" x-model="clsForm.Room" class="inp"></div>
@@ -2927,7 +2990,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   <div class="bg-white w-full max-w-md rounded-t-[2rem] sm:rounded-[2rem] p-6">
     <div class="flex justify-between items-center mb-4"><h3 class="font-black text-xl" x-text="subForm.ID ? 'تعديل مادة' : 'مادة جديدة'"></h3><button @click="subModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button></div>
     <div class="space-y-3">
-      <div><label class="lbl">اسم المادة</label><input type="text" x-model="subForm.Name" class="inp"></div>
+      <div><label class="lbl">اسم المادة</label><input type="text" x-model="subForm.Name" class="inp" data-fe="sub.Name" :data-bad="fe['sub.Name'] ? 1 : null"><p x-show="fe['sub.Name']" x-cloak class="fe-msg" x-text="fe['sub.Name']"></p></div>
       <div><label class="lbl">اللون في الجدول</label>
         <div class="flex flex-wrap gap-2">
           <template x-for="c in SUBJECT_COLORS" :key="c"><button @click="subForm.Color = c" class="w-9 h-9 rounded-full" :class="subForm.Color === c ? 'ring-4 ring-offset-2 ring-slate-400' : ''" :style="'background:' + c"></button></template>
@@ -2935,9 +2998,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
       <div><label class="lbl">نطاق الحصص المفضل (اختياري)</label>
         <div class="flex items-center gap-2 text-sm font-bold">
-          <span>من حصة</span><input type="number" min="1" max="12" x-model="subForm._from" class="inp inp-sm w-20 text-center" data-sub-from>
-          <span>إلى حصة</span><input type="number" min="1" max="12" x-model="subForm._to" class="inp inp-sm w-20 text-center" data-sub-to>
+          <span>من حصة</span><input type="number" min="1" max="12" x-model="subForm._from" class="inp inp-sm w-20 text-center" data-sub-from data-fe="sub.Range" :data-bad="fe['sub.Range'] ? 1 : null">
+          <span>إلى حصة</span><input type="number" min="1" max="12" x-model="subForm._to" class="inp inp-sm w-20 text-center" data-sub-to :data-bad="fe['sub.Range'] ? 1 : null">
         </div>
+        <p x-show="fe['sub.Range']" x-cloak class="fe-msg" x-text="fe['sub.Range']"></p>
         <p class="text-[11px] font-bold text-slate-400 mt-1">التوليد يضع المادة داخل هذه الحصص قدر الإمكان، ولو تعذر يضعها أقرب ما يمكن ويبلغك بالعدد.</p>
       </div>
       <button @click="saveSubject()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black" data-sub-save>حفظ</button>
@@ -2950,7 +3014,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
   <div class="bg-white w-full max-w-lg rounded-t-[2rem] sm:rounded-[2rem] p-6 max-h-[92vh] overflow-y-auto custom-scrollbar">
     <div class="flex justify-between items-center mb-4"><h3 class="font-black text-xl" x-text="tchForm.ID ? 'تعديل معلم' : 'معلم جديد'"></h3><button @click="tchModal.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button></div>
     <div class="space-y-3">
-      <div><label class="lbl">الاسم</label><input type="text" x-model="tchForm.Name" class="inp"></div>
+      <div><label class="lbl">الاسم</label><input type="text" x-model="tchForm.Name" class="inp" data-fe="tch.Name" :data-bad="fe['tch.Name'] ? 1 : null"><p x-show="fe['tch.Name']" x-cloak class="fe-msg" x-text="fe['tch.Name']"></p></div>
       <div class="grid grid-cols-2 gap-2">
         <div><label class="lbl">الهاتف</label><input type="tel" x-model="tchForm.Phone" class="inp" dir="ltr"></div>
         <div><label class="lbl">التخصص (يمكن أكثر من مادة)</label><input type="text" x-model="tchForm.Specialty" placeholder="مثال: علوم، رياضيات" class="inp"></div>
@@ -2970,6 +3034,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <span class="chip" :class="(num(tchForm.Quota) || (tchForm.Quota === '' || tchForm.Quota == null ? defaultQuota : 0)) && tchTeachingTotal > (num(tchForm.Quota) || (tchForm.Quota === '' || tchForm.Quota == null ? defaultQuota : 0)) ? 'bg-rose-100 text-rose-700' : 'bg-white text-indigo-700'" x-text="'المجموع ' + tchTeachingTotal + ((num(tchForm.Quota) || (tchForm.Quota === '' || tchForm.Quota == null ? defaultQuota : 0)) ? ' / النصاب ' + (num(tchForm.Quota) || defaultQuota) : '') + ' حصة'" data-tch-total></span>
         </div>
         <p x-show="!classes.length || !subjects.length" class="text-[11px] font-bold text-slate-500">أضف الفصول والمواد أولاً من الإدارة.</p>
+        <p x-show="fe['tch.Teaching']" x-cloak class="fe-msg" data-fe="tch.Teaching" tabindex="-1" x-text="fe['tch.Teaching']"></p>
         <template x-for="(e, i) in tchForm.Teaching" :key="i">
           <div class="bg-white rounded-xl p-2 space-y-2 border" data-teach-row>
             <div class="flex items-center gap-2">

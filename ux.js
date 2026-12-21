@@ -10,7 +10,25 @@ const UX_BOTTOM_MAX = 5;
 const UX_GROUPS = [['main', '', ['home']], ['daily', 'اليومي', ['attendance', 'timetable']], ['academic', 'الأكاديمي', ['students', 'grades']], ['manage', 'الإدارة', ['finance', 'admin']]];
 const UX_QS_MAX = 6;
 /** حالة غير تفاعلية (مؤقتات وأعلام) خارج بيانات Alpine */
-const UX_STATE = { init: false, flashT: 0 };
+const UX_STATE = { init: false, flashT: 0, del: null, delT: 0, fe: '', autoT: 0, autoBusy: false, autoAgain: false };
+/** رصد الكنترول: الحفظ التلقائي بعد توقف الكتابة، وتفضيلات الجهاز */
+const UX_AUTO_MS = 1500;
+const UX_AUTO_KEY = 'school_ctl_autosave';
+const UX_GRID_KEY = 'school_ctl_grid';
+/** مهلة «تراجع» بعد الحذف البسيط */
+const UX_UNDO_MS = 5000;
+/** رسالة الخطأ ← خانتها في النموذج المفتوح (نفس رسائل الخادم والتحقق المحلي) */
+const UX_FIELDS = {
+  stu: [[/اسم الطالب/, 'Name'], [/الفصل أو الصف|الفصل غير موجود/, 'Class'], [/الرقم القومي/, 'NID']],
+  cls: [[/اسم الفصل|فصل بنفس الاسم/, 'Name']],
+  sub: [[/اسم المادة|المادة موجودة/, 'Name'], [/نطاق الحصص/, 'Range']],
+  tch: [[/اسم المعلم/, 'Name'], [/«المواد والفصول»|عدد حصص|اختر فصول مادة|مكررة في فصل/, 'Teaching']],
+  exam: [[/اسم الامتحان/, 'Name'], [/اختر الفصل|الفصل غير موجود/, 'Class'], [/اختر المادة/, 'Subject'], [/الترم/, 'Term'], [/الدرجة النهائية/, 'Max'], [/درجة النجاح/, 'Pass']],
+  pay: [[/اختر الطالب|الطالب غير موجود/, 'Student'], [/المبلغ/, 'Amount']],
+  fee: [[/اسم البند/, 'Name'], [/المبلغ/, 'Amount']],
+  exp: [[/البيان/, 'Description'], [/المبلغ/, 'Amount']],
+  usr: [[/اسم المستخدم وكلمة المرور/, a => (String(a.userForm.username || '').trim() ? 'password' : 'username')], [/اسم المستخدم/, 'username'], [/كلمة المرور/, 'password'], [/المعلم المرتبط/, 'teacher']]
+};
 
 function uxTools() {
   return {
@@ -20,6 +38,12 @@ function uxTools() {
     wide: false,
     // الجدول: خيارات التوليد المتقدمة، الخانة المضيئة، السحب والإفلات، و«المزيد» في قائمة التعارضات
     genAdv: false, ttFlash: '', ttDrag: null, ttDragOver: '', ttIssueMore: {},
+    // الحذف البسيط مع «تراجع»: الصفوف المخفية مؤقتاً وشريط التراجع
+    delPending: {}, undoBox: { show: false, text: '', key: '' },
+    // أخطاء الخانات: «نموذج.خانة» ← الرسالة (تظهر تحت الخانة بإطار أحمر)
+    fe: {},
+    // رصد الكنترول: الحفظ التلقائي وحالته، وعرض كل المواد كجدول (كمبيوتر)
+    ctlAuto: true, ctlSaveSt: '', ctlGrid: false,
 
     initUx() {
       // Alpine يستدعي init() تلقائياً ومن x-init أيضاً: نسجّل المستمعين مرة واحدة فقط
@@ -32,6 +56,15 @@ function uxTools() {
         const f = e => { this.wide = e.matches; if (e.matches) this.moreOpen = false; };
         if (mq.addEventListener) mq.addEventListener('change', f); else if (mq.addListener) mq.addListener(f);
       }
+      // حذف معلّق ينتظر مهلة التراجع: يُرسل فوراً لو خرج المستخدم من الصفحة أو التطبيق
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.commitDel(); });
+      window.addEventListener('pagehide', () => this.commitDel());
+      try { this.ctlAuto = localStorage.getItem(UX_AUTO_KEY) !== '0'; this.ctlGrid = localStorage.getItem(UX_GRID_KEY) === '1'; } catch (e) {}
+      // خطأ الخانة يختفي أول ما يعدّلها المستخدم، وكل الأخطاء تُمسح عند فتح نموذج أو غلقه
+      const clr = e => this.feClear(e);
+      document.addEventListener('input', clr, true);
+      document.addEventListener('change', clr, true);
+      this.$watch('feScope', () => { if (Object.keys(this.fe).length) this.fe = {}; });
     },
     /** اختصارات لوحة المفاتيح: Ctrl/⌘+K للبحث، والأسهم و Enter و Esc داخل نافذة البحث */
     uxKey(e) {
@@ -53,6 +86,206 @@ function uxTools() {
         const r = this.qsResults[this.qs.i];
         if (r) { e.preventDefault(); this.qsGo(r); }
       }
+    },
+
+    /* ================= الحذف مع «تراجع» ================= */
+    /**
+     * حذف بسيط لعنصر واحد: يختفي الصف فوراً ويظهر شريط «تراجع» 5 ثوانٍ، ثم يُرسل الحذف للخادم.
+     * لو رفض الخادم يرجع الصف مع رسالة الخطأ. العمليات الكبيرة أو التي تمسح بيانات مرتبطة تبقى برسالة تأكيد.
+     */
+    softDelete(key, text, send) {
+      this.commitDel();
+      this.delPending = Object.assign({}, this.delPending, { [key]: true });
+      UX_STATE.del = { key, send };
+      this.undoBox = { show: true, text, key };
+      clearTimeout(UX_STATE.delT);
+      UX_STATE.delT = setTimeout(() => this.commitDel(), UX_UNDO_MS);
+    },
+    /** إرسال الحذف المعلّق الآن */
+    async commitDel() {
+      const d = UX_STATE.del;
+      if (!d) return false;
+      UX_STATE.del = null; clearTimeout(UX_STATE.delT);
+      if (this.undoBox.key === d.key) this.undoBox.show = false;
+      let res = false;
+      try { if (this.isLoggedIn) res = await d.send(); }
+      finally { const p = Object.assign({}, this.delPending); delete p[d.key]; this.delPending = p; }
+      return res;
+    },
+    undoDel() {
+      const d = UX_STATE.del;
+      if (!d) return;
+      UX_STATE.del = null; clearTimeout(UX_STATE.delT);
+      const p = Object.assign({}, this.delPending); delete p[d.key]; this.delPending = p;
+      this.undoBox.show = false;
+      this.notify('تم التراجع عن الحذف');
+    },
+    isDel(key) { return !!this.delPending[key]; },
+    /** يجهّز طلب الحذف الآن (بوضع الخطة الحالي) ويُرسله لاحقاً بدون شاشة التحميل */
+    quietCall(action, payload) {
+      if (MODE_ACTIONS[action] && this.custom) payload = Object.assign({}, payload, { _mode: 'custom' });
+      return async () => {
+        const res = await this.callApi(action, payload);
+        if (res && res.success) { this.applyChanges(res); return res; }
+        if (res && !res.authError && res.error !== 'no url') this.notify(res.error || 'حدث خطأ', 'error');
+        return false;
+      };
+    },
+
+    /* ================= أخطاء الخانات ================= */
+    /** النموذج المفتوح الآن (لربط رسالة الخطأ بخانتها) */
+    get openForm() {
+      if (this.stuModal.show) return 'stu';
+      if (this.clsModal.show) return 'cls';
+      if (this.subModal.show) return 'sub';
+      if (this.tchModal.show) return 'tch';
+      if (this.examModal.show) return 'exam';
+      if (this.payModal.show) return 'pay';
+      if (this.planModal.show) return 'fee';
+      if (this.expModal.show) return 'exp';
+      return '';
+    },
+    /** تغيّر النموذج أو الصفحة يمسح أخطاء الخانات القديمة */
+    get feScope() { return this.openForm + '|' + this.currentTab + '|' + this.admView; },
+    /** نموذج داخل الصفحة (ليس نافذة): أخطاء العملية تُربط بخاناته أثناء تنفيذها فقط */
+    async withFe(form, fn) { UX_STATE.fe = form; try { return await fn(); } finally { UX_STATE.fe = ''; } },
+    /** يُستدعى مع كل رسالة خطأ: لو تخص خانة في النموذج المفتوح تظهر تحتها ويُنقل التركيز إليها */
+    fieldErr(msg) {
+      const f = this.openForm || UX_STATE.fe, m = String(msg || '');
+      if (!f || /^لم يُحفظ/.test(m)) return false;
+      const r = (UX_FIELDS[f] || []).find(x => x[0].test(m));
+      if (!r) return false;
+      const k = f + '.' + (typeof r[1] === 'function' ? r[1](this) : r[1]);
+      this.fe = { [k]: m };
+      this.$nextTick(() => {
+        const el = document.querySelector('[data-fe="' + k + '"]');
+        if (!el || !el.offsetParent) return;
+        if (el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        if (el.focus) el.focus({ preventScroll: true });
+      });
+      return true;
+    },
+    feClear(e) {
+      if (!Object.keys(this.fe).length) return;
+      const el = e && e.target && e.target.closest ? e.target.closest('[data-fe]') : null;
+      const k = el && el.getAttribute('data-fe');
+      if (k && this.fe[k]) { const o = Object.assign({}, this.fe); delete o[k]; this.fe = o; }
+      // الصف أو الفصل للطالب: أي منهما يكفي
+      else if (this.fe['stu.Class'] && e.target && /stuForm\.Grade/.test(e.target.getAttribute('x-model') || '')) this.fe = {};
+    },
+
+    /* ================= رصد الكنترول: تنقل كالجدول + حفظ تلقائي ================= */
+    setCtlAuto(on) {
+      this.ctlAuto = !!on;
+      try { localStorage.setItem(UX_AUTO_KEY, on ? '1' : '0'); } catch (e) {}
+      if (!on) { clearTimeout(UX_STATE.autoT); UX_STATE.autoT = 0; this.ctlSaveSt = ''; }
+    },
+    setCtlGrid(on) { this.ctlGrid = !!on; this.ctl.limit = 120; try { localStorage.setItem(UX_GRID_KEY, on ? '1' : '0'); } catch (e) {} },
+    /** جدول كل المواد (كمبيوتر فقط) */
+    get ctlGridOn() { return this.wide && this.ctlGrid; },
+    /** صفوف جدول كل المواد: نفس فلتر الفصل والبحث، وكل طالب له مادة واحدة على الأقل */
+    get ctlGridRows() {
+      const q = this.ctl.q.trim().toLowerCase(), m = this.entry.map;
+      return this.ctlRes.rows.filter(r => this.ctlSubjects.some(sb => m[sb.id] && r.id in m[sb.id]) && (!this.ctl.cls || r.classId === this.ctl.cls) && (!q || String(r.name).toLowerCase().includes(q) || String(r.seat) === q || String(r.code) === q))
+        .sort((a, b) => (a.seat || 1e9) - (b.seat || 1e9) || String(a.name).localeCompare(String(b.name), 'ar'));
+    },
+    /** لون خانة الدرجة: خطأ أحمر، تعديل لم يُحفظ برتقالي */
+    ctlCellCls(sub, sid, grid) {
+      const v = (this.entry.map[sub] || {})[sid];
+      if (this.ctlBad(sub, v)) return 'border-rose-500 bg-rose-50 text-rose-700';
+      return String(v) !== (this.entry.base[sub] || {})[sid] ? 'border-amber-400 bg-amber-50' : (grid ? 'border-slate-200 bg-white' : '');
+    },
+    /** الكتابة في خانة درجة: تحدّث المسودة وتجهّز الحفظ التلقائي */
+    ctlEntryInput(sub, sid, v) {
+      const m = this.entry.map[sub];
+      if (!m) return;
+      m[sid] = v;
+      this.ctlArm();
+    },
+    /** الحفظ التلقائي بعد توقف الكتابة (لا يعمل أثناء مراجعة شيت مرفوع ولا بعد الاعتماد) */
+    ctlArm() {
+      if (!this.ctlAuto || this.ctlCfg.locked || this.ctl.upload) return;
+      this.ctlSaveSt = 'wait';
+      clearTimeout(UX_STATE.autoT);
+      UX_STATE.autoT = setTimeout(() => this.ctlAutoSave(), UX_AUTO_MS);
+    },
+    /** قبل تغيير الصف أو الامتحان أو الشاشة: ما كُتب ولم يُحفظ بعد يُرسل فوراً */
+    ctlFlushAuto() { if (UX_STATE.autoT) this.ctlAutoSave(); },
+    async ctlAutoSave() {
+      clearTimeout(UX_STATE.autoT); UX_STATE.autoT = 0;
+      if (UX_STATE.autoBusy) { UX_STATE.autoAgain = true; return; }
+      if (!this.ctlAuto || this.ctlCfg.locked || this.ctl.upload || !this.entry.key) { if (this.ctlSaveSt === 'wait') this.ctlSaveSt = ''; return; }
+      const ch = this.ctlChanges;
+      if (!ch.n) { this.ctlSaveSt = ch.bad ? 'bad' : ''; return; }
+      // نحتفظ بما كُتب لحظة الإرسال: ما يُكتب بعدها لا يُستبدل عند وصول الرد
+      const ent = this.entry, key = ent.key, session = this.ctl.session, snap = {};
+      Object.keys(ch.scores).forEach(sub => { snap[sub] = {}; Object.keys(ch.scores[sub]).forEach(sid => { snap[sub][sid] = ent.map[sub][sid]; }); });
+      UX_STATE.autoBusy = true; this.ctlSaveSt = 'saving';
+      let res = null;
+      try { res = await this.callApi('saveControlScores', { Year: this.ctlYear, Session: session, Grade: this.cg, Scores: ch.scores }); }
+      catch (e) { res = { success: false, error: e.message }; }
+      finally { UX_STATE.autoBusy = false; }
+      if (res && res.success) {
+        this.applyChanges(res);
+        const cur = this.entry;
+        if (cur.key === key) {
+          const sc = this.ctlScoresOf(session);
+          Object.keys(snap).forEach(sub => Object.keys(snap[sub]).forEach(sid => {
+            if (!cur.base[sub] || !cur.map[sub] || !(sid in cur.map[sub])) return;
+            const v = (sc[sub] || {})[sid], stored = v === undefined ? '' : String(v);
+            // نفس المسودة: الخانة لم تتغير بعد الإرسال ← القيمة المحفوظة. مسودة أُعيد فتحها: الخانة التي لم يلمسها المستخدم ← المحفوظة
+            if (cur === ent ? cur.map[sub][sid] === snap[sub][sid] : cur.map[sub][sid] === cur.base[sub][sid]) cur.map[sub][sid] = stored;
+            cur.base[sub][sid] = stored;
+          }));
+        }
+        this.ctlSaveSt = this.ctlSaveSt === 'wait' ? 'wait' : (ch.bad ? 'bad' : 'saved');
+      } else {
+        this.ctlSaveSt = res && res.network ? 'offline' : 'error';
+        if (res && !res.network && !res.authError && res.error !== 'no url') this.notify(res.error || 'حدث خطأ', 'error');
+      }
+      if (UX_STATE.autoAgain) { UX_STATE.autoAgain = false; this.ctlAutoSave(); }
+    },
+    get ctlSaveText() {
+      return { wait: 'جاري الكتابة…', saving: 'جاري الحفظ…', saved: 'اتحفظ ✓', bad: 'فيه درجات غلط (بالأحمر) لم تُحفظ', offline: 'لم يُحفظ — لا يوجد اتصال، اضغط حفظ بعد عودته', error: 'لم يُحفظ تلقائياً — اضغط حفظ' }[this.ctlSaveSt] || '';
+    },
+    /**
+     * التنقل بين خانات الدرجات كالجدول: Enter أو ↓ للتالي، ↑ أو Shift+Enter للسابق،
+     * وفي جدول كل المواد ← → للمادة المجاورة عند طرف النص. الانتقال يحدد الدرجة لتُكتب فوقها.
+     */
+    ctlEntryKey(e) {
+      const k = e.key, el = e.target;
+      if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+      const r = Number(el.dataset.gr), c = Number(el.dataset.gc || 0);
+      if (isNaN(r)) return;
+      let dr = 0, dc = 0;
+      if (k === 'Enter') dr = e.shiftKey ? -1 : 1;
+      else if (k === 'ArrowDown') dr = 1;
+      else if (k === 'ArrowUp') dr = -1;
+      else if ((k === 'ArrowLeft' || k === 'ArrowRight') && el.closest('#ctlGrid')) {
+        const len = String(el.value).length, all = el.selectionStart === 0 && el.selectionEnd === len;
+        // الاتجاه من اليمين لليسار: ← المادة التالية، → السابقة
+        const atEdge = all || (k === 'ArrowLeft' ? el.selectionEnd === len : el.selectionStart === 0);
+        if (!atEdge) return;
+        dc = k === 'ArrowLeft' ? 1 : -1;
+      } else return;
+      e.preventDefault();
+      const box = el.closest('#ctlGrid') || el.closest('#ctlEntryList');
+      if (!box) return;
+      const go = (rr, cc) => box.querySelector('input[data-gr="' + rr + '"]' + (dc || box.id === 'ctlGrid' ? '[data-gc="' + cc + '"]' : ''));
+      let rr = r + dr, cc = c + dc, t = null;
+      // خانة فارغة (الطالب ليس له هذه المادة): نتخطاها في نفس الاتجاه
+      for (let i = 0; i < 400 && rr >= 0 && cc >= 0; i++) {
+        t = go(rr, cc);
+        if (t || (dr && !box.querySelector('input[data-gr="' + rr + '"]')) || (dc && cc > 60)) break;
+        rr += dr; cc += dc;
+      }
+      if (!t && dr > 0) {
+        // آخر صف معروض: نعرض المزيد ثم ننتقل
+        const total = (box.id === 'ctlGrid' ? this.ctlGridRows : this.ctlEntryRows).length;
+        if (total > this.ctl.limit) { this.ctl.limit += 200; this.$nextTick(() => { const n = go(r + 1, c); if (n) { n.focus(); n.select(); } }); }
+        return;
+      }
+      if (t && !t.disabled) { t.focus(); if (t.select) t.select(); if (t.scrollIntoView) t.scrollIntoView({ block: 'nearest' }); }
     },
 
     /* ================= التنقل ================= */

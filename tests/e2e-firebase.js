@@ -691,7 +691,8 @@ function del(url) {
       return { seat: n && n.seat, max: Math.max(...Object.values(old)), same: r.filter(x => old[x.id]).every(x => x.seat === old[x.id]), un: a.ctlRes.stats.unseated }; }, before);
     assert(nw.seat === nw.max + 1 && nw.same && nw.un === 0, JSON.stringify(nw));
     await shot('f17c-control-seats');
-    // 3) الرصد اليدوي
+    // 3) الرصد اليدوي (الحفظ التلقائي له اختبار مستقل)
+    await D(() => document.body._x_dataStack[0].setCtlAuto(false));
     await page.click('#ctlNav button:has-text("الرصد")');
     await page.waitForSelector('#ctlEntryList input[data-sid]');
     const inp = page.locator('#ctlEntryList input[data-sid]');
@@ -2055,6 +2056,116 @@ function del(url) {
     await shot('n03-desktop-sidebar');
     await D(() => { const a = document.body._x_dataStack[0]; a.ttView = 'grid'; a.admView = 'classes'; a.goTab('home'); });
     await page.setViewportSize({ width: 390, height: 844 });
+  });
+
+  await step('الحذف البسيط بـ«تراجع» 5 ثوانٍ: يرجع العنصر، أو يُحذف بعد المهلة، والممنوع لا يختفي', async () => {
+    const A = () => document.body._x_dataStack[0];
+    await D(() => { const a = document.body._x_dataStack[0]; a.goTab('admin'); a.admView = 'subjects'; });
+    await idle();
+    await D(() => document.body._x_dataStack[0].run('saveSubject', { Name: 'مادة للحذف', Color: '#64748b', Notes: '' }));
+    await idle();
+    const row = page.locator('[data-sub-row]', { hasText: 'مادة للحذف' });
+    await row.waitFor({ state: 'visible' });
+    // 1) حذف ثم تراجع: الصف يرجع ولا يُرسل شيء للخادم
+    await row.locator('button:has(.fa-trash)').click();
+    await page.waitForSelector('[data-undo-bar]', { state: 'visible' });
+    assert(!(await row.isVisible()), 'row hidden while pending');
+    assert(/مادة للحذف/.test(await page.textContent('[data-undo-bar]')), 'undo text');
+    await shot('u01-undo-bar');
+    await page.click('[data-undo]');
+    await row.waitFor({ state: 'visible' });
+    assert(!(await page.locator('[data-undo-bar]').count()), 'bar closed');
+    await page.waitForTimeout(5600);
+    assert(await D(() => document.body._x_dataStack[0].data.Subjects.some(s => s.Name === 'مادة للحذف')), 'kept after undo');
+    // 2) حذف بدون تراجع: يُرسل بعد المهلة
+    await row.locator('button:has(.fa-trash)').click();
+    await page.waitForSelector('[data-undo-bar]', { state: 'visible' });
+    await page.waitForFunction(() => !document.body._x_dataStack[0].data.Subjects.some(s => s.Name === 'مادة للحذف'), null, { timeout: 12000 });
+    await page.waitForSelector('[data-undo-bar]', { state: 'detached' });
+    assert(!(await D(() => Object.keys(document.body._x_dataStack[0].delPending).length)), 'no pending');
+    // 3) حذف ممنوع (فصل به طلاب): رسالة الخادم فوراً والصف لا يختفي
+    await D(() => { document.body._x_dataStack[0].admView = 'classes'; });
+    const crow = page.locator('[data-cls-row]').first();
+    await crow.waitFor({ state: 'visible' });
+    await crow.locator('button:has(.fa-trash)').click();
+    await page.waitForSelector('text=لا يمكن حذف فصل به طلاب');
+    assert(await crow.isVisible() && !(await page.locator('[data-undo-bar]').count()), 'blocked delete stays');
+  });
+
+  await step('أخطاء الخانات: الرسالة تحت الخانة نفسها بإطار أحمر وتختفي مع التعديل', async () => {
+    await tab('الطلاب');
+    await D(() => document.body._x_dataStack[0].openStudentModal());
+    await page.waitForSelector('[data-fe="stu.Name"]', { state: 'visible' });
+    await page.locator('.fixed:visible button', { hasText: /^حفظ/ }).last().click();
+    // x-show يُظهر العنصر في الإطار التالي، والتركيز بعده
+    await page.waitForFunction(() => { const el = document.querySelector('[data-fe="stu.Name"]'); return document.activeElement === el && getComputedStyle(el.nextElementSibling).display !== 'none'; }, null, { timeout: 5000 }).catch(() => {});
+    const e1 = await D(() => { const el = document.querySelector('[data-fe="stu.Name"]'); const msg = el.nextElementSibling; return { bad: el.hasAttribute('data-bad'), msg: msg && getComputedStyle(msg).display !== 'none' ? msg.textContent : '', focus: document.activeElement === el }; });
+    assert(e1.bad && e1.msg === 'أدخل اسم الطالب' && e1.focus, JSON.stringify(e1));
+    await shot('u02-field-error');
+    await page.type('[data-fe="stu.Name"]', 'أ');
+    assert(!(await D(() => document.querySelector('[data-fe="stu.Name"]').hasAttribute('data-bad'))), 'cleared on input');
+    await D(() => { document.body._x_dataStack[0].stuModal.show = false; });
+    // نموذج داخل الصفحة: إضافة مستخدم بكلمة مرور قصيرة ← الخطأ من الخادم على خانة كلمة المرور
+    await D(() => { const a = document.body._x_dataStack[0]; a.goTab('admin'); a.admView = 'users'; a.userAddOpen = true; });
+    await page.fill('[data-fe="usr.username"]', 'short_pw');
+    await page.fill('[data-fe="usr.password"]', '123');
+    await page.click('[data-user-add]');
+    await idle();
+    const e2 = await D(() => { const a = document.body._x_dataStack[0]; return { fe: a.fe, bad: document.querySelector('[data-fe="usr.password"]').hasAttribute('data-bad') }; });
+    assert(e2.bad && /قصيرة/.test(e2.fe['usr.password'] || ''), JSON.stringify(e2));
+    await D(() => { const a = document.body._x_dataStack[0]; a.admView = 'classes'; });
+    assert(!Object.keys(await D(() => document.body._x_dataStack[0].fe)).length, 'cleared on page change');
+  });
+
+  await step('رصد الكنترول كالجدول: Enter و↓↑ بين الطلاب، حفظ تلقائي «اتحفظ ✓»، وجدول كل المواد بالأسهم', async () => {
+    // صف وامتحان لهما مواد وطلاب وغير معتمدين
+    const pick = await D(() => {
+      const a = document.body._x_dataStack[0];
+      for (const ss of ['mid', 'final', 'second']) for (const g of a.grades) {
+        const R = a.ctlResultOf(g, ss);
+        if (R.subs.length && R.rows.length > 2 && !R.cfg.locked) return { ss, g };
+      }
+      return null;
+    });
+    assert(pick, 'no open control entry');
+    await D(p => { const a = document.body._x_dataStack[0]; a.ctlSetSession(p.ss); a.ctlSetGrade(p.g); a.openCtl('entry'); a.setCtlAuto(true); a.setCtlGrid(false); a.ctl.cls = ''; a.ctl.q = ''; }, pick);
+    await page.waitForSelector('#ctlEntryList input[data-gr="2"]', { state: 'visible' });
+    const first = page.locator('#ctlEntryList input[data-gr="0"]');
+    await first.click();
+    await page.keyboard.type('17');
+    await page.keyboard.press('Enter');
+    assert(await D(() => document.activeElement.dataset.gr) === '1', 'enter → next');
+    await page.keyboard.press('ArrowDown');
+    assert(await D(() => document.activeElement.dataset.gr) === '2', 'down → next');
+    await page.keyboard.press('ArrowUp');
+    assert(await D(() => document.activeElement.dataset.gr) === '1', 'up → previous');
+    // الحفظ التلقائي بعد التوقف عن الكتابة
+    await page.waitForSelector('[data-ctl-save-st][data-st="saved"]', { state: 'visible', timeout: 15000 });
+    await shot('u03-autosave');
+    const sv = await D(() => { const a = document.body._x_dataStack[0], sub = a.ctl.subject, sid = document.querySelector('#ctlEntryList input[data-gr="0"]').dataset.sid; return { v: (a.ctlScoresOf(a.ctl.session)[sub] || {})[sid], n: a.ctlChanges.n, txt: document.querySelector('[data-ctl-save-st]').textContent.trim() }; });
+    assert(String(sv.v) === '17' && sv.n === 0 && /اتحفظ/.test(sv.txt), JSON.stringify(sv));
+    // جدول كل المواد على الكمبيوتر: ← المادة التالية، ↓ الطالب التالي
+    await page.setViewportSize({ width: 1366, height: 900 });
+    await page.waitForFunction(() => document.body._x_dataStack[0].wide);
+    await page.click('[data-ctl-grid-btn]');
+    await page.waitForSelector('#ctlGrid input[data-gr="0"]', { state: 'visible' });
+    const g0 = await D(() => { const a = document.body._x_dataStack[0]; return { cols: a.ctlSubjects.length, inputs: document.querySelectorAll('#ctlGrid input').length, rows: Math.min(a.ctl.limit, a.ctlGridRows.length) }; });
+    assert(g0.cols >= 2 && g0.inputs >= g0.rows, JSON.stringify(g0));
+    const cell = page.locator('#ctlGrid input[data-gr="0"]').first();
+    await cell.click();
+    const c0 = await D(() => document.activeElement.dataset.gc);
+    await page.keyboard.press('ArrowLeft');
+    const c1 = await D(() => document.activeElement.dataset.gc);
+    await page.keyboard.press('ArrowDown');
+    const r1 = await D(() => document.activeElement.dataset.gr);
+    await page.keyboard.press('ArrowRight');
+    const c2 = await D(() => document.activeElement.dataset.gc);
+    assert(+c1 > +c0 && r1 === '1' && +c2 < +c1, JSON.stringify({ c0, c1, r1, c2 }));
+    await shot('u04-control-grid');
+    await page.click('[data-ctl-layout] button:has-text("مادة مادة")');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(() => !document.body._x_dataStack[0].wide);
+    await D(() => { const a = document.body._x_dataStack[0]; a.ctlSetSession('mid'); a.ctlSetGrade(a.grades[0]); a.ctlGo('dash'); });
   });
 
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {

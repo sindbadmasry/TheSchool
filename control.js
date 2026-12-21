@@ -78,12 +78,13 @@ function controlTools() {
     get cg() { return this.grades.includes(this.ctl.grade) ? this.ctl.grade : (this.grades[0] || ''); },
     ctlSetGrade(g) { this.ctl.grade = g; this.ctlReset(); },
     ctlSetSession(s) { this.ctl.session = s; this.ctlReset(); },
-    ctlReset() { this.ctlSetup = { empty: true, grade: '', session: '', list: [], combine: false }; this.entry = { key: '', map: {}, base: {} }; this.ctl.upload = null; this.ctl.limit = 120; this.ctl.subject = ''; this.ctlSeatDefaults(); if (this.ctl.view === 'entry') this.ctlEntryOpen(); if (this.ctl.view === 'setup') this.ctlSetupOpen(); },
+    ctlReset() { if (this.ctlFlushAuto) this.ctlFlushAuto(); this.ctlSetup = { empty: true, grade: '', session: '', list: [], combine: false }; this.entry = { key: '', map: {}, base: {} }; this.ctl.upload = null; this.ctl.limit = 120; this.ctl.subject = ''; this.ctlSeatDefaults(); if (this.ctl.view === 'entry') this.ctlEntryOpen(); if (this.ctl.view === 'setup') this.ctlSetupOpen(); },
     openCtl(view) {
       if (this.currentTab !== 'grades') this.goTab('grades');
       this.ctlGo(view || (this.ctlStaff ? 'dash' : 'exams'));
     },
     ctlGo(view) {
+      if (this.ctlFlushAuto) this.ctlFlushAuto();
       this.ctl.view = view; this.ctl.limit = 120;
       if (view === 'entry') this.ctlEntryOpen();
       if (view === 'setup') this.ctlSetupOpen();
