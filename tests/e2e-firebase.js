@@ -2168,6 +2168,47 @@ function del(url) {
     await D(() => { const a = document.body._x_dataStack[0]; a.ctlSetSession('mid'); a.ctlSetGrade(a.grades[0]); a.ctlGo('dash'); });
   });
 
+  await step('حالات فارغة مفيدة + ألوان موحدة + زر رئيسي واحد في كل شاشة', async () => {
+    // بحث بلا نتيجة: الحالة الفارغة تشرح السبب وزرها يرجّع القائمة
+    await tab('الطلاب');
+    await page.fill('input[x-model="stuSearch"]', 'zzzz-لا-يوجد');
+    await page.waitForSelector('[data-empty="students-filter"]', { state: 'visible' });
+    assert(!(await page.locator('[data-empty="students"]').isVisible()), 'no "no students" state');
+    await shot('v01-empty-filter');
+    await page.click('[data-empty="students-filter"] button');
+    await page.waitForSelector('[data-empty="students-filter"]', { state: 'hidden' });
+    assert(await D(() => { const a = document.body._x_dataStack[0]; return !a.stuSearch && a.filteredStudents.length > 0; }), 'filter cleared');
+    // فلتر امتحانات بلا نتيجة
+    if (await D(() => document.body._x_dataStack[0].examCount)) {
+      await D(() => { const a = document.body._x_dataStack[0]; a.openCtl('exams'); a.exSubject = 'no-such'; });
+      await page.waitForSelector('[data-empty="exams-filter"]', { state: 'visible' });
+      await page.click('[data-empty="exams-filter"] button');
+      assert(await D(() => document.body._x_dataStack[0].exSubject) === '', 'exams filter cleared');
+    } else {
+      await D(() => document.body._x_dataStack[0].openCtl('exams'));
+      await page.waitForSelector('[data-empty="exams"]', { state: 'visible' });
+    }
+    // الألوان: سدد أخضر، لم يسدد برتقالي، معفي رمادي
+    const fc = await D(() => { const a = document.body._x_dataStack[0]; return [a.feeChip('سدد'), a.feeChip('لم يسدد'), a.feeChip('معفي')]; });
+    assert(/emerald/.test(fc[0]) && /amber/.test(fc[1]) && /slate/.test(fc[2]), JSON.stringify(fc));
+    // زر رئيسي واحد ظاهر في كل شاشة
+    const primaries = () => D(() => [...document.querySelectorAll('.btn-p')].filter(b => b.offsetParent && getComputedStyle(b).visibility !== 'hidden').map(b => b.textContent.trim().slice(0, 30)));
+    const views = [
+      ['home', () => document.body._x_dataStack[0].goTab('home')],
+      ['students', () => document.body._x_dataStack[0].goTab('students')],
+      ['timetable', () => { const a = document.body._x_dataStack[0]; a.goTab('timetable'); a.ttView = 'grid'; }],
+      ['exams', () => document.body._x_dataStack[0].openCtl('exams')],
+      ['classes', () => { const a = document.body._x_dataStack[0]; a.goTab('admin'); a.admView = 'classes'; a.distOpen = true; }],
+      ['finance', () => document.body._x_dataStack[0].goTab('finance')]
+    ];
+    for (const [name, go] of views) {
+      await D(go); await page.waitForTimeout(250);
+      const p = await primaries();
+      assert(p.length <= 1, name + ': ' + JSON.stringify(p));
+    }
+    await D(() => { const a = document.body._x_dataStack[0]; a.distOpen = false; a.goTab('home'); });
+  });
+
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
     await page.setViewportSize({ width: 360, height: 780 });
     const states = [['home'], ['students'], ['students', { stuOut: true }], ['admin', { admView: 'users', userAddOpen: true }], ['admin', { admView: 'settings', setSec: 'size' }], ['admin', { admView: 'classes', distOpen: true }], ['admin', { admView: 'teachers' }], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }], ['timetable', { ttView: 'plan', modeOpen: true }],

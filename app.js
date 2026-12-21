@@ -1719,7 +1719,8 @@ function schoolApp() {
     /** الحالة تخص العام الدراسي المسجل بها؛ عند تغيير العام في الإعدادات يبدأ الكل "لم يسدد" */
     feeStatus(s) { return s && s.Fee_Status && String(s.Fee_Year || '') === String(this.academicYear) ? s.Fee_Status : 'لم يسدد'; },
     feeNote(s) { return this.feeStatus(s) === 'معفي' ? s.Fee_Note : ''; },
-    feeChip(st) { return st === 'سدد' ? 'bg-emerald-100 text-emerald-700' : st === 'معفي' ? 'bg-sky-100 text-sky-700' : 'bg-rose-100 text-rose-700'; },
+    /** ألوان موحدة: سدد = تمام (أخضر)، لم يسدد = تنبيه (برتقالي)، معفي = غير مطبق (رمادي) */
+    feeChip(st) { return st === 'سدد' ? 'bg-emerald-100 text-emerald-700' : st === 'معفي' ? 'bg-slate-100 text-slate-600' : 'bg-amber-100 text-amber-800'; },
     get feeBase() { return this.activeStudents.filter(s => !this.finClass || String(s.Class_ID) === this.finClass); },
     get feeCounts() {
       const c = { 'سدد': 0, 'لم يسدد': 0, 'معفي': 0 };

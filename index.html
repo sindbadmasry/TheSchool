@@ -33,6 +33,19 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 .undo-timer { width: 100%; animation: undotimer 5s linear forwards; }
 .inp[data-bad] { border-color: #f43f5e !important; box-shadow: 0 0 0 3px rgba(244,63,94,.15); }
 .fe-msg { color: #e11d48; font-size: 12px; font-weight: 800; margin-top: 4px; }
+/* حالة فارغة مفيدة: أيقونة + السبب + الخطوة التالية */
+.empty { background: #fff; border: 2px dashed #e2e8f0; border-radius: 1.5rem; padding: 1.5rem 1rem; text-align: center; }
+.empty > i { width: 3rem; height: 3rem; border-radius: 1rem; display: inline-flex; align-items: center; justify-content: center; background: #f1f5f9; color: #94a3b8; font-size: 1.25rem; margin-bottom: .5rem; }
+.empty .t { font-weight: 900; font-size: 14px; color: #334155; }
+.empty .h { font-weight: 700; font-size: 12px; color: #94a3b8; margin-top: .25rem; line-height: 1.7; }
+.empty .a { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin-top: .75rem; }
+.empty.sm { border: 0; background: transparent; padding: .75rem .5rem; }
+.empty.sm > i { width: 2.25rem; height: 2.25rem; font-size: 1rem; border-radius: .75rem; }
+.empty.ok > i { background: #ecfdf5; color: #059669; }
+/* زر ثانوي بإطار (التصدير والملفات): الزر الملون الوحيد في الشاشة هو الإجراء الرئيسي */
+.btn-o { background: #fff; border: 1px solid #e2e8f0; color: #334155; }
+.btn-o:hover { background: #f8fafc; }
+.exp-x > i { color: #059669; } .exp-p > i { color: #e11d48; }
 .fe-msg::before { content: "\f06a"; font-family: "Font Awesome 6 Free"; font-weight: 900; margin-left: 4px; }
 @keyframes undotimer { from { width: 100%; } to { width: 0; } }
 .tt-drop { outline: 3px dashed #6366f1; outline-offset: 1px; }
@@ -290,8 +303,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
       <!-- لوحة المدير: الحصة الحالية في كل الفصول -->
       <div class="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2" data-quick="1">
-        <button @click="openAttFor(attForm.classId)" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-emerald-600 text-white rounded-2xl font-black text-xs shadow-lg shadow-emerald-100"><i class="fa-solid fa-clipboard-check block text-xl mb-1"></i>تسجيل الحضور</button>
-        <button @click="goTab('timetable')" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-indigo-600 text-white rounded-2xl font-black text-xs shadow-lg shadow-indigo-100"><i class="fa-solid fa-calendar-days block text-xl mb-1"></i>الجدول الدراسي</button>
+        <button @click="openAttFor(attForm.classId)" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-indigo-600 text-white rounded-2xl font-black text-xs shadow-lg shadow-indigo-100"><i class="fa-solid fa-clipboard-check block text-xl mb-1"></i>تسجيل الحضور</button>
+        <button @click="goTab('timetable')" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-white border rounded-2xl font-black text-xs text-slate-700"><i class="fa-solid fa-calendar-days block text-xl mb-1 text-indigo-500"></i>الجدول الدراسي</button>
         <button x-show="can('students', 'e')" @click="goTab('students'); openStudentModal()" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-white border rounded-2xl font-black text-xs text-slate-700"><i class="fa-solid fa-user-plus block text-xl mb-1 text-indigo-500"></i>طالب جديد</button>
         <button x-show="can('finance', 'e') && !isGovFees" @click="goTab('finance'); openPayModal()" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-white border rounded-2xl font-black text-xs text-slate-700"><i class="fa-solid fa-money-bill-wave block text-xl mb-1 text-emerald-500"></i>تحصيل مصروفات</button>
         <button x-show="!isStaff" @click="openCtl('exams')" class="p-3 leading-tight flex flex-col items-center justify-center gap-1 text-center bg-white border rounded-2xl font-black text-xs text-slate-700"><i class="fa-solid fa-file-pen block text-xl mb-1 text-indigo-500"></i>رصد الدرجات</button>
@@ -380,7 +393,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <i class="fa-solid fa-search absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
           <input type="search" x-model="stuSearch" placeholder="بحث بالاسم أو الكود أو الهاتف" class="inp !pr-10">
         </div>
-        <button x-show="can('students', 'e')" @click="openStudentModal()" class="btn btn-p"><i class="fa-solid fa-plus"></i></button>
+        <button x-show="can('students', 'e')" @click="openStudentModal()" class="btn" :class="data.Students.length ? 'btn-p' : 'btn-s'"><i class="fa-solid fa-plus"></i></button>
       </div>
       <div class="flex gap-2">
         <select x-model="stuClass" class="inp inp-sm flex-1">
@@ -400,7 +413,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <div class="flex gap-2 justify-between items-start">
         <p class="text-xs font-black text-slate-500 shrink-0 pt-1" x-text="filteredStudents.length + ' طالب'"></p>
         <div class="flex gap-1.5 flex-wrap justify-end">
-          <button x-show="can('students', 'e')" @click="openXls()" class="chip bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
+          <button x-show="can('students', 'e')" @click="openXls()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-file-excel ml-1 text-emerald-600"></i>Excel</button>
           <button x-show="can('students', 'e')" @click="openImport()" class="chip bg-white border text-slate-600"><i class="fa-solid fa-paste ml-1"></i>لصق أسماء</button>
           <button @click="stuOut = !stuOut" class="chip border" :class="stuOut ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600'" data-stu-out-btn><i class="fa-solid fa-print ml-1"></i>طباعة وتصدير <i class="fa-solid text-[9px]" :class="stuOut ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
         </div>
@@ -412,18 +425,20 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
       <div class="space-y-2 lg-cards">
         <template x-for="s in filteredStudents.slice(0, stuLimit)" :key="s.ID">
-          <div @click="openProfile(s)" class="card p-3 flex items-center gap-3 cursor-pointer active:bg-slate-50">
+          <div @click="openProfile(s)" class="card p-3 flex items-center gap-3 cursor-pointer active:bg-slate-50" :class="INACTIVE[s.Status] && 'opacity-60'">
             <div class="w-11 h-11 rounded-full flex items-center justify-center font-black text-white shrink-0" :class="s.Gender === 'أنثى' ? 'bg-pink-400' : 'bg-indigo-400'" x-text="String(s.Name).charAt(0)"></div>
             <div class="flex-1 min-w-0">
               <p class="font-black text-sm truncate" x-text="s.Name"></p>
               <p class="text-[11px] text-slate-500 font-bold" x-text="'#' + s.Code + ' — ' + (classById(s.Class_ID) ? className(s.Class_ID) : (studentGrade(s) || '') + ' (بدون فصل)') + (INACTIVE[s.Status] ? ' — ' + s.Status : '')"></p>
             </div>
+            <span x-show="INACTIVE[s.Status]" class="chip bg-slate-100 text-slate-500" x-text="s.Status"></span>
             <span x-show="absCount(s.ID)" class="chip bg-rose-50 text-rose-700" x-text="'غ ' + absCount(s.ID)"></span>
             <span x-show="can('finance') && !isGovFees && studentRemaining(s) > 0" class="chip bg-amber-50 text-amber-700" x-text="fmt(studentRemaining(s))"></span>
           </div>
         </template>
         <button x-show="filteredStudents.length > stuLimit" @click="stuLimit += 60" class="w-full btn btn-s">عرض المزيد</button>
-        <p x-show="!filteredStudents.length" class="text-center text-slate-400 font-bold py-10">لا يوجد طلاب</p>
+        <div x-show="!data.Students.length" class="empty " data-empty="students"><i class="fa-solid fa-user-graduate"></i><p class="t">لا يوجد طلاب بعد</p><p class="h">أضف طالباً، أو استورد القائمة كاملة من Excel، أو الصق الأسماء مرة واحدة.</p><div class="a"><button x-show="can('students', 'e')" @click="openStudentModal()" class="btn btn-p text-xs"><i class="fa-solid fa-user-plus ml-1"></i>طالب جديد</button><button x-show="can('students', 'e')" @click="openXls()" class="btn btn-o text-xs"><i class="fa-solid fa-file-excel ml-1 text-emerald-600"></i>من Excel</button><button x-show="can('students', 'e')" @click="openImport()" class="btn btn-o text-xs"><i class="fa-solid fa-paste ml-1"></i>لصق أسماء</button></div></div>
+        <div x-show="data.Students.length && !filteredStudents.length" class="empty " data-empty="students-filter"><i class="fa-solid fa-magnifying-glass"></i><p class="t">لا يوجد طالب مطابق</p><p class="h">غيّر البحث أو الفصل أو الحالة.</p><div class="a"><button @click="stuSearch = ''; stuClass = ''; stuStatus = 'نشط'" class="btn btn-o text-xs"><i class="fa-solid fa-xmark ml-1"></i>مسح البحث والفلتر</button></div></div>
       </div>
     </div></template>
 
@@ -456,11 +471,11 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               </div>
             </div>
             <div class="flex gap-2">
-              <button @click="autoSubs(false)" class="flex-1 btn btn-p text-xs"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توزيع تلقائي</button>
+              <button @click="autoSubs(false)" class="flex-1 btn text-xs" :class="subState.items.length ? 'btn-s' : 'btn-p'"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توزيع تلقائي</button>
               <button @click="printSubs()" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة</button><button @click="toXlsx(() => printSubs())" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printSubs"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
             </div>
           </div>
-          <p x-show="!subState.items.length" class="text-center text-slate-400 font-bold text-sm py-4">لا توجد حصص احتياط لهذا اليوم</p>
+          <div x-show="!subState.items.length" class="empty sm ok" data-empty="subs"><i class="fa-solid fa-circle-check"></i><p class="t">لا توجد حصص احتياط لهذا اليوم</p><p class="h">حدد المعلمين الغائبين ثم «توزيع تلقائي».</p></div>
           <template x-for="(it, i) in subState.items" :key="it.Class_ID + '|' + it.Period + '|' + it.Absent_Teacher_ID">
             <div class="card p-3 space-y-2">
               <div class="flex items-center gap-2">
@@ -492,12 +507,12 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <button x-show="warnDue.length" @click="issueWarn(warnDue)" class="w-full btn btn-p text-xs"><i class="fa-solid fa-envelope-open-text ml-1"></i> إصدار وطباعة كل الإنذارات المستحقة (<span x-text="warnDue.length"></span>)</button>
           </div>
           <p class="font-black text-sm">مستحقون للإنذار</p>
-          <p x-show="!warnDue.length" class="text-xs text-slate-400 font-bold">لا يوجد طلاب مستحقون حالياً</p>
+          <div x-show="!warnDue.length" class="empty sm ok" data-empty="warn"><i class="fa-solid fa-circle-check"></i><p class="t">لا يوجد طلاب مستحقون للإنذار حالياً</p></div>
           <template x-for="x in warnDue" :key="x.s.ID">
             <div class="card p-3 flex items-center gap-2">
               <div class="flex-1 min-w-0"><button @click="openProfile(x.s)" class="font-black text-sm truncate block text-right" x-text="x.s.Name"></button><p class="text-[11px] text-slate-500 font-bold" x-text="className(x.s.Class_ID) + ' — غياب ' + x.n + ' يوم'"></p></div>
               <span class="chip bg-rose-100 text-rose-700" x-text="'الإنذار ' + ['', 'الأول', 'الثاني', 'الأخير'][x.level]"></span>
-              <button @click="issueWarn([x])" class="chip bg-indigo-600 text-white">إصدار</button>
+              <button @click="issueWarn([x])" class="chip bg-indigo-50 text-indigo-700">إصدار</button>
             </div>
           </template>
           <p class="font-black text-sm pt-2">الإنذارات الصادرة هذا العام (<span x-text="warnIssued.length"></span>)</p>
@@ -563,7 +578,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               </div>
             </div>
           </template>
-          <p x-show="!attPeople.length" class="text-center text-slate-400 font-bold py-8">لا يوجد أحد في القائمة</p>
+          <div x-show="!attPeople.length" class="empty " data-empty="att"><i class="fa-solid fa-users-slash"></i><p class="t" x-text="attForm.kind === 'معلمين' ? 'لا يوجد معلمون بعد' : (attForm.classId ? 'لا يوجد طلاب في هذا الفصل' : 'اختر الفصل')"></p><div class="a"><button x-show="attForm.kind !== 'معلمين' && attForm.classId && can('students', 'e')" @click="goTab('students'); stuClass = attForm.classId; openStudentModal()" class="btn btn-o text-xs"><i class="fa-solid fa-user-plus ml-1"></i>إضافة طلاب للفصل</button><button x-show="attForm.kind === 'معلمين' && can('data', 'e')" @click="goTab('admin'); admView = 'teachers'" class="btn btn-o text-xs"><i class="fa-solid fa-chalkboard-user ml-1"></i>إضافة المعلمين</button></div></div>
         </div>
         <div x-show="attPeople.length" class="sticky bottom-24 z-30">
           <button @click="saveAtt()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black shadow-xl shadow-indigo-200"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ الحضور (<span x-text="attCounts.present + ' / ' + attCounts.total"></span>)</button>
@@ -723,8 +738,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <template x-if="ttView === 'duty'">
         <div class="space-y-3">
           <div x-show="can('duties', 'e')" class="flex gap-2">
-            <button @click="autoDuty()" class="flex-1 btn btn-p text-xs"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توزيع تلقائي</button>
-            <button x-show="duty.dirty" @click="saveDuty()" class="flex-1 btn bg-emerald-600 text-white text-xs"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ</button>
+            <button @click="autoDuty()" class="flex-1 btn text-xs" :class="duty.dirty ? 'btn-s' : 'btn-p'"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توزيع تلقائي</button>
+            <button x-show="duty.dirty" @click="saveDuty()" class="flex-1 btn btn-p text-xs"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ</button>
             <button @click="printDuty()" class="btn btn-s text-xs"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printDuty())" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printDuty"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
           </div>
           <p x-show="can('duties', 'e')" class="text-[10px] font-bold text-slate-400">أماكن الإشراف تُعدّل من الإعدادات. التوزيع التلقائي يعطي كل معلم عدداً متقارباً من أيام الإشراف ويفضّل الأقل حصصاً في اليوم.</p>
@@ -769,7 +784,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <p x-show="overQuota.length" class="text-xs font-black text-rose-800" x-text="overQuota.length + ' معلم فوق النصاب في الخطة الحالية: ' + overQuota.map(r => r.t.Name + ' +' + r.diff).join('، ')"></p>
             <p x-show="ttOverQuota.length" class="text-xs font-black text-rose-800" x-text="'خانات الجدول أكثر من النصاب: ' + ttOverQuota.map(x => x.t.Name + ' ' + x.cells + '/' + x.q).join('، ')"></p>
             <button x-show="can('plan', 'e')" @click="openPlanFix()" class="w-full btn bg-indigo-600 text-white text-xs"><i class="fa-solid fa-scale-balanced ml-1"></i> اقتراح تحسين الخطة (الحصص والنصاب)</button>
-            <button x-show="can('plan', 'e')" @click="enforceQuota()" class="w-full btn bg-rose-600 text-white text-xs" id="enforceQuota"><i class="fa-solid fa-scale-balanced ml-1"></i> إلزام الخطة الحالية بالنصاب</button>
+            <button x-show="can('plan', 'e')" @click="enforceQuota()" class="w-full btn bg-white border-2 border-rose-300 text-rose-700 text-xs" id="enforceQuota"><i class="fa-solid fa-scale-balanced ml-1"></i> إلزام الخطة الحالية بالنصاب</button>
             <p class="text-[10px] font-bold text-rose-700">الحصص الزائدة تُنقل إلى «يحتاج مدرس» لنفس الفصل والمادة، وتُترك خاناتها فارغة في الجدول.</p>
           </div>
           <div x-show="vacantTotal" class="card p-3 border-2 border-amber-300 bg-amber-50 space-y-2" data-vacant-panel>
@@ -804,8 +819,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       <!-- عرض الجدول -->
       <template x-if="ttView === 'grid'"><div class="space-y-3">
         <div x-show="can('timetable', 'e')" class="flex flex-wrap gap-2">
-          <button @click="openGenerate()" class="btn btn-p flex-1"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توليد تلقائي</button>
-          <button x-show="ttDirty" @click="saveTT()" class="btn bg-emerald-600 text-white flex-1 animate-pulse"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ الجدول</button>
+          <button @click="openGenerate()" class="btn flex-1" :class="ttDirty ? 'btn-s' : 'btn-p'"><i class="fa-solid fa-wand-magic-sparkles ml-1"></i> توليد تلقائي</button>
+          <button x-show="ttDirty" @click="saveTT()" class="btn btn-p flex-1 animate-pulse"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ الجدول</button>
           <button x-show="ttDirty" @click="loadTT()" class="btn btn-s" title="تراجع عن التعديلات"><i class="fa-solid fa-rotate-left"></i></button>
           <button x-show="tt.length" @click="clearTT()" class="btn btn-s" title="مسح"><i class="fa-solid fa-eraser"></i></button>
         </div>
@@ -858,7 +873,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
         </div>
 
-        <div class="card p-2 overflow-x-auto custom-scrollbar" data-tt-grid>
+        <div x-show="ttMode === 'class' ? !classes.length : !teachers.length" class="empty " data-empty="tt"><i class="fa-solid fa-table-cells"></i><p class="t" x-text="ttMode === 'class' ? 'لا توجد فصول بعد' : 'لا يوجد معلمون بعد'"></p><p class="h">الجدول يُبنى من الفصول وخطة حصص كل فصل (المواد وعدد الحصص والمدرس).</p><div class="a"><button x-show="can('data', 'e')" @click="goTab('admin'); admView = ttMode === 'class' ? 'classes' : 'teachers'" class="btn btn-o text-xs"><i class="fa-solid fa-gear ml-1"></i>الإضافة من الإدارة</button></div></div>
+        <div x-show="ttMode === 'class' ? classes.length : teachers.length" class="card p-2 overflow-x-auto custom-scrollbar" data-tt-grid>
           <table class="border-separate lg:w-full" style="border-spacing:3px">
             <tr>
               <th class="text-[10px] font-black text-slate-400 px-1"></th>
@@ -982,7 +998,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               <button x-show="can('plan', 'e')" @click="deleteAsg(a)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
             </div>
           </template>
-          <p x-show="asgClass && !classAssignments(asgClass).length" class="text-center text-slate-400 font-bold py-6 text-sm">لا توجد مواد في خطة هذا الفصل</p>
+          <div x-show="asgClass && !classAssignments(asgClass).length" class="empty " data-empty="plan"><i class="fa-solid fa-book-open"></i><p class="t">لا توجد مواد في خطة هذا الفصل</p><p class="h">أضف مواد الفصل وعدد حصص كل مادة ومدرسها، أو انسخ خطة فصل مشابه.</p><div class="a"><button x-show="can('plan', 'e')" @click="openAsgModal()" class="btn btn-o text-xs"><i class="fa-solid fa-plus ml-1"></i>إضافة مادة للخطة</button></div></div>
+          <div x-show="!classes.length" class="empty " data-empty="plan-classes"><i class="fa-solid fa-door-open"></i><p class="t">لا توجد فصول بعد</p><p class="h">خطة الحصص لكل فصل: أضف الفصول أولاً.</p><div class="a"><button x-show="can('data', 'e')" @click="goTab('admin'); admView = 'classes'" class="btn btn-o text-xs"><i class="fa-solid fa-gear ml-1"></i>إضافة الفصول</button></div></div>
         </div>
 
         <div class="card p-4 overflow-x-auto">
@@ -1054,7 +1071,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </template>
         </div>
       </div>
-      <p x-show="ctlStaff && !ctlIsGeneral && !grades.length" class="card p-6 text-center text-sm font-bold text-slate-400">لا توجد صفوف دراسية بعد. أضف الفصول والطلاب أولاً من الإدارة.</p>
+      <div x-show="ctlStaff && !ctlIsGeneral && !grades.length" class="empty " data-empty="ctl"><i class="fa-solid fa-building-columns"></i><p class="t">لا توجد صفوف دراسية بعد</p><p class="h">الكنترول يعمل على طلاب كل صف: أضف الفصول والطلاب أولاً.</p><div class="a"><button x-show="can('data', 'e')" @click="goTab('admin'); admView = 'classes'" class="btn btn-o text-xs"><i class="fa-solid fa-gear ml-1"></i>إضافة الفصول</button></div></div>
 
       <!-- لوحة الكنترول -->
       <template x-if="ctlStaff && ctl.view === 'dash' && grades.length"><div class="space-y-4" id="ctlDash">
@@ -1081,7 +1098,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <p class="text-[11px] font-bold text-slate-500" x-text="(ctl.session === 'second' ? 'طلاب الدور الثاني ومواد رسوبهم' : 'المواد ونهاياتها وجدول الامتحانات') + '، اللجان وأماكنها، أرقام الجلوس، ورصد الدرجات. نزّله واملأه على الكمبيوتر ثم ارفعه، وتراجع ملخص التغييرات قبل الحفظ.'"></p>
           <div class="grid grid-cols-2 gap-2">
             <button @click="ctlBookExport()" class="btn bg-white border text-xs" id="ctlBookDown"><i class="fa-solid fa-download ml-1 text-emerald-600"></i> تنزيل الشيت</button>
-            <label class="btn bg-emerald-600 text-white text-xs flex items-center justify-center cursor-pointer"><i class="fa-solid fa-upload ml-1"></i> رفع الشيت<input type="file" accept=".xlsx,.xls,.ods" @change="ctlBookImport($event)" class="hidden" id="ctlBookUp"></label>
+            <label class="btn btn-o text-xs flex items-center justify-center cursor-pointer"><i class="fa-solid fa-upload ml-1 text-emerald-600"></i> رفع الشيت<input type="file" accept=".xlsx,.xls,.ods" @change="ctlBookImport($event)" class="hidden" id="ctlBookUp"></label>
           </div>
         </div>
         <div class="grid grid-cols-2 gap-3">
@@ -1193,7 +1210,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         </div>
         <div x-show="ctlCommittees.length" class="card p-4 space-y-2">
           <div class="flex items-center gap-2"><p class="font-black text-sm flex-1"><i class="fa-solid fa-door-open text-indigo-500 ml-1"></i> <span x-text="ctlCommittees.length + ' لجنة'"></span></p>
-            <button @click="ctlSaveRooms()" class="chip bg-indigo-600 text-white"><i class="fa-solid fa-floppy-disk ml-1"></i>حفظ الأماكن</button></div>
+            <button @click="ctlSaveRooms()" class="chip bg-indigo-50 text-indigo-700"><i class="fa-solid fa-floppy-disk ml-1"></i>حفظ الأماكن</button></div>
           <template x-for="c in ctlCommittees" :key="c.no">
             <div class="flex items-center gap-2 text-xs font-bold">
               <span class="chip bg-indigo-600 text-white shrink-0" x-text="'لجنة ' + c.no"></span>
@@ -1236,7 +1253,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <button @click="ctlEntryTemplate()" class="btn bg-white border text-xs" id="ctlXlsDown"><i class="fa-solid fa-file-excel ml-1 text-emerald-600"></i> تنزيل شيت الرصد</button>
-                <label class="btn bg-emerald-600 text-white text-xs flex items-center justify-center cursor-pointer"><i class="fa-solid fa-upload ml-1"></i> رفع شيت Excel<input type="file" accept=".xlsx,.xls,.ods,.csv" @change="ctlEntryUpload($event)" class="hidden" id="ctlXlsUp"></label>
+                <label class="btn btn-o text-xs flex items-center justify-center cursor-pointer"><i class="fa-solid fa-upload ml-1 text-emerald-600"></i> رفع شيت Excel<input type="file" accept=".xlsx,.xls,.ods,.csv" @change="ctlEntryUpload($event)" class="hidden" id="ctlXlsUp"></label>
               </div>
               <p class="text-[10px] font-bold text-slate-400">الشيت فيه كل المواد بأرقام الجلوس: املأه (رقم أو «غ» للغائب) ثم ارفعه، راجع الدرجات ثم احفظ.</p>
               <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-bold text-slate-600">
@@ -1326,12 +1343,12 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <select x-model="ctl.cls" class="inp inp-sm w-24"><option value="">كل الفصول</option><template x-for="c in classes.filter(c => c.Grade === cg)" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
           </div>
           <div class="grid grid-cols-3 gap-2">
-            <button @click="ctlExport('result', 'xlsx')" class="btn text-xs bg-emerald-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'result:xlsx' ? 'fa-spinner fa-spin' : 'fa-file-excel'"></i> Excel</button>
-            <button @click="ctlExport('result', 'pdf')" class="btn text-xs bg-rose-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'result:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i> PDF</button>
+            <button @click="ctlExport('result', 'xlsx')" class="btn btn-o text-xs exp-x"><i class="fa-solid ml-1" :class="ctl.busy === 'result:xlsx' ? 'fa-spinner fa-spin' : 'fa-file-excel'"></i> Excel</button>
+            <button @click="ctlExport('result', 'pdf')" class="btn btn-o text-xs exp-p"><i class="fa-solid ml-1" :class="ctl.busy === 'result:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i> PDF</button>
             <button @click="ctlExport('result', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> طباعة</button>
           </div>
           <div x-show="isAdmin" class="pt-1">
-            <button x-show="!ctlCfg.locked" @click="ctlLock(true)" :disabled="!ctlRes.stats.done" class="w-full btn bg-emerald-600 text-white text-xs disabled:opacity-50" id="ctlLock"><i class="fa-solid fa-lock ml-1"></i> اعتماد النتيجة (يغلق الرصد)</button>
+            <button x-show="!ctlCfg.locked" @click="ctlLock(true)" :disabled="!ctlRes.stats.done" class="w-full btn btn-p text-xs disabled:opacity-50" id="ctlLock"><i class="fa-solid fa-lock ml-1"></i> اعتماد النتيجة (يغلق الرصد)</button>
             <button x-show="ctlCfg.locked" @click="ctlLock(false)" class="w-full btn bg-white border text-xs"><i class="fa-solid fa-lock-open ml-1"></i> <span x-text="'معتمدة بتاريخ ' + ctlCfg.locked + ' — إلغاء الاعتماد'"></span></button>
           </div>
         </div>
@@ -1375,8 +1392,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="card p-3 space-y-2">
           <div class="flex items-center gap-2"><label class="text-xs font-black text-slate-500">عدد الأوائل</label><input type="number" min="1" x-model="ctl.topN" class="inp inp-sm w-20 text-center"><p class="flex-1 text-[11px] font-bold text-slate-400" x-text="ctlTitle"></p></div>
           <div class="grid grid-cols-4 gap-2">
-            <button @click="ctlExport('top', 'xlsx')" class="btn text-xs bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
-            <button @click="ctlExport('top', 'pdf')" class="btn text-xs bg-rose-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'top:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i>PDF</button>
+            <button @click="ctlExport('top', 'xlsx')" class="btn btn-o text-xs exp-x"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
+            <button @click="ctlExport('top', 'pdf')" class="btn btn-o text-xs exp-p"><i class="fa-solid ml-1" :class="ctl.busy === 'top:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i>PDF</button>
             <button @click="ctlExport('top', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i>طباعة</button>
             <button @click="ctlCerts('honor')" class="btn bg-amber-500 text-white text-xs"><i class="fa-solid fa-award ml-1"></i>شهادات</button><button @click="toXlsx(() => ctlCerts('honor'))" class="btn bg-amber-500 text-white text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel"></i> <span>Excel</span></button>
           </div>
@@ -1398,7 +1415,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <div class="text-left"><p class="font-black text-indigo-700 tabular-nums" x-text="r.pct + '%'"></p><span class="text-[10px] font-black px-2 rounded-full" :style="gradeTone(r.grade)" x-text="r.grade"></span></div>
           </div>
         </template>
-        <p x-show="!ctlTop.length" class="card p-6 text-center text-sm font-bold text-slate-400">لا توجد نتائج مكتملة بعد</p>
+        <div x-show="!ctlTop.length" class="empty " data-empty="ctl-top"><i class="fa-solid fa-trophy"></i><p class="t">لا توجد نتائج مكتملة بعد</p><p class="h">الأوائل يظهرون بعد رصد كل مواد الطالب.</p><div class="a"><button @click="ctlGo('entry')" class="btn btn-o text-xs"><i class="fa-solid fa-pen-to-square ml-1"></i>أكمل الرصد</button></div></div>
       </div></template>
 
       <!-- الراسبون / الدور الثاني -->
@@ -1409,10 +1426,10 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <span class="chip bg-rose-50 text-rose-700" x-text="ctlFailStudents + ' طالب • ' + ctlFails.length + ' مادة'"></span>
           </div>
           <div class="grid grid-cols-4 gap-2">
-            <button @click="ctlExport('fail', 'xlsx')" class="btn text-xs bg-emerald-600 text-white"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
-            <button @click="ctlExport('fail', 'pdf')" class="btn text-xs bg-rose-600 text-white"><i class="fa-solid ml-1" :class="ctl.busy === 'fail:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i>PDF</button>
+            <button @click="ctlExport('fail', 'xlsx')" class="btn btn-o text-xs exp-x"><i class="fa-solid fa-file-excel ml-1"></i>Excel</button>
+            <button @click="ctlExport('fail', 'pdf')" class="btn btn-o text-xs exp-p"><i class="fa-solid ml-1" :class="ctl.busy === 'fail:pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i>PDF</button>
             <button @click="ctlExport('fail', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i>طباعة</button>
-            <button @click="ctlCerts('notice')" class="btn bg-rose-600 text-white text-xs" title="إشعار لولي الأمر"><i class="fa-solid fa-envelope ml-1"></i>إشعارات</button><button @click="toXlsx(() => ctlCerts('notice'))" class="btn bg-rose-600 text-white text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel"></i> <span>Excel</span></button>
+            <button @click="ctlCerts('notice')" class="btn btn-o text-xs exp-p" title="إشعار لولي الأمر"><i class="fa-solid fa-envelope ml-1"></i>إشعارات</button><button @click="toXlsx(() => ctlCerts('notice'))" class="btn bg-rose-600 text-white text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel"></i> <span>Excel</span></button>
           </div>
           <button x-show="ctl.session === 'final' && ctlFailStudents" @click="ctlSetSession('second'); ctlGo('seats')" class="w-full btn bg-white border text-xs"><i class="fa-solid fa-rotate ml-1"></i> الانتقال لامتحان الدور الثاني (أرقام جلوس ورصد)</button>
         </div>
@@ -1424,7 +1441,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
         </template>
         <button x-show="ctlFails.length > ctl.limit" @click="ctl.limit += 200" class="w-full btn btn-s">عرض المزيد</button>
-        <p x-show="!ctlFails.length" class="card p-6 text-center text-sm font-bold text-emerald-600" x-text="ctlRes.stats.done ? 'لا يوجد راسبون 🎉' : 'لا توجد نتائج مكتملة بعد'"></p>
+        <div x-show="!ctlFails.length" class="empty ok" data-empty="ctl-fail"><i class="fa-solid fa-circle-check"></i><p class="t" x-text="ctlRes.stats.done ? 'لا يوجد راسبون 🎉' : 'لا توجد نتائج مكتملة بعد'"></p></div>
       </div></template>
 
       <!-- الشهادات -->
@@ -1439,7 +1456,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <div class="grid grid-cols-2 gap-2">
             <button @click="ctlCerts('pass')" class="btn btn-p text-xs" id="ctlCertPass"><i class="fa-solid fa-certificate ml-1"></i> <span x-text="ctl.session === 'mid' ? 'بيانات الدرجات' : 'شهادات النجاح'"></span></button><button @click="toXlsx(() => ctlCerts('pass'))" class="btn btn-p text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
             <button @click="ctlCerts('honor')" class="btn bg-amber-500 text-white text-xs"><i class="fa-solid fa-trophy ml-1"></i> شهادات التفوق</button><button @click="toXlsx(() => ctlCerts('honor'))" class="btn bg-amber-500 text-white text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel"></i> <span>Excel</span></button>
-            <button @click="ctlCerts('notice')" class="btn bg-rose-600 text-white text-xs"><i class="fa-solid fa-envelope ml-1"></i> إشعارات الراسبين</button><button @click="toXlsx(() => ctlCerts('notice'))" class="btn bg-rose-600 text-white text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel"></i> <span>Excel</span></button>
+            <button @click="ctlCerts('notice')" class="btn btn-o text-xs exp-p"><i class="fa-solid fa-envelope ml-1"></i> إشعارات الراسبين</button><button @click="toXlsx(() => ctlCerts('notice'))" class="btn bg-rose-600 text-white text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel"></i> <span>Excel</span></button>
             <button @click="ctlCerts('result')" class="btn btn-s text-xs"><i class="fa-solid fa-layer-group ml-1"></i> الكل حسب النتيجة</button><button @click="toXlsx(() => ctlCerts('result'))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlCerts"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           </div>
         </div>
@@ -1467,8 +1484,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               <div class="flex-1 min-w-0"><p class="font-black text-sm" x-text="rp.t"></p><p class="text-[11px] font-bold text-slate-500" x-text="rp.d"></p></div>
             </div>
             <div class="grid grid-cols-3 gap-2 mt-3">
-              <button @click="ctlExport(rp.k, 'xlsx')" class="btn text-xs bg-emerald-600 text-white" :data-export="rp.k + '-xlsx'"><i class="fa-solid ml-1" :class="ctl.busy === rp.k + ':xlsx' ? 'fa-spinner fa-spin' : 'fa-file-excel'"></i> Excel</button>
-              <button @click="ctlExport(rp.k, 'pdf')" class="btn text-xs bg-rose-600 text-white" :data-export="rp.k + '-pdf'"><i class="fa-solid ml-1" :class="ctl.busy === rp.k + ':pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i> PDF</button>
+              <button @click="ctlExport(rp.k, 'xlsx')" class="btn btn-o text-xs exp-x" :data-export="rp.k + '-xlsx'"><i class="fa-solid ml-1" :class="ctl.busy === rp.k + ':xlsx' ? 'fa-spinner fa-spin' : 'fa-file-excel'"></i> Excel</button>
+              <button @click="ctlExport(rp.k, 'pdf')" class="btn btn-o text-xs exp-p" :data-export="rp.k + '-pdf'"><i class="fa-solid ml-1" :class="ctl.busy === rp.k + ':pdf' ? 'fa-spinner fa-spin' : 'fa-file-pdf'"></i> PDF</button>
               <button @click="ctlExport(rp.k, 'print')" class="btn btn-s text-xs" :data-export="rp.k + '-print'"><i class="fa-solid fa-print ml-1"></i> طباعة</button>
             </div>
           </div>
@@ -1551,7 +1568,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         </div>
         <div class="flex gap-2">
           <button @click="openExamModal()" class="flex-1 btn btn-p"><i class="fa-solid fa-plus ml-1"></i> امتحان / تقييم جديد</button>
-          <button @click="openXls()" class="btn bg-emerald-600 text-white" title="استيراد الدرجات من Excel"><i class="fa-solid fa-file-excel ml-1"></i> Excel</button>
+          <button @click="openXls()" class="btn btn-o" title="استيراد الدرجات من Excel"><i class="fa-solid fa-file-excel ml-1 text-emerald-600"></i> Excel</button>
         </div>
       </div>
 
@@ -1572,14 +1589,15 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               </div>
             </div>
             <div class="flex gap-2 mt-2 justify-end">
-              <button @click="openScores(x)" class="chip bg-indigo-600 text-white"><i class="fa-solid fa-pen-to-square ml-1"></i>رصد الدرجات</button>
+              <button @click="openScores(x)" class="chip bg-indigo-50 text-indigo-700"><i class="fa-solid fa-pen-to-square ml-1"></i>رصد الدرجات</button>
               <button @click="printExam(x)" class="chip bg-slate-100 text-slate-600"><i class="fa-solid fa-print"></i></button><button @click="toXlsx(() => printExam(x))" class="chip bg-slate-100 text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printExam"><i class="fa-solid fa-file-excel text-emerald-600"></i></button>
               <button @click="openExamModal(x)" class="chip bg-slate-100 text-slate-600"><i class="fa-solid fa-gear"></i></button>
               <button x-show="can('exams', 'd')" @click="deleteExam(x)" class="chip bg-rose-50 text-rose-600"><i class="fa-solid fa-trash"></i></button>
             </div>
           </div>
         </template>
-        <p x-show="!filteredExams.length" class="text-center text-slate-400 font-bold py-8">لا توجد امتحانات</p>
+        <div x-show="!examCount" class="empty " data-empty="exams"><i class="fa-solid fa-file-pen"></i><p class="t">لا توجد امتحانات أو تقييمات بعد</p><p class="h">أنشئ امتحاناً من الزر بالأعلى ثم ارصد درجاته، أو استورد الدرجات من Excel.</p></div>
+        <div x-show="examCount && !filteredExams.length" class="empty " data-empty="exams-filter"><i class="fa-solid fa-filter"></i><p class="t">لا توجد امتحانات بهذا الفلتر</p><p class="h">غيّر الفصل أو المادة أو الفترة.</p><div class="a"><button @click="exClass = ''; exSubject = ''; exTerm = ''" class="btn btn-o text-xs"><i class="fa-solid fa-xmark ml-1"></i>عرض الكل</button></div></div>
       </div>
 
       </div></template>
@@ -1647,12 +1665,12 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             </div>
             <div class="grid grid-cols-3 gap-1">
               <button @click="setFee(s, 'سدد')" class="py-2 rounded-xl text-xs font-black" :class="feeStatus(s) === 'سدد' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-700'">سدد</button>
-              <button @click="setFee(s, 'لم يسدد')" class="py-2 rounded-xl text-xs font-black" :class="feeStatus(s) === 'لم يسدد' ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-700'">لم يسدد</button>
-              <button @click="setFee(s, 'معفي')" class="py-2 rounded-xl text-xs font-black" :class="feeStatus(s) === 'معفي' ? 'bg-sky-600 text-white' : 'bg-sky-50 text-sky-700'">معفي</button>
+              <button @click="setFee(s, 'لم يسدد')" class="py-2 rounded-xl text-xs font-black" :class="feeStatus(s) === 'لم يسدد' ? 'bg-amber-500 text-white' : 'bg-amber-50 text-amber-700'">لم يسدد</button>
+              <button @click="setFee(s, 'معفي')" class="py-2 rounded-xl text-xs font-black" :class="feeStatus(s) === 'معفي' ? 'bg-slate-600 text-white' : 'bg-slate-100 text-slate-600'">معفي</button>
             </div>
           </div>
         </template>
-        <p x-show="!feeStudents.length" class="text-xs text-slate-400 font-bold text-center py-4">لا يوجد طلاب</p>
+        <div x-show="!feeStudents.length" class="empty " data-empty="fees"><i class="fa-solid fa-magnifying-glass"></i><p class="t" x-text="feeBase.length ? 'لا يوجد طلاب بهذه الحالة أو البحث' : 'لا يوجد طلاب'"></p><div class="a"><button x-show="feeBase.length && (feeFilter || finSearch)" @click="feeFilter = ''; finSearch = ''" class="btn btn-o text-xs"><i class="fa-solid fa-xmark ml-1"></i>عرض الكل</button></div></div>
         <button x-show="feeStudents.length > feeLimit" @click="feeLimit += 150" class="w-full btn btn-s">عرض المزيد</button>
       </div>
     </div></template>
@@ -1684,7 +1702,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
 
       <!-- التحصيل -->
       <template x-if="finView === 'collect'"><div class="space-y-3">
-        <button @click="openPayModal()" class="w-full btn bg-emerald-600 text-white py-3"><i class="fa-solid fa-money-bill-wave ml-1"></i> تسجيل دفعة</button>
+        <button @click="openPayModal()" class="w-full btn btn-p py-3"><i class="fa-solid fa-money-bill-wave ml-1"></i> تسجيل دفعة</button>
         <div class="flex gap-2">
           <input type="search" x-model="finSearch" placeholder="بحث عن طالب" class="inp inp-sm flex-1">
           <select x-model="finClass" class="inp inp-sm w-32"><option value="">كل الفصول</option><template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
@@ -1715,14 +1733,14 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                 </div>
               </div>
             </template>
-            <p x-show="!recentPayments.length" class="text-xs text-slate-400 font-bold py-2">لا توجد إيصالات</p>
+            <div x-show="!recentPayments.length" class="empty sm" data-empty="payments"><i class="fa-solid fa-receipt"></i><p class="t">لا توجد إيصالات بعد</p><p class="h">سجّل أول دفعة من زر «تسجيل دفعة».</p></div>
           </div>
         </div>
       </div></template>
 
       <!-- المصروفات -->
       <template x-if="finView === 'expenses'"><div class="space-y-3">
-        <button @click="openExpModal()" class="w-full btn bg-rose-600 text-white py-3"><i class="fa-solid fa-receipt ml-1"></i> تسجيل مصروف</button>
+        <button @click="openExpModal()" class="w-full btn btn-p py-3"><i class="fa-solid fa-receipt ml-1"></i> تسجيل مصروف</button>
         <div class="card p-4 divide-y">
           <template x-for="p in filteredExpenses" :key="p.ID">
             <div x-show="!isDel('exp:' + p.ID)" class="flex justify-between items-center py-2 text-sm">
@@ -1730,7 +1748,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
               <div class="flex items-center gap-1"><span class="font-black text-rose-600 tabular-nums" x-text="fmt(p.Amount)"></span><button x-show="can('finance', 'd')" @click="deleteExpense(p)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button></div>
             </div>
           </template>
-          <p x-show="!filteredExpenses.length" class="text-xs text-slate-400 font-bold py-2">لا توجد مصروفات في الفترة</p>
+          <div x-show="!filteredExpenses.length" class="empty sm" data-empty="expenses"><i class="fa-solid fa-wallet"></i><p class="t">لا توجد مصروفات في هذه الفترة</p><p class="h">غيّر الفترة أو سجّل مصروفاً من الزر بالأعلى.</p></div>
         </div>
       </div></template>
 
@@ -1746,6 +1764,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <button @click="deletePlan(f)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
           </div>
         </template>
+        <div x-show="!data.FeePlans.length" class="empty " data-empty="feeplans"><i class="fa-solid fa-list-check"></i><p class="t">لا توجد بنود رسوم بعد</p><p class="h">أضف البنود المطلوبة من الطلاب (مصروفات دراسية، كتب، زي...) لصف معين أو لكل الصفوف.</p></div>
       </div></template>
     </div></template>
 
@@ -1756,7 +1775,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <button @click="admView = v[0]" class="chip flex flex-col items-center justify-center gap-1 py-3 text-xs" :class="admView === v[0] ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid" :class="v[2]"></i><span x-text="v[1]"></span></button>
         </template>
         <button x-show="isAdmin" @click="openPromotion()" class="chip flex flex-col items-center justify-center gap-1 py-3 text-xs" :class="admView === 'yearEnd' ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid fa-graduation-cap"></i><span>نهاية العام</span></button>
-        <button x-show="xlsDefs.length" @click="openXls()" class="chip flex flex-col items-center justify-center gap-1 py-3 text-xs bg-emerald-600 text-white"><i class="fa-solid fa-file-excel"></i><span>استيراد Excel</span></button>
+        <button x-show="xlsDefs.length" @click="openXls()" class="chip flex flex-col items-center justify-center gap-1 py-3 text-xs bg-white border text-emerald-700"><i class="fa-solid fa-file-excel"></i><span>استيراد Excel</span></button>
       </div>
 
       <!-- ترحيل آخر العام -->
@@ -1841,7 +1860,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </template>
           </div>
         </div>
-        <button x-show="can('data', 'e')" @click="openClassModal()" class="w-full btn btn-p"><i class="fa-solid fa-plus ml-1"></i> فصل جديد</button>
+        <button x-show="can('data', 'e')" @click="openClassModal()" class="w-full btn" :class="distOpen ? 'btn-s' : 'btn-p'"><i class="fa-solid fa-plus ml-1"></i> فصل جديد</button>
         <template x-for="c in classes" :key="c.ID">
           <div x-show="!isDel('cls:' + c.ID)" class="card p-3 flex flex-wrap items-center gap-x-2 gap-y-1" data-cls-row>
             <div class="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center"><i class="fa-solid fa-door-open"></i></div>
@@ -1853,6 +1872,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <button x-show="can('data', 'd')" @click="deleteClass(c)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
           </div>
         </template>
+        <div x-show="!classes.length" class="empty " data-empty="classes"><i class="fa-solid fa-door-open"></i><p class="t">لا توجد فصول بعد</p><p class="h">أضف فصول المدرسة (مثال: 1/1، 1/2)، أو أضف الطلاب أولاً ثم وزّعهم على الفصول تلقائياً من البطاقة بالأعلى.</p></div>
       </div>
 
       <!-- المواد -->
@@ -1868,6 +1888,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
             <button x-show="can('data', 'd')" @click="deleteSubject(s)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
           </div>
         </template>
+        <div x-show="!subjects.length" class="empty " data-empty="subjects"><i class="fa-solid fa-book"></i><p class="t">لا توجد مواد بعد</p><p class="h">أضف المواد الدراسية، ثم حدد عدد حصصها ومدرسها في خطة كل فصل.</p></div>
       </div>
 
       <!-- المعلمين -->
@@ -1896,7 +1917,8 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           <span x-text="filteredTeachers.length + ' من ' + teachers.length + ' معلم'"></span>
           <button @click="tchSearch = ''; tchSubject = ''" class="chip bg-white border text-slate-600"><i class="fa-solid fa-xmark ml-1"></i>مسح البحث</button>
         </div>
-        <p x-show="teachers.length && !filteredTeachers.length" class="card p-4 text-center text-sm font-bold text-slate-400" data-tch-empty>لا يوجد معلم مطابق للبحث</p>
+        <div x-show="teachers.length && !filteredTeachers.length" class="empty" data-tch-empty data-empty="teachers-filter"><i class="fa-solid fa-magnifying-glass"></i><p class="t">لا يوجد معلم مطابق للبحث</p><div class="a"><button @click="tchSearch = ''; tchSubject = ''" class="btn btn-o text-xs"><i class="fa-solid fa-xmark ml-1"></i>مسح البحث</button></div></div>
+        <div x-show="!teachers.length" class="empty " data-empty="teachers"><i class="fa-solid fa-chalkboard-user"></i><p class="t">لا يوجد معلمون بعد</p><p class="h">أضف المعلمين واحداً واحداً، أو استورد شيت المعلمين (البيانات + المواد والفصول) من البطاقة بالأعلى.</p></div>
         <template x-for="t in filteredTeachers" :key="t.ID">
           <div x-show="!isDel('tch:' + t.ID)" class="card p-3 flex items-center gap-3" data-tch-row>
             <div class="w-11 h-11 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-black" x-text="String(t.Name).charAt(0)"></div>
@@ -2299,7 +2321,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </template>
       <p x-show="!ctlBook.errors.length && !ctlBook.grades.some(x => !x.onlySuggested)" class="p-4 text-center text-sm font-bold text-slate-400" data-book-same>لا توجد تغييرات — الشيت مطابق للبيانات المحفوظة</p>
       <p x-show="ctlBook.stopped" class="text-xs font-black text-rose-700 bg-rose-50 p-2 rounded-xl" x-text="'توقف الحفظ عند ' + ctlBook.stopped + ' — الصفوف المعلّمة «اتحفظ» تم حفظها. صحح السبب واضغط حفظ مرة أخرى'"></p>
-      <button @click="ctlBookSave()" :disabled="ctlBook.busy || ctlBook.errors.length > 0 || !ctlBookReady.length" class="w-full py-4 bg-emerald-600 text-white rounded-2xl font-black disabled:opacity-40" id="ctlBookSave">
+      <button @click="ctlBookSave()" :disabled="ctlBook.busy || ctlBook.errors.length > 0 || !ctlBookReady.length" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black disabled:opacity-40" id="ctlBookSave">
         <i class="fa-solid fa-floppy-disk ml-1"></i> <span x-text="ctlBook.busy ? 'جاري الحفظ...' : 'حفظ ' + ctlBookReady.length + ' صف'"></span>
       </button>
     </div>
@@ -2456,7 +2478,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <p x-show="profileStudent.Notes" class="text-xs font-bold text-slate-600 bg-slate-50 p-3 rounded-2xl" x-text="profileStudent.Notes"></p>
 
         <div class="grid grid-cols-2 gap-2">
-          <button x-show="can('finance', 'e') && !isGovFees" @click="openPayModal(profileStudent)" class="btn bg-emerald-600 text-white text-xs"><i class="fa-solid fa-money-bill-wave ml-1"></i> تحصيل</button>
+          <button x-show="can('finance', 'e') && !isGovFees" @click="openPayModal(profileStudent)" class="btn btn-p text-xs"><i class="fa-solid fa-money-bill-wave ml-1"></i> تحصيل</button>
           <button @click="printIdCards([profileStudent])" class="btn btn-s text-xs"><i class="fa-solid fa-id-card ml-1"></i> بطاقة الطالب</button><button @click="toXlsx(() => printIdCards([profileStudent]))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printIdCards"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           <button x-show="can('students', 'e')" @click="openEnroll()" class="btn btn-s text-xs"><i class="fa-solid fa-file-signature ml-1"></i> إفادة قيد</button>
           <button x-show="can('students', 'e') && profileStudent.Status !== 'منقول'" @click="openTransfer()" class="btn btn-s text-xs"><i class="fa-solid fa-right-from-bracket ml-1"></i> نقل الطالب</button>
@@ -2634,7 +2656,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
           <div class="flex gap-2">
             <button @click="genModal.show = false" class="flex-1 btn btn-s">عرض الجدول</button>
-            <button @click="saveTT(); genModal.show = false" class="flex-1 btn bg-emerald-600 text-white"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ</button>
+            <button @click="saveTT(); genModal.show = false" class="flex-1 btn btn-p"><i class="fa-solid fa-floppy-disk ml-1"></i> حفظ</button>
           </div>
         </div>
       </template>
@@ -2882,7 +2904,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
     <p class="text-[11px] font-bold text-slate-400 mb-2">اكتب الدرجة، أو اضغط "غ" للغائب. اتركها فارغة إن لم تُرصد.</p>
     <div class="grid grid-cols-2 gap-2 mb-2">
       <button @click="downloadScoresXls()" class="btn bg-white border text-xs"><i class="fa-solid fa-download ml-1 text-emerald-600"></i> كشف Excel</button>
-      <label class="btn bg-emerald-600 text-white text-xs flex items-center justify-center cursor-pointer"><i class="fa-solid fa-upload ml-1"></i> رفع الدرجات من Excel
+      <label class="btn btn-o text-xs flex items-center justify-center cursor-pointer"><i class="fa-solid fa-upload ml-1 text-emerald-600"></i> رفع الدرجات من Excel
         <input type="file" accept=".xlsx,.xls,.ods,.csv" @change="readScoresXls($event)" class="hidden"></label>
     </div>
     <div class="space-y-1">
@@ -2927,7 +2949,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div><label class="lbl">التاريخ</label><input type="date" x-model="payForm.Date" class="inp"></div>
       </div>
       <div><label class="lbl">ملاحظات</label><input type="text" x-model="payForm.Notes" placeholder="مثال: القسط الأول" class="inp"></div>
-      <button @click="savePayment()" class="w-full py-4 bg-emerald-600 text-white rounded-2xl font-black">تسجيل الدفعة</button>
+      <button @click="savePayment()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">تسجيل الدفعة</button>
     </div>
   </div>
 </div>
@@ -2959,7 +2981,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
       </div>
       <div><label class="lbl">التاريخ</label><input type="date" x-model="expForm.Date" class="inp"></div>
       <datalist id="expCats"><template x-for="c in [...new Set(data.Expenses.map(e => e.Category).filter(Boolean).concat(['مرتبات','صيانة','كهرباء ومياه','أدوات مكتبية','نظافة']))]" :key="c"><option :value="c"></option></template></datalist>
-      <button @click="saveExpense()" class="w-full py-4 bg-rose-600 text-white rounded-2xl font-black">حفظ</button>
+      <button @click="saveExpense()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black">حفظ</button>
     </div>
   </div>
 </div>
