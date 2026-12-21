@@ -26,6 +26,11 @@
  *  - autoDays = [{ classIds, periods, count }]: «count يوم في الأسبوع بعدد periods حصة» بدون تحديد اليوم —
  *    التوليد يجرّب اختيارات الأيام ويأخذ الأفضل (الأقل في غير الموزع ثم مخالفات الأولوية ثم التكلفة)، ويرجعه في chosenDays.
  *
+ * توازن أيام الفصل — تفضيل قوي:
+ *  حصص الفصل تتوزع على الأيام بالتساوي قدر الإمكان (مثلاً 37 حصة على 5 أيام = 7 أو 8 كل يوم).
+ *  لو للأيام أعداد حصص مخصصة (dayPeriods/autoDays) يكون نصيب اليوم بنسبة حصصه (اليوم القصير يأخذ أقل).
+ *  يرجع مجموع البعد عن النصيب في stats.dayImbalance (0 = متوازن تماماً).
+ *
  * نطاق حصص المادة (assignment.range = [من، إلى] بالترقيم من 0) — تفضيل وليس قيداً:
  *  الحصة خارج النطاق مكلفة (أكثر كلما بعدت)، فيضعها التوليد داخله قدر الإمكان، ويرجع عدد الخارجة في stats.rangeOut.
  */
@@ -41,6 +46,7 @@
   const W_PRIORITY_GAP = 8; // خانة فارغة قبل حصة نجمة في يوم الفصل (فوق تكلفة الفراغ العادية)
   const W_RANGE = 8;        // حصة خارج نطاق حصص المادة المفضل
   const W_RANGE_D = 4;      // + لكل حصة بُعد عن النطاق
+  const W_DAY_BAL = 14;     // توازن أيام الفصل: كل حصة زيادة/نقص عن نصيب اليوم (وتتضاعف مع البعد)
 
   function rng(seed) {
     let a = (seed >>> 0) || 1;
@@ -204,6 +210,22 @@
     const anyRange = unitLo.some(x => x >= 0);
     const rangeCost = (u, p) => { if (unitLo[u] < 0) return 0; const dist = p < unitLo[u] ? unitLo[u] - p : p > unitHi[u] ? p - unitHi[u] : 0; return dist ? W_RANGE + dist * W_RANGE_D : 0; };
     const PL = { inv: 0, gap: 0 }; // نتيجة priorityLate (كائن واحد يعاد استخدامه)
+    // نصيب كل يوم من حصص الفصل: [balLo، balHi] — متساوٍ، أو بنسبة حصص اليوم لو الأيام مختلفة
+    const cLoad = new Int32Array(C);
+    for (let u = 0; u < U; u++) cLoad[unitC[u]]++;
+    const balLo = new Int16Array(C * D), balHi = new Int16Array(C * D);
+    for (let c = 0; c < C; c++) {
+      const dp = classes[c].dayPeriods, sum = dp.reduce((x, y) => x + y, 0);
+      for (let d = 0; d < D; d++) {
+        const t = sum ? cLoad[c] * dp[d] / sum : 0;
+        balLo[c * D + d] = Math.floor(t + 1e-9); balHi[c * D + d] = Math.min(dp[d], Math.ceil(t - 1e-9));
+      }
+    }
+    const balDev = (c, d, n) => { const k = c * D + d; return n > balHi[k] ? n - balHi[k] : n < balLo[k] ? balLo[k] - n : 0; };
+    // مع أولوية النجمة: التوازن يُفعَّل في التحسين النهائي فقط (بعد ضمان بداية اليوم بالنجمة، ومحمياً بعقوبة اليوم المتأخر)
+    let balW = anyPr ? 0 : 1, gapMul = 1;
+    const balCost = (c, d, n) => { const v = balDev(c, d, n); return v && balW ? balW * W_DAY_BAL * v * (v + 1) / 2 : 0; };
+    const classDayN = (st, c, d) => { let n = 0; const b = c * S + d * P; for (let p = 0; p < P; p++) if (st.classOcc[b + p] >= 0) n++; return n; };
     let lateDayW = 0; // عقوبة «يوم متأخر» (خانة فارغة قبل نجمة) — تُرفع في التحسين النهائي حتى لا يزيد عدد هذه الأيام
 
     let best = null;
@@ -240,10 +262,17 @@
       const tA = now(), rest = Math.max(0, end - tA);
       improve(st, rand, tA + rest * 0.35);
       rebuildLate(st, best, rand, tA + rest * 0.85);
-      lateDayW = 1000;
+      // التحسين النهائي: توازن الأيام بدون زيادة فراغات الطلاب (فراغ الطالب أغلى بكثير هنا)
+      lateDayW = 1000; balW = 1; gapMul = 4;
       improve(st, rand, end, 0.6);
-      lateDayW = 0;
-    } else improve(st, rand, end);
+      lateDayW = 0; gapMul = 1;
+    } else {
+      const tA = now();
+      improve(st, rand, tA + (end - tA) * 0.6);
+      gapMul = 4;
+      improve(st, rand, end, 0.6);
+      gapMul = 1;
+    }
 
     const placements = [];
     for (let u = 0; u < U; u++) {
@@ -406,6 +435,11 @@
             cost += sameDayCost(st, u, s, conf) + (s % P) * 0.15 + rand() * 0.5;
             if (anyPr) cost += priorityPlaceCost(st, u, s, conf);
             if (anyRange) cost += rangeCost(u, s % P);
+            {
+              const c = unitC[u], d = (s / P) | 0, x = st.classOcc[c * S + s];
+              const n = classDayN(st, c, d) - (x >= 0 && conf.indexOf(x) >= 0 ? 1 : 0);
+              cost += balCost(c, d, n + 1) - balCost(c, d, n);
+            }
             if (cost < bestCost) { bestCost = cost; bestS = s; bestConf = conf.slice(); }
           }
         }
@@ -467,9 +501,10 @@
       let gaps = 0, rc = 0;
       for (let p = 0; p < last; p++) if (st.classOcc[c * S + d * P + p] < 0) gaps++;
       if (anyRange) for (let p = 0; p <= last; p++) { const x = st.classOcc[c * S + d * P + p]; if (x >= 0) rc += rangeCost(x, p); }
-      if (!anyPr) return gaps * W_CLASS_GAP + rc;
+      rc += balCost(c, d, last + 1 - gaps);
+      if (!anyPr) return gaps * W_CLASS_GAP * gapMul + rc;
       const x = priorityLate(st, c, d);
-      return gaps * W_CLASS_GAP + rc + x.inv * W_PRIORITY + x.gap * W_PRIORITY_GAP + (x.gap > 0 ? lateDayW : 0);
+      return gaps * W_CLASS_GAP * gapMul + rc + x.inv * W_PRIORITY + x.gap * W_PRIORITY_GAP + (x.gap > 0 ? lateDayW : 0);
     }
     function teacherDayCost(st, t, d) {
       let first = -1, last = -1, n = 0;
@@ -494,11 +529,13 @@
       return x.rep * W_SPREAD + x.split * W_SPLIT + x.single * W_SINGLE;
     }
     function fullScore(st) {
-      let classGaps = 0, teacherGaps = 0, repeats = 0, splits = 0, singles = 0, priorityLateN = 0, priorityGapN = 0, priorityDaysLateStart = 0, rangeOut = 0, rangeCostSum = 0;
+      let classGaps = 0, teacherGaps = 0, repeats = 0, splits = 0, singles = 0, priorityLateN = 0, priorityGapN = 0, priorityDaysLateStart = 0, rangeOut = 0, rangeCostSum = 0, dayImbalance = 0, balSum = 0;
       for (let c = 0; c < C; c++) for (let d = 0; d < D; d++) {
         let last = -1;
         for (let p = P - 1; p >= 0; p--) if (st.classOcc[c * S + d * P + p] >= 0) { last = p; break; }
-        for (let p = 0; p < last; p++) if (st.classOcc[c * S + d * P + p] < 0) classGaps++;
+        let gapsCD = 0;
+        for (let p = 0; p < last; p++) if (st.classOcc[c * S + d * P + p] < 0) { classGaps++; gapsCD++; }
+        dayImbalance += balDev(c, d, last + 1 - gapsCD); balSum += balCost(c, d, last + 1 - gapsCD);
         if (anyRange) for (let p = 0; p <= last; p++) { const x = st.classOcc[c * S + d * P + p]; if (x >= 0) { const k = rangeCost(x, p); if (k) { rangeOut++; rangeCostSum += k; } } }
         if (anyPr) {
           const x = priorityLate(st, c, d);
@@ -509,9 +546,9 @@
       }
       for (let t = 0; t < T; t++) for (let d = 0; d < D; d++) teacherGaps += teacherDayCost(st, t, d) / W_TEACHER_GAP;
       for (let g = 0; g < G; g++) for (let d = 0; d < D; d++) { const x = dayParts(st, g, d); repeats += x.rep; splits += x.split ? 1 : 0; singles += x.single; }
-      let score = classGaps * W_CLASS_GAP + teacherGaps * W_TEACHER_GAP + priorityLateN * W_PRIORITY + priorityGapN * W_PRIORITY_GAP + rangeCostSum;
+      let score = classGaps * W_CLASS_GAP + teacherGaps * W_TEACHER_GAP + priorityLateN * W_PRIORITY + priorityGapN * W_PRIORITY_GAP + rangeCostSum + balSum;
       for (let g = 0; g < G; g++) for (let d = 0; d < D; d++) score += assignDayCost(st, g, d);
-      return { classGaps, teacherGaps, repeats, splits, singles, pairs, priorityLate: priorityLateN, priorityGaps: priorityGapN, priorityLateStart: priorityDaysLateStart, rangeOut, score };
+      return { classGaps, teacherGaps, repeats, splits, singles, pairs, priorityLate: priorityLateN, priorityGaps: priorityGapN, priorityLateStart: priorityDaysLateStart, rangeOut, dayImbalance, score };
     }
 
     /**

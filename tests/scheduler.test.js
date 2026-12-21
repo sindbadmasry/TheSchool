@@ -223,5 +223,28 @@ assert(S.generate(bad).errors.some(e => e.type === 'classOverload'));
   const baseOut = base.placements.filter(p => p.subjectId === 'ma' && p.period > 2).length;
   console.log(`OK  subject period range: math outside 1-3 = ${out}/${ma.length} (without range: ${baseOut}), classGaps=${res.stats.classGaps}`);
 }
+// توازن أيام الفصل: 32 حصة على 5 أيام × 8 = 6 أو 7 كل يوم، ومع يوم قصير بنسبة حصصه
+{
+  const perDay = (inp, res) => { const m = {}; res.placements.forEach(p => { const k = p.classId; (m[k] = m[k] || Array(inp.days).fill(0))[p.day]++; }); return m; };
+  const spread = m => Math.max(...Object.values(m).map(a => Math.max(...a) - Math.min(...a)));
+  for (const prio of [false, true]) {
+    const inp = school(6, 5, 8); inp.timeLimitMs = 3000;
+    if (prio) { inp.priorityFirst = true; inp.assignments.forEach(a => { if (a.subjectId === 'ar' || a.subjectId === 'ma') a.priority = true; }); }
+    const res = S.generate(inp); check(inp, res);
+    assert.strictEqual(res.unplaced.length, 0);
+    const m = perDay(inp, res);
+    // بدون أولوية: متوازن تماماً. مع أولوية النجمة التوازن بعدها (لا يكسر بداية اليوم بالنجمة) فيُسمح بفرق بسيط
+    if (!prio) { assert(Object.values(m).every(a => a.every(n => n === 6 || n === 7)), 'balanced days: ' + JSON.stringify(m)); assert.strictEqual(res.stats.dayImbalance, 0); }
+    else assert(res.stats.dayImbalance <= 3 && spread(m) <= 2 && res.stats.priorityLate === 0, 'balanced days with priority: ' + JSON.stringify(m));
+    console.log(`OK  balanced days${prio ? ' + priority' : ''}: per day ${JSON.stringify(Object.values(m)[0])}, spread=${spread(m)}, imbalance=${res.stats.dayImbalance}, classGaps=${res.stats.classGaps}, late=${res.stats.priorityLate || 0}`);
+  }
+  // يوم مخصص: الخميس 4 حصص ← نصيبه أقل (32 × 4/36 ≈ 3.6) وباقي الأيام 7.1
+  const inp = school(6, 5, 8); inp.timeLimitMs = 3000;
+  inp.classes.forEach(c => { c.dayPeriods = [8, 8, 8, 8, 4]; });
+  const res = S.generate(inp); check(inp, res);
+  const m = perDay(inp, res);
+  assert(Object.values(m).every(a => a[4] <= 4 && a.slice(0, 4).every(n => n >= 7 && n <= 8)), 'proportional days: ' + JSON.stringify(m));
+  console.log(`OK  custom short day keeps proportion: ${JSON.stringify(Object.values(m)[0])}, imbalance=${res.stats.dayImbalance}`);
+}
 console.log(failed ? `${failed} failed` : 'all scheduler tests passed');
 process.exit(failed ? 1 : 0);

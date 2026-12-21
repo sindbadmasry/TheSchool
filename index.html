@@ -2391,7 +2391,7 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
         <div class="space-y-2">
           <div class="p-3 rounded-2xl text-sm font-black" :class="genModal.result.unplaced.length ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'">
             <p x-text="'تم توزيع ' + genModal.result.stats.placed + ' من ' + genModal.result.stats.total + ' حصة'"></p>
-            <p class="text-[11px] font-bold" x-text="'فراغات الطلاب: ' + genModal.result.stats.classGaps + ' — مادة متفرقة في يوم: ' + genModal.result.stats.splits + ' — ' + 'تكرار مادة في يوم: ' + genModal.result.stats.repeats + ' — فراغات المعلمين: ' + genModal.result.stats.teacherGaps + ' — ' + (genModal.result.stats.ms / 1000).toFixed(1) + ' ث'"></p>
+            <p class="text-[11px] font-bold" x-text="'فراغات الطلاب: ' + genModal.result.stats.classGaps + ' — مادة متفرقة في يوم: ' + genModal.result.stats.splits + ' — ' + 'تكرار مادة في يوم: ' + genModal.result.stats.repeats + ' — فراغات المعلمين: ' + genModal.result.stats.teacherGaps + (genModal.result.stats.dayImbalance ? ' — بُعد عن توازن الأيام: ' + genModal.result.stats.dayImbalance : ' — الأيام متوازنة') + ' — ' + (genModal.result.stats.ms / 1000).toFixed(1) + ' ث'"></p>
           </div>
           <div x-show="genPrio" class="space-y-1.5">
             <p x-show="genPrio?.late" class="text-xs font-bold text-rose-800 bg-rose-50 p-2 rounded-xl" data-gen-priority-late x-text="'★ ' + (genPrio?.late || 0) + ' مخالفة سببها حصص مثبتة يدوياً (مادة نجمة بعد مادة عادية). فك تثبيتها ثم أعد التوليد.'"></p>
