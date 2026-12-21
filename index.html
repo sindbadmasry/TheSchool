@@ -1012,30 +1012,44 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
           </div>
         </div>
       </template>
-      <div class="grid grid-cols-4 gap-1.5" id="ctlNav">
-        <template x-for="v in ctlViews" :key="v.id">
-          <div class="contents">
-            <p x-show="v.sep" class="col-span-4 text-[10px] font-black text-slate-400 pt-1 flex items-center gap-2"><span class="h-px flex-1 bg-slate-200"></span>التقييمات العامة<span class="h-px flex-1 bg-slate-200"></span></p>
-            <button @click="ctlGo(v.id)" class="flex flex-col items-center justify-center gap-1 px-1 py-2.5 rounded-2xl text-[11px] leading-tight font-black border min-w-0"
-              :class="ctl.view === v.id ? (v.gen ? 'bg-slate-700 text-white border-slate-700' : 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-200') : 'bg-white text-slate-600 border-slate-200'">
-              <i class="fa-solid" :class="v.icon"></i><span x-text="v.name"></span>
-            </button>
+      <div class="space-y-2" id="ctlNav">
+        <!-- مسار الكنترول: كل خطوة بحالتها للصف والامتحان المختارين -->
+        <template x-if="ctlStaff">
+          <div class="card p-1.5 grid grid-cols-5 gap-1" data-ctl-path>
+            <template x-for="(s, i) in ctlPath" :key="s.id">
+              <button @click="ctlGo(s.id)" class="flex flex-col items-center gap-1 px-0.5 py-2 rounded-xl text-center min-w-0 border-2 transition-colors" :class="ctl.view === s.id ? 'border-indigo-500 bg-indigo-50' : 'border-transparent hover:bg-slate-50'" :data-ctl-step="s.id" :data-st="s.st">
+                <span class="w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-xs font-black" :class="lvl(s.st, 'icon')"><i x-show="lvl(s.st, 'mark')" class="fa-solid" :class="lvl(s.st, 'mark')"></i><span x-show="!lvl(s.st, 'mark')" x-text="i + 1"></span></span>
+                <span class="text-[10px] sm:text-[11px] font-black leading-tight text-slate-700" x-text="s.name"></span>
+                <span class="text-[9px] sm:text-[10px] font-bold leading-tight" :class="lvl(s.st, 'txt')" x-text="s.sub"></span>
+                <span x-show="s.pct > 0 && s.pct < 100" class="block w-10 h-1 rounded-full bg-slate-200 overflow-hidden"><span class="block h-full bg-indigo-500" :style="'width:' + s.pct + '%'"></span></span>
+              </button>
+            </template>
           </div>
         </template>
+        <!-- باقي الأدوات والتقييمات العامة -->
+        <div class="flex flex-wrap gap-1.5" data-ctl-tools>
+          <template x-for="v in ctlToolViews" :key="v.id">
+            <div class="contents">
+              <span x-show="v.sep" class="w-full sm:w-auto flex items-center gap-2 text-[10px] font-black text-slate-400 pt-1 sm:pt-0 sm:px-1"><span class="h-px flex-1 bg-slate-200 sm:hidden"></span>التقييمات العامة<span class="h-px flex-1 bg-slate-200 sm:hidden"></span></span>
+              <button @click="ctlGo(v.id)" class="min-h-[40px] px-3 rounded-xl text-xs font-black border flex items-center gap-1.5" :class="ctl.view === v.id ? (v.gen ? 'bg-slate-700 text-white border-slate-700' : 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-200') : 'bg-white text-slate-600 border-slate-200'"><i class="fa-solid" :class="v.icon"></i><span x-text="v.name"></span></button>
+            </div>
+          </template>
+        </div>
       </div>
       <p x-show="ctlStaff && !ctlIsGeneral && !grades.length" class="card p-6 text-center text-sm font-bold text-slate-400">لا توجد صفوف دراسية بعد. أضف الفصول والطلاب أولاً من الإدارة.</p>
 
       <!-- لوحة الكنترول -->
       <template x-if="ctlStaff && ctl.view === 'dash' && grades.length"><div class="space-y-4" id="ctlDash">
-        <div class="card p-4 space-y-3">
-          <p class="font-black text-sm"><i class="fa-solid fa-route text-indigo-500 ml-1"></i> <span x-text="'خطوات ' + ctlSessionName() + ' — ' + cg"></span></p>
-          <div class="grid grid-cols-5 gap-1 text-center">
-            <template x-for="(st, si) in [['setup', 'المواد', 'fa-sliders'], ['seats', 'الجلوس', 'fa-chair'], ['entry', 'الرصد', 'fa-pen'], ['result', 'الاعتماد', 'fa-lock'], ['certs', 'الشهادات', 'fa-award']]" :key="st[0]">
-              <button @click="ctlGo(st[0])" class="rounded-2xl py-2 px-1 border-2" :class="(ctlOverview.find(o => o.g === cg) || {}).step > si + 1 ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : (ctlOverview.find(o => o.g === cg) || {}).step === si + 1 ? 'border-indigo-400 bg-indigo-50 text-indigo-700' : 'border-transparent bg-slate-50 text-slate-400'">
-                <i class="fa-solid text-base" :class="(ctlOverview.find(o => o.g === cg) || {}).step > si + 1 ? 'fa-circle-check' : st[2]"></i><p class="text-[10px] font-black mt-0.5" x-text="(si + 1) + '. ' + st[1]"></p>
-              </button>
-            </template>
-          </div>
+        <div class="card p-4 space-y-2" data-ctl-classes>
+          <p class="font-black text-sm"><i class="fa-solid fa-chart-simple text-indigo-500 ml-1"></i> <span x-text="'الرصد لكل فصل — ' + ctlSessionName() + ' — ' + cg"></span></p>
+          <template x-for="c in ctlClassProgress()" :key="c.id">
+            <button @click="ctl.cls = c.id; ctlGo('entry')" class="w-full flex items-center gap-2 text-xs font-bold text-right py-0.5" :data-ctl-class="c.id">
+              <span class="w-20 truncate font-black" x-text="c.name"></span>
+              <span class="flex-1 h-3 bg-slate-100 rounded-full overflow-hidden"><span class="block h-full rounded-full" :class="c.pct >= 100 ? 'bg-emerald-500' : 'bg-amber-400'" :style="'width:' + c.pct + '%'"></span></span>
+              <span class="w-20 text-left tabular-nums" :class="c.pct >= 100 ? 'text-emerald-700' : 'text-amber-700'" x-text="c.pct >= 100 ? 'مكتمل ✓' : 'رصد ' + c.pct + '%'"></span>
+            </button>
+          </template>
+          <p x-show="!ctlClassProgress().length" class="text-[11px] font-bold text-slate-400">أعد المواد والدرجات أولاً (الخطوة 1) حتى يظهر تقدم الرصد لكل فصل.</p>
           <p x-show="ctl.session === 'second'" class="text-[11px] font-bold text-slate-500">الدور الثاني: طلاب «دور ثان» في نتيجة آخر العام، وكل طالب يُرصد له في مواد رسوبه فقط.</p>
         </div>
         <div class="card p-4 space-y-3" id="ctlBookCard">
@@ -1192,9 +1206,15 @@ body { font-family: 'Cairo', sans-serif; -webkit-tap-highlight-color: transparen
                   </button>
                 </template>
               </div>
-              <div class="flex gap-2">
-                <input type="search" x-model="ctl.q" placeholder="رقم الجلوس أو الاسم" class="inp inp-sm flex-1">
-                <select x-model="ctl.cls" class="inp inp-sm w-28"><option value="">كل الفصول</option><template x-for="c in classes.filter(c => c.Grade === cg)" :key="c.ID"><option :value="c.ID" x-text="c.Name"></option></template></select>
+              <input type="search" x-model="ctl.q" placeholder="رقم الجلوس أو الاسم" class="inp inp-sm">
+              <!-- الفصول ونسبة رصد المادة المختارة في كل فصل (الضغط يعرض الفصل فقط) -->
+              <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1" data-ctl-cls-progress>
+                <button @click="ctl.cls = ''" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-black border" :class="!ctl.cls ? 'bg-slate-700 text-white border-slate-700' : 'bg-white text-slate-600 border-slate-200'">كل الفصول</button>
+                <template x-for="c in ctlClassProgress(ctl.subject)" :key="c.id">
+                  <button @click="ctl.cls = ctl.cls === c.id ? '' : c.id" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-black border flex items-center gap-1.5" :class="ctl.cls === c.id ? 'bg-slate-700 text-white border-slate-700' : (c.pct >= 100 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-white text-slate-600 border-slate-200')" :data-cls-chip="c.id">
+                    <span x-text="c.name"></span><span class="tabular-nums opacity-80" x-text="c.pct >= 100 ? '✓' : c.pct + '%'"></span>
+                  </button>
+                </template>
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <button @click="ctlEntryTemplate()" class="btn bg-white border text-xs" id="ctlXlsDown"><i class="fa-solid fa-file-excel ml-1 text-emerald-600"></i> تنزيل شيت الرصد</button>

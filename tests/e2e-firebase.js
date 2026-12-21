@@ -60,6 +60,8 @@ function del(url) {
   // الاختبار الرئيسي يبدأ بدون قاعدة بيانات مدمجة (يختبر لصق الإعدادات يدوياً) ثم يتصل بالمحاكي
   await ctx.route('**/firebase-config.js', r => r.fulfill({ contentType: 'text/javascript', body: 'window.SCHOOL_FIREBASE_CONFIG = null;' }));
   await ctx.route('https://wa.me/**', r => r.fulfill({ contentType: 'text/html', body: '<p>wa</p>' }));
+  // مكتبة Excel من الحزمة المحلية (لا إنترنت في بيئة الاختبار)
+  try { const xp = require.resolve('xlsx/dist/xlsx.full.min.js'); await ctx.route('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(xp) })); } catch (e) {}
 
   const shot = async name => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name + '.png') }); };
   // E2E_ONLY=regex: تشغيل خطوات محددة فقط (أول 3 خطوات — الاتصال والدخول والبيانات التجريبية — تعمل دائماً)
@@ -452,7 +454,6 @@ function del(url) {
   let XLSX = null;
   try { XLSX = require('xlsx'); } catch (e) { try { XLSX = require(path.join(LIBS || '', 'node_modules/xlsx')); } catch (e2) {} }
   if (XLSX) await step('تنزيل نموذج Excel واستيراده', async () => {
-    await ctx.route('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(require.resolve('xlsx/dist/xlsx.full.min.js')) }));
     await tab('الإدارة');
     await page.click('button:has-text("استيراد Excel")');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("نموذج فارغ")')]);
@@ -889,6 +890,46 @@ function del(url) {
     const done2 = await D(g => { const R = document.body._x_dataStack[0].ctlResultOf(g, 'second'); return { entry: R.stats.entry, pass: R.stats.pass, n: R.rows.length }; }, g0);
     assert(done2.entry === 100 && done2.pass === done2.n, JSON.stringify(done2));
     await D(() => document.body._x_dataStack[0].ctlSetSession('mid'));
+  });
+
+  await step('الكنترول: مسار الخطوات بحالة كل خطوة + الرصد لكل فصل + فلتر الفصول بالنسب', async () => {
+    await D(() => { const a = document.body._x_dataStack[0]; a.ctlSetSession('mid'); a.openCtl('dash'); });
+    await page.waitForSelector('[data-ctl-path]', { state: 'visible' });
+    const p0 = await D(() => {
+      const a = document.body._x_dataStack[0], o = a.ctlOverview.find(x => x.g === a.cg);
+      return { steps: [...document.querySelectorAll('[data-ctl-step]')].map(e => e.dataset.ctlStep + ':' + e.dataset.st), tools: [...document.querySelectorAll('[data-ctl-tools] button')].map(e => e.textContent.trim()), o };
+    });
+    assert(JSON.stringify(p0.steps.map(x => x.split(':')[0])) === JSON.stringify(['setup', 'seats', 'entry', 'result', 'certs']), JSON.stringify(p0));
+    assert(p0.steps[0] === 'setup:' + (p0.o.subs ? 'ok' : 'info') && p0.steps[2] === 'entry:' + (p0.o.entry >= 100 ? 'ok' : 'info') && p0.steps[3] === 'result:' + (p0.o.locked ? 'ok' : p0.o.entry >= 100 ? 'info' : 'off'), JSON.stringify(p0));
+    assert(['لوحة الكنترول', 'الأوائل', 'الراسبون', 'الكشوف', 'التقييمات', 'أعمال السنة', 'شهادات الفترات'].every(t => p0.tools.includes(t)), JSON.stringify(p0.tools));
+    // الرصد لكل فصل في اللوحة = نفس حساب الدرجات
+    const c0 = await D(() => {
+      const a = document.body._x_dataStack[0], rows = a.ctlRes.rows, by = {};
+      rows.forEach(r => { const k = String(r.classId || ''); by[k] = by[k] || [0, 0]; by[k][0] += r.entered; by[k][1] += r.need; });
+      const exp = Object.keys(by).filter(k => by[k][1]).map(k => k + ':' + Math.round(by[k][0] / by[k][1] * 100)).sort();
+      const got = a.ctlClassProgress().map(x => x.id + ':' + x.pct).sort();
+      return { exp, got, shown: document.querySelectorAll('[data-ctl-class]').length };
+    });
+    assert(c0.exp.length && JSON.stringify(c0.exp) === JSON.stringify(c0.got) && c0.shown === c0.got.length, JSON.stringify(c0));
+    await shot('n07-control-path');
+    // الضغط على فصل يفتح الرصد على طلابه فقط، والنسبة تتغير مع الكتابة قبل الحفظ
+    const cls = await D(() => document.body._x_dataStack[0].ctlClassProgress()[0].id);
+    await page.click('[data-ctl-class="' + cls + '"]');
+    await page.waitForSelector('[data-ctl-cls-progress]', { state: 'visible' });
+    const e0 = await D(cls => { const a = document.body._x_dataStack[0]; return { view: a.ctl.view, cls: a.ctl.cls, only: a.ctlEntryRows.every(r => String(r.classId) === cls), n: a.ctlEntryRows.length, chip: !!document.querySelector('[data-cls-chip="' + cls + '"].bg-slate-700') }; }, cls);
+    assert(e0.view === 'entry' && e0.cls === cls && e0.only && e0.n > 0 && e0.chip, JSON.stringify(e0));
+    const e1 = await D(cls => {
+      const a = document.body._x_dataStack[0], sub = a.ctl.subject, m = a.entry.map[sub], before = a.ctlClassProgress(sub).find(x => x.id === cls);
+      const r = a.ctlEntryRows.find(x => String(m[x.id]).trim() !== '') || a.ctlEntryRows[0], old = m[r.id];
+      m[r.id] = String(old).trim() === '' ? '1' : '';
+      const after = a.ctlClassProgress(sub).find(x => x.id === cls);
+      m[r.id] = old;
+      return { b: before.done, a: after.done, dir: String(old).trim() === '' ? 1 : -1 };
+    }, cls);
+    assert(e1.a - e1.b === e1.dir, JSON.stringify(e1));
+    await page.click('[data-ctl-cls-progress] button:has-text("كل الفصول")');
+    assert(await D(() => document.body._x_dataStack[0].ctl.cls) === '', 'all classes');
+    await D(() => document.body._x_dataStack[0].ctlGo('dash'));
   });
 
   await step('بطاقة الطالب بالباركود والتسجيل بالمسح', async () => {
@@ -1888,8 +1929,8 @@ function del(url) {
     const fl = await D(() => { const a = document.body._x_dataStack[0], el = document.querySelector('[data-cell="' + a.ttFlash + '"]'); return { flash: a.ttFlash, cls: a.ttClass, has: !!el && el.classList.contains('tt-flash'), red: !!el && /ring-rose-500/.test(el.className) }; });
     assert(fl.flash && fl.flash.startsWith(fl.cls + '|') && fl.has && fl.red, JSON.stringify(fl));
     await shot('n05-tt-issue-flash');
-    await D(() => { document.body._x_dataStack[0].loadTT(); });
-    // نافذة التوليد: الأساسي ظاهر والمتقدم مطوي بملخص لما هو مفعّل
+    // نافذة التوليد: الأساسي ظاهر والمتقدم مطوي بملخص لما هو مفعّل (يبقى مفتوحاً خلال الجلسة لو فتحه المستخدم)
+    await D(() => { const a = document.body._x_dataStack[0]; a.loadTT(); a.genAdv = false; });
     await page.click('button:has-text("توليد تلقائي")');
     await page.waitForSelector('[data-gen-adv]', { state: 'visible' });
     assert(!(await page.isVisible('[data-gen-adv-body]')), 'advanced collapsed by default');

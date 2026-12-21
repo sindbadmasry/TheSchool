@@ -226,6 +226,7 @@ function uxTools() {
           if (n) add('warn', 'fees', 'fa-wallet', 'متأخرات مصروفات: ' + n + ' طالب', 'الإجمالي ' + this.fmt(this.finStats.outstanding), 'عرض', () => { this.goTab('finance'); this.finView = 'collect'; this.finClass = ''; this.finSearch = ''; });
         }
       }
+      this.ctlTodo.forEach(x => out.push(x));
       const rank = { danger: 0, warn: 1, info: 2 };
       return out.sort((a, b) => rank[a.lvl] - rank[b.lvl]);
     },
@@ -324,6 +325,49 @@ function uxTools() {
       this.swapCells(this.ttClass, a.d, a.p, d, p);
     },
     ttDragEnd() { this.ttDrag = null; this.ttDragOver = ''; },
+    /* ================= الكنترول: مسار الخطوات + تقدم الرصد لكل فصل ================= */
+    /** المواد ← الجلوس ← الرصد ← النتيجة ← الشهادات، بحالة كل خطوة للصف والامتحان المختارين */
+    get ctlPath() {
+      if (!this.ctlStaff) return [];
+      const o = this.ctlOverview.find(x => x.g === this.cg) || { subs: 0, n: 0, seated: 0, unseated: 0, entry: 0, rate: 0, done: 0, locked: '' };
+      const v = {}; (this.ctlViews || []).forEach(x => { v[x.id] = x; });
+      const st = (id, s, sub, extra) => Object.assign({ id, name: (v[id] || {}).name || id, icon: (v[id] || {}).icon || '', st: s, sub }, extra || {});
+      const ready = o.subs > 0 && o.n > 0;
+      return [
+        o.subs ? st('setup', 'ok', o.subs + ' مادة') : st('setup', 'info', 'ابدأ هنا'),
+        !ready ? st('seats', 'off', o.subs ? 'لا طلاب' : 'بعد المواد') : !o.seated ? st('seats', 'info', 'وزّع الأرقام') : o.unseated ? st('seats', 'warn', o.unseated + ' بدون رقم') : st('seats', 'ok', o.seated + ' طالب'),
+        !ready ? st('entry', 'off', 'بعد المواد') : o.entry >= 100 ? st('entry', 'ok', 'مكتمل', { pct: 100 }) : st('entry', 'info', 'رصد ' + o.entry + '%', { pct: o.entry }),
+        o.locked ? st('result', 'ok', 'معتمدة') : ready && o.entry >= 100 ? st('result', 'info', 'راجع واعتمد') : st('result', 'off', 'بعد الرصد'),
+        o.locked ? st('certs', 'info', 'جاهزة') : st('certs', 'off', 'بعد الاعتماد')
+      ];
+    },
+    /** باقي أدوات الكنترول (اللوحة، الأوائل، الراسبون، الكشوف) والتقييمات العامة */
+    get ctlToolViews() { const path = this.ctlPath.map(x => x.id); return (this.ctlViews || []).filter(v => !path.includes(v.id)); },
+    /** نسبة الرصد لكل فصل في الصف الحالي: لمادة محددة (من الدرجات المكتوبة الآن) أو لكل المواد */
+    ctlClassProgress(sub) {
+      const by = {}, m = sub ? (this.entry.map[sub] || {}) : null;
+      this.ctlRes.rows.forEach(r => {
+        const k = String(r.classId || '');
+        const x = by[k] = by[k] || { id: k, name: r.className, n: 0, done: 0 };
+        if (sub) { if (r.cells[sub] && r.id in m) { x.n++; if (String(m[r.id] === undefined ? '' : m[r.id]).trim() !== '') x.done++; } }
+        else { x.n += r.need; x.done += r.entered; }
+      });
+      return Object.values(by).filter(x => x.n).map(x => Object.assign(x, { pct: Math.round(x.done / x.n * 100) }))
+        .sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar', { numeric: true }));
+    },
+    /** بنود الكنترول في «مطلوب اليوم»: رصد بدأ ولم يكتمل، ونتيجة اكتمل رصدها ولم تُعتمد */
+    get ctlTodo() {
+      if (!this.ctlStaff || !this.grades.length || !this.data.Control.length) return [];
+      const out = [];
+      (this.ctlSessions || []).forEach(ss => {
+        const rows = this.grades.map(g => { const r = this.ctlResultOf(g, ss.id); return { g, subs: r.subs.length, n: r.stats.students, entry: r.stats.entry, locked: r.cfg.locked }; }).filter(x => x.subs && x.n);
+        const part = rows.filter(x => x.entry > 0 && x.entry < 100), done = rows.filter(x => x.entry >= 100 && !x.locked);
+        const go = (g, view) => () => { this.goTab('grades'); this.ctlSetSession(ss.id); this.ctlSetGrade(g); this.ctlGo(view); };
+        if (part.length) out.push({ lvl: 'warn', key: 'ctlEntry-' + ss.id, icon: 'fa-pen-to-square', title: 'رصد ' + ss.full.replace('امتحان ', '') + ' لم يكتمل: ' + part.length + ' صف', hint: part.slice(0, 4).map(x => x.g + ' ' + x.entry + '%').join('، '), btn: 'أكمل الرصد', go: go(part[0].g, 'entry') });
+        if (done.length) out.push({ lvl: 'info', key: 'ctlLock-' + ss.id, icon: 'fa-lock', title: 'نتيجة ' + ss.full.replace('امتحان ', '') + ' جاهزة للاعتماد: ' + done.length + ' صف', hint: done.slice(0, 4).map(x => x.g).join('، '), btn: 'راجع واعتمد', go: go(done[0].g, 'result') });
+      });
+      return out;
+    },
     scrollHome(sel) {
       if (this.currentTab !== 'home') this.goTab('home');
       this.$nextTick(() => { const el = document.querySelector(sel); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
