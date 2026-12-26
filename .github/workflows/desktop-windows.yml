@@ -1,7 +1,8 @@
 # بناء نسخة الويندوز (exe) تلقائياً على جهاز ويندوز من GitHub:
 #  - ملف تثبيت (Setup) + نسخة محمولة (Portable) لويندوز 10/11، ونفس الاثنين لويندوز 7/8.
 #  - يختبر البرنامج المبني فعلاً (يفتح، المكتبات من داخله، نافذة الطباعة، التنزيل، التحديث التلقائي).
-#  - الملفات تظهر في صفحة التشغيل (Artifacts)، ومع كل تحديث لفرع main تُنشر في Releases برقم إصدار جديد.
+#  - الملفات تظهر في صفحة التشغيل (Artifacts)، ومع كل تحديث لفرع main تُنشر في Releases برقم إصدار جديد
+#    (إلا لو رسالة آخر commit فيها [skip release]: يُبنى ويُختبر فقط بدون إصدار).
 # لا يحتاج أي أسرار؛ GITHUB_TOKEN يكفي للنشر.
 name: نسخة الويندوز
 
@@ -74,7 +75,7 @@ jobs:
 
   release:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip release]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
