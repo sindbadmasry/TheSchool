@@ -2243,7 +2243,7 @@ function del(url) {
     // زر غلق النافذة 44×44، وزر الحفظ في نافذة طويلة ظاهر أسفلها بدون تمرير
     await D(() => document.body._x_dataStack[0].openStudentModal());
     await page.waitForSelector('[data-fe="stu.Name"]', { state: 'visible' });
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(450);   // بعد انتهاء حركة فتح النافذة
     const md = await D(() => {
       const x = [...document.querySelectorAll('button.text-slate-400.text-xl')].find(e => e.offsetParent), sv = [...document.querySelectorAll('.modal-act')].find(e => e.offsetParent);
       const xr = x.getBoundingClientRect(), r = sv.getBoundingClientRect();

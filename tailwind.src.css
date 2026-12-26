@@ -2,4 +2,369 @@
 @tailwind components;
 @tailwind utilities;
 
-.no-scrollbar{scrollbar-width:none}.no-scrollbar::-webkit-scrollbar{display:none}
+/* ============================================================================
+   نظام التصميم — إدارة المدرسة
+   الطبقات: ١) متغيرات الألوان (فاتح/داكن)  ٢) الأساس  ٣) المكونات  ٤) الإطار  ٥) الشاشات الصغيرة والكبيرة
+   المكونات تأتي بعد كلاسات Tailwind (مثل التصميم السابق) فتكون لها الأولوية عند التعارض.
+   ========================================================================== */
+
+/* ---------- الخط: Readex Pro محلي (يعمل بدون إنترنت) — رخصة OFL في fonts/OFL.txt ---------- */
+@font-face { font-family: 'Readex Pro'; font-style: normal; font-display: swap; font-weight: 160 700;
+  src: url(fonts/readex-pro-arabic.woff2) format('woff2');
+  unicode-range: U+D, U+20, U+A0, U+60C, U+61B, U+61F, U+621-63A, U+640-656, U+660-671, U+6A1, U+6A4, U+6BA, U+2010, U+FD3E-FD3F; }
+@font-face { font-family: 'Readex Pro'; font-style: normal; font-display: swap; font-weight: 160 700;
+  src: url(fonts/readex-pro-latin.woff2) format('woff2');
+  unicode-range: U+D, U+20-7E, U+A0-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+300-301, U+303-304, U+308-309, U+323, U+2009, U+200B, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+2215; }
+
+/* @theme:start — مولَّد تلقائياً من scripts/theme.js، لا تعدّله يدوياً */
+:root{--bg-white:255 255 255;--fg-slate-50:248 250 252;--bg-slate-50:248 250 252;--fg-slate-100:241 245 249;--bg-slate-100:241 245 249;--fg-slate-200:226 232 240;--bg-slate-200:226 232 240;--fg-slate-300:203 213 225;--bg-slate-300:203 213 225;--fg-slate-400:107 119 138;--bg-slate-400:148 163 184;--fg-slate-500:91 104 124;--bg-slate-500:100 116 139;--fg-slate-600:71 85 105;--bg-slate-600:71 85 105;--fg-slate-700:51 65 85;--bg-slate-700:51 65 85;--fg-slate-800:30 41 59;--bg-slate-800:30 41 59;--fg-slate-900:15 23 42;--bg-slate-900:15 23 42;--fg-slate-950:2 6 23;--bg-slate-950:2 6 23;--fg-indigo-50:238 242 255;--bg-indigo-50:238 242 255;--fg-indigo-100:224 231 255;--bg-indigo-100:224 231 255;--fg-indigo-200:199 210 254;--bg-indigo-200:199 210 254;--fg-indigo-300:165 180 252;--bg-indigo-300:165 180 252;--fg-indigo-400:129 140 248;--bg-indigo-400:129 140 248;--fg-indigo-500:99 102 241;--bg-indigo-500:99 102 241;--fg-indigo-600:79 70 229;--bg-indigo-600:79 70 229;--fg-indigo-700:67 56 202;--bg-indigo-700:67 56 202;--fg-indigo-800:55 48 163;--bg-indigo-800:55 48 163;--fg-indigo-900:49 46 129;--bg-indigo-900:49 46 129;--fg-indigo-950:30 27 75;--bg-indigo-950:30 27 75;--fg-emerald-50:236 253 245;--bg-emerald-50:236 253 245;--fg-emerald-100:209 250 229;--bg-emerald-100:209 250 229;--fg-emerald-200:167 243 208;--bg-emerald-200:167 243 208;--fg-emerald-300:110 231 183;--bg-emerald-300:110 231 183;--fg-emerald-400:52 211 153;--bg-emerald-400:52 211 153;--fg-emerald-500:16 185 129;--bg-emerald-500:16 185 129;--fg-emerald-600:5 150 105;--bg-emerald-600:5 150 105;--fg-emerald-700:4 120 87;--bg-emerald-700:4 120 87;--fg-emerald-800:6 95 70;--bg-emerald-800:6 95 70;--fg-emerald-900:6 78 59;--bg-emerald-900:6 78 59;--fg-emerald-950:2 44 34;--bg-emerald-950:2 44 34;--fg-amber-50:255 251 235;--bg-amber-50:255 251 235;--fg-amber-100:254 243 199;--bg-amber-100:254 243 199;--fg-amber-200:253 230 138;--bg-amber-200:253 230 138;--fg-amber-300:252 211 77;--bg-amber-300:252 211 77;--fg-amber-400:251 191 36;--bg-amber-400:251 191 36;--fg-amber-500:245 158 11;--bg-amber-500:245 158 11;--fg-amber-600:217 119 6;--bg-amber-600:217 119 6;--fg-amber-700:180 83 9;--bg-amber-700:180 83 9;--fg-amber-800:146 64 14;--bg-amber-800:146 64 14;--fg-amber-900:120 53 15;--bg-amber-900:120 53 15;--fg-amber-950:69 26 3;--bg-amber-950:69 26 3;--fg-rose-50:255 241 242;--bg-rose-50:255 241 242;--fg-rose-100:255 228 230;--bg-rose-100:255 228 230;--fg-rose-200:254 205 211;--bg-rose-200:254 205 211;--fg-rose-300:253 164 175;--bg-rose-300:253 164 175;--fg-rose-400:251 113 133;--bg-rose-400:251 113 133;--fg-rose-500:244 63 94;--bg-rose-500:244 63 94;--fg-rose-600:225 29 72;--bg-rose-600:225 29 72;--fg-rose-700:190 18 60;--bg-rose-700:190 18 60;--fg-rose-800:159 18 57;--bg-rose-800:159 18 57;--fg-rose-900:136 19 55;--bg-rose-900:136 19 55;--fg-rose-950:76 5 25;--bg-rose-950:76 5 25;--fg-sky-50:240 249 255;--bg-sky-50:240 249 255;--fg-sky-100:224 242 254;--bg-sky-100:224 242 254;--fg-sky-200:186 230 253;--bg-sky-200:186 230 253;--fg-sky-300:125 211 252;--bg-sky-300:125 211 252;--fg-sky-400:56 189 248;--bg-sky-400:56 189 248;--fg-sky-500:14 165 233;--bg-sky-500:14 165 233;--fg-sky-600:2 132 199;--bg-sky-600:2 132 199;--fg-sky-700:3 105 161;--bg-sky-700:3 105 161;--fg-sky-800:7 89 133;--bg-sky-800:7 89 133;--fg-sky-900:12 74 110;--bg-sky-900:12 74 110;--fg-sky-950:8 47 73;--bg-sky-950:8 47 73;--fg-violet-50:245 243 255;--bg-violet-50:245 243 255;--fg-violet-100:237 233 254;--bg-violet-100:237 233 254;--fg-violet-200:221 214 254;--bg-violet-200:221 214 254;--fg-violet-300:196 181 253;--bg-violet-300:196 181 253;--fg-violet-400:167 139 250;--bg-violet-400:167 139 250;--fg-violet-500:139 92 246;--bg-violet-500:139 92 246;--fg-violet-600:124 58 237;--bg-violet-600:124 58 237;--fg-violet-700:109 40 217;--bg-violet-700:109 40 217;--fg-violet-800:91 33 182;--bg-violet-800:91 33 182;--fg-violet-900:76 29 149;--bg-violet-900:76 29 149;--fg-violet-950:46 16 101;--bg-violet-950:46 16 101;--fg-fuchsia-50:253 244 255;--bg-fuchsia-50:253 244 255;--fg-fuchsia-100:250 232 255;--bg-fuchsia-100:250 232 255;--fg-fuchsia-200:245 208 254;--bg-fuchsia-200:245 208 254;--fg-fuchsia-300:240 171 252;--bg-fuchsia-300:240 171 252;--fg-fuchsia-400:232 121 249;--bg-fuchsia-400:232 121 249;--fg-fuchsia-500:217 70 239;--bg-fuchsia-500:217 70 239;--fg-fuchsia-600:192 38 211;--bg-fuchsia-600:192 38 211;--fg-fuchsia-700:162 28 175;--bg-fuchsia-700:162 28 175;--fg-fuchsia-800:134 25 143;--bg-fuchsia-800:134 25 143;--fg-fuchsia-900:112 26 117;--bg-fuchsia-900:112 26 117;--fg-fuchsia-950:74 4 78;--bg-fuchsia-950:74 4 78;--fg-teal-50:240 253 250;--bg-teal-50:240 253 250;--fg-teal-100:204 251 241;--bg-teal-100:204 251 241;--fg-teal-200:153 246 228;--bg-teal-200:153 246 228;--fg-teal-300:94 234 212;--bg-teal-300:94 234 212;--fg-teal-400:45 212 191;--bg-teal-400:45 212 191;--fg-teal-500:20 184 166;--bg-teal-500:20 184 166;--fg-teal-600:13 148 136;--bg-teal-600:13 148 136;--fg-teal-700:15 118 110;--bg-teal-700:15 118 110;--fg-teal-800:17 94 89;--bg-teal-800:17 94 89;--fg-teal-900:19 78 74;--bg-teal-900:19 78 74;--fg-teal-950:4 47 46;--bg-teal-950:4 47 46;--fg-pink-50:253 242 248;--bg-pink-50:253 242 248;--fg-pink-100:252 231 243;--bg-pink-100:252 231 243;--fg-pink-200:251 207 232;--bg-pink-200:251 207 232;--fg-pink-300:249 168 212;--bg-pink-300:249 168 212;--fg-pink-400:244 114 182;--bg-pink-400:244 114 182;--fg-pink-500:236 72 153;--bg-pink-500:236 72 153;--fg-pink-600:219 39 119;--bg-pink-600:219 39 119;--fg-pink-700:190 24 93;--bg-pink-700:190 24 93;--fg-pink-800:157 23 77;--bg-pink-800:157 23 77;--fg-pink-900:131 24 67;--bg-pink-900:131 24 67;--fg-pink-950:80 7 36;--bg-pink-950:80 7 36;--fg-orange-50:255 247 237;--bg-orange-50:255 247 237;--fg-orange-100:255 237 213;--bg-orange-100:255 237 213;--fg-orange-200:254 215 170;--bg-orange-200:254 215 170;--fg-orange-300:253 186 116;--bg-orange-300:253 186 116;--fg-orange-400:251 146 60;--bg-orange-400:251 146 60;--fg-orange-500:249 115 22;--bg-orange-500:249 115 22;--fg-orange-600:234 88 12;--bg-orange-600:234 88 12;--fg-orange-700:194 65 12;--bg-orange-700:194 65 12;--fg-orange-800:154 52 18;--bg-orange-800:154 52 18;--fg-orange-900:124 45 18;--bg-orange-900:124 45 18;--fg-orange-950:67 20 7;--bg-orange-950:67 20 7}
+html.dark{--bg-white:18 26 43;--fg-slate-50:20 29 47;--bg-slate-50:23 33 53;--fg-slate-100:30 40 59;--bg-slate-100:28 39 59;--fg-slate-200:42 53 75;--bg-slate-200:38 50 71;--fg-slate-300:60 72 96;--bg-slate-300:52 65 88;--fg-slate-400:127 140 163;--bg-slate-400:74 88 112;--fg-slate-500:148 161 181;--bg-slate-500:100 116 139;--fg-slate-600:170 181 198;--bg-slate-600:83 98 122;--fg-slate-700:195 204 217;--bg-slate-700:59 73 96;--fg-slate-800:219 226 235;--bg-slate-800:36 48 71;--fg-slate-900:237 241 247;--bg-slate-900:13 19 34;--fg-slate-950:248 250 252;--bg-slate-950:7 11 20;--fg-indigo-50:26 34 63;--bg-indigo-50:28 35 67;--fg-indigo-100:36 43 87;--bg-indigo-100:33 40 79;--fg-indigo-200:46 52 110;--bg-indigo-200:41 47 98;--fg-indigo-300:74 83 146;--bg-indigo-300:52 58 126;--fg-indigo-400:129 140 248;--bg-indigo-400:114 121 245;--fg-indigo-500:129 140 248;--bg-indigo-500:99 102 241;--fg-indigo-600:129 140 248;--bg-indigo-600:79 70 229;--fg-indigo-700:165 180 252;--bg-indigo-700:67 56 202;--fg-indigo-800:199 210 254;--bg-indigo-800:55 48 163;--fg-indigo-900:224 231 255;--bg-indigo-900:49 46 129;--fg-indigo-950:238 242 255;--bg-indigo-950:30 27 75;--fg-emerald-50:18 42 52;--bg-emerald-50:18 45 53;--fg-emerald-100:18 61 62;--bg-emerald-100:18 55 58;--fg-emerald-200:17 80 72;--bg-emerald-200:17 71 67;--fg-emerald-300:35 119 98;--bg-emerald-300:17 93 79;--fg-emerald-400:52 211 153;--bg-emerald-400:34 198 141;--fg-emerald-500:52 211 153;--bg-emerald-500:16 185 129;--fg-emerald-600:52 211 153;--bg-emerald-600:5 150 105;--fg-emerald-700:110 231 183;--bg-emerald-700:4 120 87;--fg-emerald-800:167 243 208;--bg-emerald-800:6 95 70;--fg-emerald-900:209 250 229;--bg-emerald-900:6 78 59;--fg-emerald-950:236 253 245;--bg-emerald-950:2 44 34;--fg-amber-50:41 39 40;--bg-amber-50:45 42 39;--fg-amber-100:68 55 36;--bg-amber-100:59 50 37;--fg-amber-200:95 71 32;--bg-amber-200:82 63 34;--fg-amber-300:135 109 40;--bg-amber-300:113 81 30;--fg-amber-400:251 191 36;--bg-amber-400:248 175 24;--fg-amber-500:251 191 36;--bg-amber-500:245 158 11;--fg-amber-600:251 191 36;--bg-amber-600:217 119 6;--fg-amber-700:252 211 77;--bg-amber-700:180 83 9;--fg-amber-800:253 230 138;--bg-amber-800:146 64 14;--fg-amber-900:254 243 199;--bg-amber-900:120 53 15;--fg-amber-950:255 251 235;--bg-amber-950:69 26 3;--fg-rose-50:41 30 48;--bg-rose-50:45 30 49;--fg-rose-100:68 34 54;--bg-rose-100:59 33 52;--fg-rose-200:95 39 60;--bg-rose-200:81 36 57;--fg-rose-300:135 70 88;--bg-rose-300:113 42 64;--fg-rose-400:251 113 133;--bg-rose-400:248 88 114;--fg-rose-500:251 113 133;--bg-rose-500:244 63 94;--fg-rose-600:251 113 133;--bg-rose-600:225 29 72;--fg-rose-700:253 164 175;--bg-rose-700:190 18 60;--fg-rose-800:254 205 211;--bg-rose-800:159 18 57;--fg-rose-900:255 228 230;--bg-rose-900:136 19 55;--fg-rose-950:255 241 242;--bg-rose-950:76 5 25;--fg-sky-50:18 40 62;--bg-sky-50:18 43 66;--fg-sky-100:17 57 85;--bg-sky-100:17 51 77;--fg-sky-200:17 73 108;--bg-sky-200:17 65 96;--fg-sky-300:37 108 146;--bg-sky-300:16 84 123;--fg-sky-400:56 189 248;--bg-sky-400:35 177 241;--fg-sky-500:56 189 248;--bg-sky-500:14 165 233;--fg-sky-600:56 189 248;--bg-sky-600:2 132 199;--fg-sky-700:125 211 252;--bg-sky-700:3 105 161;--fg-sky-800:186 230 253;--bg-sky-800:7 89 133;--fg-sky-900:224 242 254;--bg-sky-900:12 74 110;--fg-sky-950:240 249 255;--bg-sky-950:8 47 73;--fg-violet-50:30 33 63;--bg-violet-50:33 34 67;--fg-violet-100:45 41 88;--bg-violet-100:40 38 80;--fg-violet-200:59 48 112;--bg-violet-200:52 44 100;--fg-violet-300:93 83 147;--bg-violet-300:69 54 128;--fg-violet-400:167 139 250;--bg-violet-400:153 116 248;--fg-violet-500:167 139 250;--bg-violet-500:139 92 246;--fg-violet-600:167 139 250;--bg-violet-600:124 58 237;--fg-violet-700:196 181 253;--bg-violet-700:109 40 217;--fg-violet-800:221 214 254;--bg-violet-800:91 33 182;--fg-violet-900:237 233 254;--bg-violet-900:76 29 149;--fg-violet-950:245 243 255;--bg-violet-950:46 16 101;--fg-fuchsia-50:38 30 63;--bg-fuchsia-50:42 31 67;--fg-fuchsia-100:62 36 86;--bg-fuchsia-100:54 34 78;--fg-fuchsia-200:86 41 110;--bg-fuchsia-200:74 38 98;--fg-fuchsia-300:125 74 146;--bg-fuchsia-300:102 44 125;--fg-fuchsia-400:232 121 249;--bg-fuchsia-400:225 96 244;--fg-fuchsia-500:232 121 249;--bg-fuchsia-500:217 70 239;--fg-fuchsia-600:232 121 249;--bg-fuchsia-600:192 38 211;--fg-fuchsia-700:240 171 252;--bg-fuchsia-700:162 28 175;--fg-fuchsia-800:245 208 254;--bg-fuchsia-800:134 25 143;--fg-fuchsia-900:250 232 255;--bg-fuchsia-900:112 26 117;--fg-fuchsia-950:253 244 255;--bg-fuchsia-950:74 4 78;--fg-teal-50:18 42 55;--bg-teal-50:18 45 58;--fg-teal-100:18 61 70;--bg-teal-100:18 54 65;--fg-teal-200:19 80 85;--bg-teal-200:19 70 77;--fg-teal-300:32 119 117;--bg-teal-300:19 92 95;--fg-teal-400:45 212 191;--bg-teal-400:33 198 179;--fg-teal-500:45 212 191;--bg-teal-500:20 184 166;--fg-teal-600:45 212 191;--bg-teal-600:13 148 136;--fg-teal-700:94 234 212;--bg-teal-700:15 118 110;--fg-teal-800:153 246 228;--bg-teal-800:17 94 89;--fg-teal-900:204 251 241;--bg-teal-900:19 78 74;--fg-teal-950:240 253 250;--bg-teal-950:4 47 46;--fg-pink-50:40 31 54;--bg-pink-50:44 32 56;--fg-pink-100:66 36 67;--bg-pink-100:57 34 63;--fg-pink-200:92 42 80;--bg-pink-200:79 39 74;--fg-pink-300:131 70 113;--bg-pink-300:110 45 89;--fg-pink-400:244 114 182;--bg-pink-400:240 93 168;--fg-pink-500:244 114 182;--bg-pink-500:236 72 153;--fg-pink-600:244 114 182;--bg-pink-600:219 39 119;--fg-pink-700:249 168 212;--bg-pink-700:190 24 93;--fg-pink-800:251 207 232;--bg-pink-800:157 23 77;--fg-pink-900:252 231 243;--bg-pink-900:131 24 67;--fg-pink-950:253 242 248;--bg-pink-950:80 7 36;--fg-orange-50:41 35 41;--bg-orange-50:46 37 40;--fg-orange-100:69 46 38;--bg-orange-100:60 42 39;--fg-orange-200:97 56 36;--bg-orange-200:83 51 37;--fg-orange-300:135 86 52;--bg-orange-300:115 63 34;--fg-orange-400:251 146 60;--bg-orange-400:250 131 41;--fg-orange-500:251 146 60;--bg-orange-500:249 115 22;--fg-orange-600:251 146 60;--bg-orange-600:234 88 12;--fg-orange-700:253 186 116;--bg-orange-700:194 65 12;--fg-orange-800:254 215 170;--bg-orange-800:154 52 18;--fg-orange-900:255 237 213;--bg-orange-900:124 45 18;--fg-orange-950:255 247 237;--bg-orange-950:67 20 7}
+html.dark :is([class*="bg-slate-600"]:not([class*="hover:bg-slate-600"]):not([class*="bg-slate-600/"]),[class*="bg-slate-700"]:not([class*="hover:bg-slate-700"]):not([class*="bg-slate-700/"]),[class*="bg-slate-800"]:not([class*="hover:bg-slate-800"]):not([class*="bg-slate-800/"]),[class*="bg-slate-900"]:not([class*="hover:bg-slate-900"]):not([class*="bg-slate-900/"]),[class*="bg-slate-950"]:not([class*="hover:bg-slate-950"]):not([class*="bg-slate-950/"]),[class*="from-slate-400"],[class*="from-slate-500"],[class*="from-slate-600"],[class*="from-slate-700"],[class*="from-slate-800"],[class*="from-slate-900"],[class*="from-slate-950"],[class*="bg-indigo-500"]:not([class*="hover:bg-indigo-500"]):not([class*="bg-indigo-500/"]),[class*="bg-indigo-600"]:not([class*="hover:bg-indigo-600"]):not([class*="bg-indigo-600/"]),[class*="bg-indigo-700"]:not([class*="hover:bg-indigo-700"]):not([class*="bg-indigo-700/"]),[class*="bg-indigo-800"]:not([class*="hover:bg-indigo-800"]):not([class*="bg-indigo-800/"]),[class*="bg-indigo-900"]:not([class*="hover:bg-indigo-900"]):not([class*="bg-indigo-900/"]),[class*="bg-indigo-950"]:not([class*="hover:bg-indigo-950"]):not([class*="bg-indigo-950/"]),[class*="from-indigo-400"],[class*="from-indigo-500"],[class*="from-indigo-600"],[class*="from-indigo-700"],[class*="from-indigo-800"],[class*="from-indigo-900"],[class*="from-indigo-950"],[class*="bg-emerald-500"]:not([class*="hover:bg-emerald-500"]):not([class*="bg-emerald-500/"]),[class*="bg-emerald-600"]:not([class*="hover:bg-emerald-600"]):not([class*="bg-emerald-600/"]),[class*="bg-emerald-700"]:not([class*="hover:bg-emerald-700"]):not([class*="bg-emerald-700/"]),[class*="bg-emerald-800"]:not([class*="hover:bg-emerald-800"]):not([class*="bg-emerald-800/"]),[class*="bg-emerald-900"]:not([class*="hover:bg-emerald-900"]):not([class*="bg-emerald-900/"]),[class*="bg-emerald-950"]:not([class*="hover:bg-emerald-950"]):not([class*="bg-emerald-950/"]),[class*="from-emerald-400"],[class*="from-emerald-500"],[class*="from-emerald-600"],[class*="from-emerald-700"],[class*="from-emerald-800"],[class*="from-emerald-900"],[class*="from-emerald-950"],[class*="bg-amber-500"]:not([class*="hover:bg-amber-500"]):not([class*="bg-amber-500/"]),[class*="bg-amber-600"]:not([class*="hover:bg-amber-600"]):not([class*="bg-amber-600/"]),[class*="bg-amber-700"]:not([class*="hover:bg-amber-700"]):not([class*="bg-amber-700/"]),[class*="bg-amber-800"]:not([class*="hover:bg-amber-800"]):not([class*="bg-amber-800/"]),[class*="bg-amber-900"]:not([class*="hover:bg-amber-900"]):not([class*="bg-amber-900/"]),[class*="bg-amber-950"]:not([class*="hover:bg-amber-950"]):not([class*="bg-amber-950/"]),[class*="from-amber-400"],[class*="from-amber-500"],[class*="from-amber-600"],[class*="from-amber-700"],[class*="from-amber-800"],[class*="from-amber-900"],[class*="from-amber-950"],[class*="bg-rose-500"]:not([class*="hover:bg-rose-500"]):not([class*="bg-rose-500/"]),[class*="bg-rose-600"]:not([class*="hover:bg-rose-600"]):not([class*="bg-rose-600/"]),[class*="bg-rose-700"]:not([class*="hover:bg-rose-700"]):not([class*="bg-rose-700/"]),[class*="bg-rose-800"]:not([class*="hover:bg-rose-800"]):not([class*="bg-rose-800/"]),[class*="bg-rose-900"]:not([class*="hover:bg-rose-900"]):not([class*="bg-rose-900/"]),[class*="bg-rose-950"]:not([class*="hover:bg-rose-950"]):not([class*="bg-rose-950/"]),[class*="from-rose-400"],[class*="from-rose-500"],[class*="from-rose-600"],[class*="from-rose-700"],[class*="from-rose-800"],[class*="from-rose-900"],[class*="from-rose-950"],[class*="bg-sky-500"]:not([class*="hover:bg-sky-500"]):not([class*="bg-sky-500/"]),[class*="bg-sky-600"]:not([class*="hover:bg-sky-600"]):not([class*="bg-sky-600/"]),[class*="bg-sky-700"]:not([class*="hover:bg-sky-700"]):not([class*="bg-sky-700/"]),[class*="bg-sky-800"]:not([class*="hover:bg-sky-800"]):not([class*="bg-sky-800/"]),[class*="bg-sky-900"]:not([class*="hover:bg-sky-900"]):not([class*="bg-sky-900/"]),[class*="bg-sky-950"]:not([class*="hover:bg-sky-950"]):not([class*="bg-sky-950/"]),[class*="from-sky-400"],[class*="from-sky-500"],[class*="from-sky-600"],[class*="from-sky-700"],[class*="from-sky-800"],[class*="from-sky-900"],[class*="from-sky-950"],[class*="bg-violet-500"]:not([class*="hover:bg-violet-500"]):not([class*="bg-violet-500/"]),[class*="bg-violet-600"]:not([class*="hover:bg-violet-600"]):not([class*="bg-violet-600/"]),[class*="bg-violet-700"]:not([class*="hover:bg-violet-700"]):not([class*="bg-violet-700/"]),[class*="bg-violet-800"]:not([class*="hover:bg-violet-800"]):not([class*="bg-violet-800/"]),[class*="bg-violet-900"]:not([class*="hover:bg-violet-900"]):not([class*="bg-violet-900/"]),[class*="bg-violet-950"]:not([class*="hover:bg-violet-950"]):not([class*="bg-violet-950/"]),[class*="from-violet-400"],[class*="from-violet-500"],[class*="from-violet-600"],[class*="from-violet-700"],[class*="from-violet-800"],[class*="from-violet-900"],[class*="from-violet-950"],[class*="bg-fuchsia-500"]:not([class*="hover:bg-fuchsia-500"]):not([class*="bg-fuchsia-500/"]),[class*="bg-fuchsia-600"]:not([class*="hover:bg-fuchsia-600"]):not([class*="bg-fuchsia-600/"]),[class*="bg-fuchsia-700"]:not([class*="hover:bg-fuchsia-700"]):not([class*="bg-fuchsia-700/"]),[class*="bg-fuchsia-800"]:not([class*="hover:bg-fuchsia-800"]):not([class*="bg-fuchsia-800/"]),[class*="bg-fuchsia-900"]:not([class*="hover:bg-fuchsia-900"]):not([class*="bg-fuchsia-900/"]),[class*="bg-fuchsia-950"]:not([class*="hover:bg-fuchsia-950"]):not([class*="bg-fuchsia-950/"]),[class*="from-fuchsia-400"],[class*="from-fuchsia-500"],[class*="from-fuchsia-600"],[class*="from-fuchsia-700"],[class*="from-fuchsia-800"],[class*="from-fuchsia-900"],[class*="from-fuchsia-950"],[class*="bg-teal-500"]:not([class*="hover:bg-teal-500"]):not([class*="bg-teal-500/"]),[class*="bg-teal-600"]:not([class*="hover:bg-teal-600"]):not([class*="bg-teal-600/"]),[class*="bg-teal-700"]:not([class*="hover:bg-teal-700"]):not([class*="bg-teal-700/"]),[class*="bg-teal-800"]:not([class*="hover:bg-teal-800"]):not([class*="bg-teal-800/"]),[class*="bg-teal-900"]:not([class*="hover:bg-teal-900"]):not([class*="bg-teal-900/"]),[class*="bg-teal-950"]:not([class*="hover:bg-teal-950"]):not([class*="bg-teal-950/"]),[class*="from-teal-400"],[class*="from-teal-500"],[class*="from-teal-600"],[class*="from-teal-700"],[class*="from-teal-800"],[class*="from-teal-900"],[class*="from-teal-950"],[class*="bg-pink-500"]:not([class*="hover:bg-pink-500"]):not([class*="bg-pink-500/"]),[class*="bg-pink-600"]:not([class*="hover:bg-pink-600"]):not([class*="bg-pink-600/"]),[class*="bg-pink-700"]:not([class*="hover:bg-pink-700"]):not([class*="bg-pink-700/"]),[class*="bg-pink-800"]:not([class*="hover:bg-pink-800"]):not([class*="bg-pink-800/"]),[class*="bg-pink-900"]:not([class*="hover:bg-pink-900"]):not([class*="bg-pink-900/"]),[class*="bg-pink-950"]:not([class*="hover:bg-pink-950"]):not([class*="bg-pink-950/"]),[class*="from-pink-400"],[class*="from-pink-500"],[class*="from-pink-600"],[class*="from-pink-700"],[class*="from-pink-800"],[class*="from-pink-900"],[class*="from-pink-950"],[class*="bg-orange-500"]:not([class*="hover:bg-orange-500"]):not([class*="bg-orange-500/"]),[class*="bg-orange-600"]:not([class*="hover:bg-orange-600"]):not([class*="bg-orange-600/"]),[class*="bg-orange-700"]:not([class*="hover:bg-orange-700"]):not([class*="bg-orange-700/"]),[class*="bg-orange-800"]:not([class*="hover:bg-orange-800"]):not([class*="bg-orange-800/"]),[class*="bg-orange-900"]:not([class*="hover:bg-orange-900"]):not([class*="bg-orange-900/"]),[class*="bg-orange-950"]:not([class*="hover:bg-orange-950"]):not([class*="bg-orange-950/"]),[class*="from-orange-400"],[class*="from-orange-500"],[class*="from-orange-600"],[class*="from-orange-700"],[class*="from-orange-800"],[class*="from-orange-900"],[class*="from-orange-950"]){--bg-white:255 255 255;--fg-slate-50:248 250 252;--bg-slate-50:248 250 252;--fg-slate-100:241 245 249;--bg-slate-100:241 245 249;--fg-slate-200:226 232 240;--bg-slate-200:226 232 240;--fg-slate-300:203 213 225;--bg-slate-300:203 213 225;--fg-slate-400:107 119 138;--bg-slate-400:148 163 184;--fg-slate-500:91 104 124;--bg-slate-500:100 116 139;--fg-slate-600:71 85 105;--bg-slate-600:71 85 105;--fg-slate-700:51 65 85;--bg-slate-700:51 65 85;--fg-slate-800:30 41 59;--bg-slate-800:30 41 59;--fg-slate-900:15 23 42;--bg-slate-900:15 23 42;--fg-slate-950:2 6 23;--bg-slate-950:2 6 23;--fg-indigo-50:238 242 255;--bg-indigo-50:238 242 255;--fg-indigo-100:224 231 255;--bg-indigo-100:224 231 255;--fg-indigo-200:199 210 254;--bg-indigo-200:199 210 254;--fg-indigo-300:165 180 252;--bg-indigo-300:165 180 252;--fg-indigo-400:129 140 248;--bg-indigo-400:129 140 248;--fg-indigo-500:99 102 241;--bg-indigo-500:99 102 241;--fg-indigo-600:79 70 229;--bg-indigo-600:79 70 229;--fg-indigo-700:67 56 202;--bg-indigo-700:67 56 202;--fg-indigo-800:55 48 163;--bg-indigo-800:55 48 163;--fg-indigo-900:49 46 129;--bg-indigo-900:49 46 129;--fg-indigo-950:30 27 75;--bg-indigo-950:30 27 75;--fg-emerald-50:236 253 245;--bg-emerald-50:236 253 245;--fg-emerald-100:209 250 229;--bg-emerald-100:209 250 229;--fg-emerald-200:167 243 208;--bg-emerald-200:167 243 208;--fg-emerald-300:110 231 183;--bg-emerald-300:110 231 183;--fg-emerald-400:52 211 153;--bg-emerald-400:52 211 153;--fg-emerald-500:16 185 129;--bg-emerald-500:16 185 129;--fg-emerald-600:5 150 105;--bg-emerald-600:5 150 105;--fg-emerald-700:4 120 87;--bg-emerald-700:4 120 87;--fg-emerald-800:6 95 70;--bg-emerald-800:6 95 70;--fg-emerald-900:6 78 59;--bg-emerald-900:6 78 59;--fg-emerald-950:2 44 34;--bg-emerald-950:2 44 34;--fg-amber-50:255 251 235;--bg-amber-50:255 251 235;--fg-amber-100:254 243 199;--bg-amber-100:254 243 199;--fg-amber-200:253 230 138;--bg-amber-200:253 230 138;--fg-amber-300:252 211 77;--bg-amber-300:252 211 77;--fg-amber-400:251 191 36;--bg-amber-400:251 191 36;--fg-amber-500:245 158 11;--bg-amber-500:245 158 11;--fg-amber-600:217 119 6;--bg-amber-600:217 119 6;--fg-amber-700:180 83 9;--bg-amber-700:180 83 9;--fg-amber-800:146 64 14;--bg-amber-800:146 64 14;--fg-amber-900:120 53 15;--bg-amber-900:120 53 15;--fg-amber-950:69 26 3;--bg-amber-950:69 26 3;--fg-rose-50:255 241 242;--bg-rose-50:255 241 242;--fg-rose-100:255 228 230;--bg-rose-100:255 228 230;--fg-rose-200:254 205 211;--bg-rose-200:254 205 211;--fg-rose-300:253 164 175;--bg-rose-300:253 164 175;--fg-rose-400:251 113 133;--bg-rose-400:251 113 133;--fg-rose-500:244 63 94;--bg-rose-500:244 63 94;--fg-rose-600:225 29 72;--bg-rose-600:225 29 72;--fg-rose-700:190 18 60;--bg-rose-700:190 18 60;--fg-rose-800:159 18 57;--bg-rose-800:159 18 57;--fg-rose-900:136 19 55;--bg-rose-900:136 19 55;--fg-rose-950:76 5 25;--bg-rose-950:76 5 25;--fg-sky-50:240 249 255;--bg-sky-50:240 249 255;--fg-sky-100:224 242 254;--bg-sky-100:224 242 254;--fg-sky-200:186 230 253;--bg-sky-200:186 230 253;--fg-sky-300:125 211 252;--bg-sky-300:125 211 252;--fg-sky-400:56 189 248;--bg-sky-400:56 189 248;--fg-sky-500:14 165 233;--bg-sky-500:14 165 233;--fg-sky-600:2 132 199;--bg-sky-600:2 132 199;--fg-sky-700:3 105 161;--bg-sky-700:3 105 161;--fg-sky-800:7 89 133;--bg-sky-800:7 89 133;--fg-sky-900:12 74 110;--bg-sky-900:12 74 110;--fg-sky-950:8 47 73;--bg-sky-950:8 47 73;--fg-violet-50:245 243 255;--bg-violet-50:245 243 255;--fg-violet-100:237 233 254;--bg-violet-100:237 233 254;--fg-violet-200:221 214 254;--bg-violet-200:221 214 254;--fg-violet-300:196 181 253;--bg-violet-300:196 181 253;--fg-violet-400:167 139 250;--bg-violet-400:167 139 250;--fg-violet-500:139 92 246;--bg-violet-500:139 92 246;--fg-violet-600:124 58 237;--bg-violet-600:124 58 237;--fg-violet-700:109 40 217;--bg-violet-700:109 40 217;--fg-violet-800:91 33 182;--bg-violet-800:91 33 182;--fg-violet-900:76 29 149;--bg-violet-900:76 29 149;--fg-violet-950:46 16 101;--bg-violet-950:46 16 101;--fg-fuchsia-50:253 244 255;--bg-fuchsia-50:253 244 255;--fg-fuchsia-100:250 232 255;--bg-fuchsia-100:250 232 255;--fg-fuchsia-200:245 208 254;--bg-fuchsia-200:245 208 254;--fg-fuchsia-300:240 171 252;--bg-fuchsia-300:240 171 252;--fg-fuchsia-400:232 121 249;--bg-fuchsia-400:232 121 249;--fg-fuchsia-500:217 70 239;--bg-fuchsia-500:217 70 239;--fg-fuchsia-600:192 38 211;--bg-fuchsia-600:192 38 211;--fg-fuchsia-700:162 28 175;--bg-fuchsia-700:162 28 175;--fg-fuchsia-800:134 25 143;--bg-fuchsia-800:134 25 143;--fg-fuchsia-900:112 26 117;--bg-fuchsia-900:112 26 117;--fg-fuchsia-950:74 4 78;--bg-fuchsia-950:74 4 78;--fg-teal-50:240 253 250;--bg-teal-50:240 253 250;--fg-teal-100:204 251 241;--bg-teal-100:204 251 241;--fg-teal-200:153 246 228;--bg-teal-200:153 246 228;--fg-teal-300:94 234 212;--bg-teal-300:94 234 212;--fg-teal-400:45 212 191;--bg-teal-400:45 212 191;--fg-teal-500:20 184 166;--bg-teal-500:20 184 166;--fg-teal-600:13 148 136;--bg-teal-600:13 148 136;--fg-teal-700:15 118 110;--bg-teal-700:15 118 110;--fg-teal-800:17 94 89;--bg-teal-800:17 94 89;--fg-teal-900:19 78 74;--bg-teal-900:19 78 74;--fg-teal-950:4 47 46;--bg-teal-950:4 47 46;--fg-pink-50:253 242 248;--bg-pink-50:253 242 248;--fg-pink-100:252 231 243;--bg-pink-100:252 231 243;--fg-pink-200:251 207 232;--bg-pink-200:251 207 232;--fg-pink-300:249 168 212;--bg-pink-300:249 168 212;--fg-pink-400:244 114 182;--bg-pink-400:244 114 182;--fg-pink-500:236 72 153;--bg-pink-500:236 72 153;--fg-pink-600:219 39 119;--bg-pink-600:219 39 119;--fg-pink-700:190 24 93;--bg-pink-700:190 24 93;--fg-pink-800:157 23 77;--bg-pink-800:157 23 77;--fg-pink-900:131 24 67;--bg-pink-900:131 24 67;--fg-pink-950:80 7 36;--bg-pink-950:80 7 36;--fg-orange-50:255 247 237;--bg-orange-50:255 247 237;--fg-orange-100:255 237 213;--bg-orange-100:255 237 213;--fg-orange-200:254 215 170;--bg-orange-200:254 215 170;--fg-orange-300:253 186 116;--bg-orange-300:253 186 116;--fg-orange-400:251 146 60;--bg-orange-400:251 146 60;--fg-orange-500:249 115 22;--bg-orange-500:249 115 22;--fg-orange-600:234 88 12;--bg-orange-600:234 88 12;--fg-orange-700:194 65 12;--bg-orange-700:194 65 12;--fg-orange-800:154 52 18;--bg-orange-800:154 52 18;--fg-orange-900:124 45 18;--bg-orange-900:124 45 18;--fg-orange-950:67 20 7;--bg-orange-950:67 20 7}
+/* @theme:end */
+
+/* ---------- ١) رموز التصميم ---------- */
+:root {
+  color-scheme: light;
+  --app-bg: #f3f5f9;
+  --line: 226 232 240;          /* الحدود */
+  --line-soft: 237 241 246;     /* الفواصل الهادئة */
+  --shadow: 15 23 42;           /* لون الظلال */
+  --ring: 99 102 241;           /* حلقة التركيز */
+  --brand: 79 70 229;
+  --ink: 15 23 42;              /* النص الأساسي */
+  --muted: 100 116 139;         /* النص الثانوي */
+  --glass: 255 255 255;
+  --modal: 255 255 255;         /* سطح النوافذ */
+  --placeholder: 148 163 184;
+  --r-sm: .625rem; --r: .875rem; --r-lg: 1.125rem; --r-xl: 1.5rem;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+html.dark {
+  color-scheme: dark;
+  --app-bg: #0a0f1c;
+  --line: 38 50 71;
+  --line-soft: 28 38 57;
+  --shadow: 0 0 0;
+  --ring: 129 140 248;
+  --brand: 99 102 241;
+  --ink: 237 241 247;
+  --muted: 148 161 181;
+  --glass: 18 26 43;
+  --modal: 19 28 46;
+  --placeholder: 92 106 129;
+}
+
+/* ---------- ٢) الأساس ---------- */
+[x-cloak] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  font-family: 'Readex Pro', 'Segoe UI', Tahoma, system-ui, sans-serif;
+  background: var(--app-bg); color: rgb(var(--ink));
+  -webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: 'kern' 1; text-rendering: optimizeLegibility;
+}
+::selection { background: rgb(var(--bg-indigo-200)); color: rgb(var(--fg-indigo-900)); }
+:focus-visible { outline: 2px solid rgb(var(--ring) / .75); outline-offset: 2px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; }
+input[type=checkbox], input[type=radio] { accent-color: rgb(var(--fg-indigo-600)); }
+html.dark input[type=checkbox], html.dark input[type=radio] { accent-color: rgb(99 102 241); }
+::placeholder { color: rgb(var(--placeholder)); opacity: 1; }
+img { -webkit-user-drag: none; }
+/* شريط التمرير: رفيع وهادئ */
+* { scrollbar-width: thin; scrollbar-color: rgb(var(--fg-slate-300)) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgb(var(--fg-slate-300)); border-radius: 99px; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: rgb(var(--fg-slate-400)); }
+::-webkit-scrollbar-track { background: transparent; }
+.no-scrollbar { scrollbar-width: none; } .no-scrollbar::-webkit-scrollbar { display: none; }
+.custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+.custom-scrollbar::-webkit-scrollbar-thumb { border-width: 1px; }
+/* الطباعة داخل الصفحة لا تتأثر بالوضع الداكن */
+#printHost { color: #000; color-scheme: light; }
+
+/* ---------- ٣) المكونات ---------- */
+/* بطاقة */
+.card {
+  background: rgb(var(--bg-white)); border: 1px solid rgb(var(--line) / .75); border-radius: var(--r-lg);
+  box-shadow: 0 1px 2px rgb(var(--shadow) / .04), 0 1px 3px rgb(var(--shadow) / .03);
+}
+html.dark .card { border-color: rgb(var(--line) / .9); box-shadow: 0 1px 0 rgb(255 255 255 / .02) inset, 0 1px 3px rgb(0 0 0 / .3); }
+
+/* أزرار (العرض/الإخفاء بـ :where حتى تغلبه كلاسات مثل hidden و flex) */
+:where(.btn) { display: inline-flex; align-items: center; justify-content: center; gap: .375rem; }
+.btn {
+  min-height: 2.5rem; padding: .55rem 1rem; border-radius: var(--r);
+  font-weight: 600; font-size: 13px; line-height: 1.3; text-align: center;
+  transition: background-color .15s var(--ease), color .15s, border-color .15s, box-shadow .2s var(--ease), transform .1s, opacity .15s;
+  -webkit-user-select: none; user-select: none;
+}
+.btn:active:not(:disabled) { transform: scale(.97); }
+.btn:disabled, .btn[disabled] { opacity: .5; cursor: not-allowed; }
+.btn-p {
+  background: rgb(var(--brand)); color: #fff;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .16), 0 1px 2px rgb(var(--shadow) / .12), 0 6px 16px -6px rgb(79 70 229 / .55);
+}
+.btn-p:hover:not(:disabled) { background: rgb(67 56 202); box-shadow: inset 0 1px 0 rgb(255 255 255 / .16), 0 2px 4px rgb(var(--shadow) / .12), 0 10px 22px -8px rgb(79 70 229 / .6); }
+html.dark .btn-p:hover:not(:disabled) { background: rgb(79 70 229); }
+.btn-s { background: rgb(var(--bg-slate-100)); color: rgb(var(--fg-slate-700)); }
+.btn-s:hover:not(:disabled) { background: rgb(var(--bg-slate-200)); color: rgb(var(--fg-slate-900)); }
+/* زر ثانوي بإطار (التصدير والملفات): الزر الملون الوحيد في الشاشة هو الإجراء الرئيسي */
+.btn-o { background: rgb(var(--bg-white)); border: 1px solid rgb(var(--line)); color: rgb(var(--fg-slate-700)); box-shadow: 0 1px 2px rgb(var(--shadow) / .05); }
+.btn-o:hover:not(:disabled) { background: rgb(var(--bg-slate-50)); border-color: rgb(var(--fg-slate-300)); color: rgb(var(--fg-slate-900)); }
+.exp-x > i { color: rgb(var(--fg-emerald-600)); } .exp-p > i { color: rgb(var(--fg-rose-600)); }
+
+/* حقول الإدخال */
+:where(.inp) { width: 100%; }
+.inp {
+  padding: .7rem .95rem; background-color: rgb(var(--bg-white)); border: 1px solid rgb(var(--line)); border-radius: var(--r);
+  outline: none; font-weight: 500; font-size: 14px; color: rgb(var(--ink)); line-height: 1.45;
+  box-shadow: 0 1px 2px rgb(var(--shadow) / .04);
+  transition: border-color .15s, box-shadow .15s, background-color .15s;
+}
+.inp:hover:not(:focus):not(:disabled) { border-color: rgb(var(--fg-slate-300)); }
+.inp:focus { border-color: rgb(var(--fg-indigo-500)); background-color: rgb(var(--bg-white)); box-shadow: 0 0 0 4px rgb(var(--ring) / .16); }
+.inp:disabled, .inp[readonly] { background-color: rgb(var(--bg-slate-50)); color: rgb(var(--fg-slate-500)); }
+html.dark .inp, html.dark .inp:focus { background-color: rgb(13 20 34); }
+.inp-sm { padding: .45rem .7rem; font-size: 12.5px; border-radius: var(--r-sm); }
+select.inp {
+  -webkit-appearance: none; appearance: none; padding-left: 2.25rem; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2364748b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8l4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: left .7rem center; background-size: 1rem;
+}
+select.inp-sm { padding-left: 1.9rem; background-position: left .5rem center; background-size: .9rem; }
+html.dark select.inp { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2394a1b5' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8l4 4 4-4'/%3E%3C/svg%3E"); }
+textarea.inp { line-height: 1.7; }
+.inp[data-bad] { border-color: rgb(var(--fg-rose-500)) !important; box-shadow: 0 0 0 4px rgb(244 63 94 / .14); }
+.lbl { display: block; font-size: 12px; font-weight: 600; color: rgb(var(--fg-slate-600)); margin-bottom: .375rem; }
+.fe-msg { color: rgb(var(--fg-rose-600)); font-size: 12px; font-weight: 600; margin-top: .3rem; }
+.fe-msg::before { content: "\f06a"; font-family: "Font Awesome 6 Free"; font-weight: 900; margin-left: 4px; }
+
+/* شارات وفلاتر */
+:where(.chip) { display: inline-flex; align-items: center; justify-content: center; gap: .3rem; }
+.chip {
+  padding: .3rem .7rem; border-radius: 99px; font-size: 11.5px; font-weight: 600; line-height: 1.35; white-space: nowrap;
+  transition: background-color .15s, color .15s, box-shadow .15s;
+}
+button.chip:active { transform: scale(.97); }
+
+/* أزرار مقسمة */
+.seg { display: flex; gap: .25rem; background: rgb(var(--bg-slate-100)); padding: .25rem; border-radius: var(--r); border: 1px solid rgb(var(--line) / .6); }
+.seg button { flex: 1; padding: .45rem .5rem; border-radius: calc(var(--r) - .25rem); font-size: 12.5px; font-weight: 600; color: rgb(var(--fg-slate-500)); transition: background-color .15s, color .15s, box-shadow .15s; }
+.seg button:hover:not(.on) { color: rgb(var(--fg-slate-800)); }
+.seg button.on { background: rgb(var(--bg-white)); color: rgb(var(--fg-indigo-700)); box-shadow: 0 1px 3px rgb(var(--shadow) / .1), 0 1px 2px rgb(var(--shadow) / .06); }
+html.dark .seg button.on { background: rgb(var(--bg-slate-300)); color: #fff; }
+
+/* جداول */
+.tbl th, .tbl td { padding: .55rem .6rem; font-size: 12.5px; border-bottom: 1px solid rgb(var(--line-soft)); text-align: right; }
+.tbl th { color: rgb(var(--fg-slate-500)); font-weight: 600; font-size: 11.5px; background: rgb(var(--bg-slate-50)); }
+.tbl tr:first-child > th:first-child { border-start-start-radius: var(--r-sm); border-end-start-radius: var(--r-sm); }
+.tbl tr:first-child > th:last-child { border-start-end-radius: var(--r-sm); border-end-end-radius: var(--r-sm); }
+.tbl tbody tr { transition: background-color .12s; }
+@media (hover: hover) { .tbl tr:hover > td { background: rgb(var(--bg-slate-50) / .7); } }
+.tbl tr:last-child > td { border-bottom: 0; }
+
+/* حالة فارغة مفيدة: أيقونة + السبب + الخطوة التالية */
+.empty { background: rgb(var(--bg-white)); border: 1.5px dashed rgb(var(--line)); border-radius: var(--r-xl); padding: 1.75rem 1rem; text-align: center; }
+.empty > i { width: 3.25rem; height: 3.25rem; border-radius: 1rem; display: inline-flex; align-items: center; justify-content: center; font-size: 1.3rem; margin-bottom: .6rem;
+  background: linear-gradient(135deg, rgb(var(--bg-indigo-50)), rgb(var(--bg-slate-100))); color: rgb(var(--fg-indigo-400)); box-shadow: inset 0 0 0 1px rgb(var(--line) / .6); }
+.empty .t { font-weight: 700; font-size: 14px; color: rgb(var(--fg-slate-800)); }
+.empty .h { font-weight: 500; font-size: 12.5px; color: rgb(var(--fg-slate-500)); margin-top: .3rem; line-height: 1.75; }
+.empty.sm { border: 0; background: transparent; padding: .9rem .5rem; }
+.empty.sm > i { width: 2.5rem; height: 2.5rem; font-size: 1rem; border-radius: .8rem; }
+.empty.ok > i { background: rgb(var(--bg-emerald-50)); color: rgb(var(--fg-emerald-600)); box-shadow: inset 0 0 0 1px rgb(var(--fg-emerald-100)); }
+
+/* الجدول الدراسي: خانات المواد بلونها مع تعتيم خفيف وظل للنص حتى يُقرأ الأبيض على الألوان الفاتحة */
+.tt-cell { min-width: 70px; height: 56px; }
+.tt-cell[style*="background"] { background-image: linear-gradient(rgb(0 0 0 / .1), rgb(0 0 0 / .1)) !important; text-shadow: 0 1px 1px rgb(0 0 0 / .22); box-shadow: inset 0 1px 0 rgb(255 255 255 / .18), 0 1px 2px rgb(var(--shadow) / .12); }
+.tt-day { position: sticky; right: 0; z-index: 3; background: rgb(var(--bg-white)); }
+.tt-flash { outline: 3px solid rgb(var(--fg-indigo-500)); outline-offset: 2px; animation: ttflash .6s ease-in-out 5 alternate; position: relative; z-index: 2; }
+@keyframes ttflash { from { outline-color: rgb(99 102 241); transform: scale(1); } to { outline-color: rgb(99 102 241 / .25); transform: scale(1.06); } }
+.tt-drop { outline: 3px dashed rgb(var(--fg-indigo-500)); outline-offset: 1px; }
+
+/* شريط التراجع */
+.undo-timer { width: 100%; animation: undotimer 5s linear forwards; }
+@keyframes undotimer { from { width: 100%; } to { width: 0; } }
+
+/* ---------- ٣ب) مكونات الصفحات ---------- */
+/* بطاقة الترحيب في الرئيسية */
+.hero-card { box-shadow: inset 0 1px 0 rgb(255 255 255 / .18), 0 22px 44px -22px rgb(79 70 229 / .65); }
+.hero-card::before { content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(24rem 14rem at 0% 0%, rgb(255 255 255 / .16), transparent 70%), radial-gradient(20rem 13rem at 100% 130%, rgb(56 189 248 / .3), transparent 70%); }
+.hero-pill { display: inline-flex; align-items: center; gap: .4rem; padding: .28rem .75rem; border-radius: 99px; background: rgb(255 255 255 / .14); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16); }
+.hero-pill i { font-size: .75rem; opacity: .85; }
+/* اختصارات سريعة */
+.tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .55rem; min-height: 6.1rem; padding: .85rem .4rem; text-align: center;
+  border-radius: var(--r-lg); background: rgb(var(--bg-white)); border: 1px solid rgb(var(--line)); color: rgb(var(--fg-slate-700));
+  font-size: 12.5px; font-weight: 600; line-height: 1.35; box-shadow: 0 1px 2px rgb(var(--shadow) / .04);
+  transition: transform .15s var(--ease), box-shadow .2s var(--ease), border-color .2s; }
+.tile > i { width: 2.6rem; height: 2.6rem; border-radius: .9rem; display: inline-flex; align-items: center; justify-content: center; font-size: 1.1rem;
+  background: rgb(var(--bg-slate-100)); background: color-mix(in srgb, currentColor 13%, transparent); }
+.tile:hover { border-color: rgb(var(--fg-indigo-200)); box-shadow: 0 12px 26px -16px rgb(var(--shadow) / .35); transform: translateY(-1px); }
+.tile:active { transform: scale(.97); }
+.tile-p { color: #fff; border-color: transparent; background: linear-gradient(150deg, #6366f1, #4f46e5 60%, #6d28d9); box-shadow: inset 0 1px 0 rgb(255 255 255 / .22), 0 12px 24px -14px rgb(79 70 229 / .85); }
+.tile-p > i { background: rgb(255 255 255 / .17); }
+.tile-p:hover { border-color: transparent; }
+/* مؤشرات رقمية */
+.kpi { display: flex; align-items: center; gap: .8rem; padding: .95rem 1rem; }
+.kpi-ic { width: 2.65rem; height: 2.65rem; flex-shrink: 0; border-radius: .9rem; display: inline-flex; align-items: center; justify-content: center; font-size: 1.05rem; }
+.kpi-n { font-size: 1.55rem; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: -.015em; overflow-wrap: anywhere; }
+.kpi-l { margin-top: .15rem; font-size: 12px; font-weight: 600; color: rgb(var(--fg-slate-500)); }
+@media (max-width: 639px) {
+  .kpi { flex-direction: column; text-align: center; gap: .45rem; padding: .85rem .45rem; }
+  .kpi-ic { width: 2.25rem; height: 2.25rem; font-size: .9rem; border-radius: .8rem; }
+}
+/* تبويبات الإدارة */
+.chip.navtile { flex-direction: column; justify-content: center; gap: .35rem; min-height: 4.1rem; padding: .65rem .4rem; border-radius: var(--r); font-size: 12px; font-weight: 600;
+  background: rgb(var(--bg-white)); color: rgb(var(--fg-slate-600)); border: 1px solid rgb(var(--line)); box-shadow: 0 1px 2px rgb(var(--shadow) / .04); transition: background-color .15s, color .15s, border-color .15s; }
+.navtile i { font-size: 1rem; color: rgb(var(--fg-slate-400)); transition: color .15s; }
+.navtile:hover { color: rgb(var(--fg-slate-900)); border-color: rgb(var(--fg-slate-300)); }
+.chip.navtile.on { background: rgb(var(--bg-indigo-50)); color: rgb(var(--fg-indigo-700)); border-color: rgb(var(--fg-indigo-300)); box-shadow: inset 0 0 0 1px rgb(var(--fg-indigo-300)); }
+.navtile.on i { color: rgb(var(--fg-indigo-600)); }
+@media (min-width: 1024px) { .chip.navtile { flex-direction: row; min-height: 2.6rem; padding: .45rem 1rem; gap: .5rem; font-size: 13px; } }
+
+/* ---------- حركة ---------- */
+@keyframes ui-fade { from { opacity: 0; } }
+@keyframes ui-pop { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+@keyframes ui-sheet { from { opacity: .4; transform: translateY(40px); } }
+@keyframes ui-drop { from { opacity: 0; transform: translateY(-12px) scale(.98); } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+
+.ui-fade { animation: ui-fade .2s var(--ease) both; }
+.ui-pop { animation: ui-pop .28s var(--ease) both; }
+.ui-sheet { animation: ui-sheet .3s var(--ease) both; }
+.ui-drop { animation: ui-drop .24s var(--ease) both; }
+
+/* ---------- النوافذ: خلفية معتمة ضبابية + لوح يصعد من أسفل (موبايل) أو يظهر بنعومة (كمبيوتر) ---------- */
+.modal-ov { background: rgb(2 6 23 / .45); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); animation: ui-fade .2s var(--ease) both; }
+html.dark .modal-ov { background: rgb(0 0 0 / .62); }
+.modal-box { box-shadow: 0 0 0 1px rgb(var(--line) / .45), 0 30px 70px -20px rgb(var(--shadow) / .35); animation: ui-sheet .3s var(--ease) both; }
+html.dark .modal-box { background-color: rgb(var(--modal)); box-shadow: 0 0 0 1px rgb(255 255 255 / .07), 0 30px 70px -20px rgb(0 0 0 / .75); }
+html.dark .modal-box .tt-day, html.dark .modal-box .tbl-sticky tr > :first-child { background-color: rgb(var(--modal)); }
+@media (min-width: 640px) { .modal-box { animation-name: ui-pop; animation-duration: .24s; } }
+@media (max-width: 639px) { .modal-box.sheet::before { content: ''; display: block; width: 2.5rem; height: .3rem; border-radius: 99px; background: rgb(var(--fg-slate-300)); margin: -.55rem auto .85rem; } }
+/* زر الإغلاق: دائرة هادئة */
+.modal-box button.text-slate-400.text-xl, .modal-box button.p-2.text-slate-400:has(> .fa-xmark:only-child) {
+  width: 2.25rem; height: 2.25rem; border-radius: 99px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  font-size: 1rem; background: rgb(var(--bg-slate-100)); color: rgb(var(--fg-slate-500)); transition: background-color .15s, color .15s; }
+.modal-box button.text-slate-400.text-xl:hover, .modal-box button.p-2.text-slate-400:has(> .fa-xmark:only-child):hover { background: rgb(var(--bg-slate-200)); color: rgb(var(--fg-slate-800)); }
+.modal-box h3 { letter-spacing: -.01em; }
+
+/* ---------- ٤) الإطار العام ---------- */
+/* شاشة التحميل: تظهر بعد لحظة (العمليات السريعة لا تومض) لكنها تمنع اللمس من أول لحظة */
+.ui-loading { background: rgb(var(--glass) / .55); -webkit-backdrop-filter: blur(6px) saturate(140%); backdrop-filter: blur(6px) saturate(140%); animation: ui-fade .25s .18s both; }
+.ui-loading-card { display: flex; align-items: center; gap: .85rem; padding: .95rem 1.35rem .95rem 1.6rem; border-radius: 1.25rem; background: rgb(var(--bg-white)); color: rgb(var(--ink));
+  box-shadow: 0 0 0 1px rgb(var(--line) / .7), 0 24px 48px -16px rgb(var(--shadow) / .3); animation: ui-pop .3s .18s var(--ease) both; }
+.ui-spinner { width: 1.6rem; height: 1.6rem; border-radius: 50%; flex-shrink: 0;
+  background: conic-gradient(from 0deg, rgb(var(--brand) / 0) 0deg, rgb(var(--brand)) 300deg, rgb(var(--brand) / 0) 360deg);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px));
+  animation: ui-spin .8s linear infinite; }
+@keyframes ui-spin { to { transform: rotate(360deg); } }
+/* التنبيهات */
+.ui-toast { display: flex; align-items: center; gap: .7rem; max-width: 28rem; padding: .6rem 1.1rem .6rem .7rem; border-radius: 1.1rem; pointer-events: auto;
+  background: rgb(var(--bg-white)); color: rgb(var(--ink)); font-weight: 600; font-size: 13.5px; line-height: 1.6;
+  box-shadow: 0 0 0 1px rgb(var(--line) / .8), 0 18px 40px -14px rgb(var(--shadow) / .35); }
+.ui-toast-ic { width: 1.9rem; height: 1.9rem; border-radius: .7rem; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: .8rem; }
+.ui-toast.is-ok .ui-toast-ic { background: linear-gradient(135deg, #10b981, #059669); box-shadow: 0 4px 10px -3px rgb(16 185 129 / .55); }
+.ui-toast.is-err { box-shadow: 0 0 0 1px rgb(var(--fg-rose-200)), 0 18px 40px -14px rgb(225 29 72 / .35); }
+.ui-toast.is-err .ui-toast-ic { background: linear-gradient(135deg, #f43f5e, #e11d48); box-shadow: 0 4px 10px -3px rgb(244 63 94 / .55); }
+.ui-toast-in { animation: ui-drop .3s var(--ease) both; }
+
+/* شاشة الدخول */
+.login-bg { background:
+  radial-gradient(60rem 30rem at 100% -10%, rgb(var(--bg-indigo-100) / .9), transparent 60%),
+  radial-gradient(40rem 26rem at -10% 110%, rgb(var(--bg-violet-100) / .7), transparent 60%), var(--app-bg); }
+.login-card { animation: ui-pop .45s var(--ease) both; }
+@media (max-width: 1023px) { .login-card { background: rgb(var(--bg-white) / .8); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); padding: 2rem 1.5rem 1.5rem; border-radius: 2rem; box-shadow: 0 0 0 1px rgb(var(--line) / .7), 0 30px 60px -24px rgb(var(--shadow) / .25); } }
+.login-inp { padding: .95rem 2.75rem .95rem 1rem; font-size: 15px; border-radius: 1rem; }
+.login-hero { background: radial-gradient(30rem 20rem at 0% 0%, rgb(167 139 250 / .55), transparent 70%), radial-gradient(28rem 22rem at 100% 100%, rgb(56 189 248 / .35), transparent 70%), linear-gradient(150deg, #4338ca, #4f46e5 45%, #6d28d9);
+  box-shadow: 0 30px 60px -20px rgb(67 56 202 / .45); }
+.login-hero::before { content: ''; position: absolute; inset: 0; opacity: .14;
+  background-image: linear-gradient(rgb(255 255 255 / .6) 1px, transparent 1px), linear-gradient(90deg, rgb(255 255 255 / .6) 1px, transparent 1px); background-size: 34px 34px;
+  -webkit-mask-image: radial-gradient(circle at 30% 30%, #000, transparent 75%); mask-image: radial-gradient(circle at 30% 30%, #000, transparent 75%); }
+.login-feat { display: flex; align-items: center; gap: .6rem; padding: .85rem 1rem; border-radius: 1rem; background: rgb(255 255 255 / .1); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16); font-weight: 600; font-size: 13.5px; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.login-feat i { width: 2rem; height: 2rem; border-radius: .7rem; display: inline-flex; align-items: center; justify-content: center; background: rgb(255 255 255 / .16); font-size: .85rem; }
+
+/* الهيدر: زجاجي ثابت أعلى الصفحة */
+.app-head { background: rgb(var(--glass) / .78); -webkit-backdrop-filter: saturate(180%) blur(14px); backdrop-filter: saturate(180%) blur(14px); border-bottom: 1px solid rgb(var(--line) / .7); }
+:where(.ic-btn) { display: inline-flex; align-items: center; justify-content: center; }
+.ic-btn { position: relative; width: 2.5rem; height: 2.5rem; flex-shrink: 0; border-radius: .85rem;
+  color: rgb(var(--fg-slate-600)); background: rgb(var(--bg-white)); border: 1px solid rgb(var(--line)); box-shadow: 0 1px 2px rgb(var(--shadow) / .05);
+  transition: background-color .15s, color .15s, border-color .15s, box-shadow .15s; }
+@media (min-width: 1024px) { .head-search { width: 20rem; justify-content: flex-start; padding: 0 .85rem; gap: .75rem; white-space: nowrap; } }
+.ic-btn:hover { background: rgb(var(--bg-slate-50)); color: rgb(var(--fg-slate-900)); border-color: rgb(var(--fg-slate-300)); }
+.ic-btn:active { transform: scale(.96); }
+html.dark .ic-btn { background: rgb(var(--bg-slate-50)); }
+/* أيقونة عنوان الصفحة */
+.page-ic { width: 2.9rem; height: 2.9rem; flex-shrink: 0; border-radius: 1rem; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 1.1rem;
+  background: linear-gradient(140deg, #6366f1, #4f46e5 55%, #7c3aed); box-shadow: inset 0 1px 0 rgb(255 255 255 / .25), 0 8px 18px -8px rgb(79 70 229 / .7); }
+.qs-k { display: inline-block; min-width: 1.4rem; padding: 0 .35rem; border-radius: .4rem; border: 1px solid rgb(var(--line)); background: rgb(var(--bg-white)); color: rgb(var(--fg-slate-500)); font: 600 10px/1.6 inherit; text-align: center; font-family: inherit; }
+
+/* شريط التنقل السفلي (الموبايل) */
+.bnav { background: rgb(var(--glass) / .86); -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px); border-top: 1px solid rgb(var(--line) / .8); box-shadow: 0 -8px 30px -12px rgb(var(--shadow) / .12); }
+.bnav-btn { position: relative; flex: 1; min-width: 0; min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem; color: rgb(var(--fg-slate-500)); transition: color .15s; }
+.bnav-ic { width: 3.4rem; height: 1.9rem; border-radius: 99px; display: inline-flex; align-items: center; justify-content: center; font-size: 1.05rem; transition: background-color .2s var(--ease), transform .2s var(--ease); }
+.bnav-tx { font-size: 11px; font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bnav-btn.on { color: rgb(var(--fg-indigo-700)); }
+.bnav-btn.on .bnav-ic { background: rgb(var(--bg-indigo-100)); color: rgb(var(--fg-indigo-600)); }
+.bnav-btn.on .bnav-tx { font-weight: 700; }
+.bnav-btn:active .bnav-ic { transform: scale(.92); }
+
+/* القائمة الجانبية (الكمبيوتر) */
+.side { background: rgb(var(--bg-white)); border-left: 1px solid rgb(var(--line) / .8); }
+html.dark .side { background: #0d1424; }
+.side-group { padding: 1rem .85rem .35rem; font-size: 11px; font-weight: 600; color: rgb(var(--fg-slate-400)); }
+.side-link { position: relative; display: flex; align-items: center; gap: .75rem; width: 100%; padding: .6rem .85rem; border-radius: .8rem; font-weight: 500; font-size: 14px; color: rgb(var(--fg-slate-600)); transition: background-color .15s, color .15s; }
+.side-link i { width: 1.25rem; text-align: center; color: rgb(var(--fg-slate-400)); transition: color .15s; }
+.side-link:hover { background: rgb(var(--bg-slate-100)); color: rgb(var(--fg-slate-900)); }
+.side-link:hover i { color: rgb(var(--fg-slate-600)); }
+.side-link.on { background: rgb(var(--bg-indigo-50)); color: rgb(var(--fg-indigo-700)); font-weight: 600; }
+.side-link.on i { color: rgb(var(--fg-indigo-600)); }
+.side-link.on::before { content: ''; position: absolute; right: -.75rem; top: .45rem; bottom: .45rem; width: 3px; border-radius: 3px 0 0 3px; background: rgb(var(--brand)); }
+.side-subs { display: flex; flex-direction: column; gap: 1px; margin: .2rem 1.45rem .4rem 0; padding-right: .7rem; border-right: 1.5px solid rgb(var(--line)); }
+.side-sub { display: flex; align-items: center; gap: .55rem; width: 100%; padding: .42rem .7rem; border-radius: .65rem; font-size: 13px; font-weight: 500; color: rgb(var(--fg-slate-500)); text-align: right; transition: background-color .15s, color .15s; }
+.side-sub i { width: 1rem; text-align: center; font-size: 11px; opacity: .8; }
+.side-sub:hover { color: rgb(var(--fg-slate-900)); background: rgb(var(--bg-slate-100)); }
+.side-sub.on { color: rgb(var(--fg-indigo-700)); background: rgb(var(--bg-indigo-50) / .7); font-weight: 600; }
+
+/* ===== الموبايل والتابلت (أقل من 1024): لمس مريح، أول عمود ثابت، والحفظ في متناول الإبهام ===== */
+@media (max-width: 1023px) {
+  button.p-2.text-slate-400, button.p-2.text-rose-400 { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+  button.text-slate-400.text-xl { min-width: 44px; min-height: 44px; margin: -.5rem; display: inline-flex; align-items: center; justify-content: center; }
+  .modal-box button.text-slate-400.text-xl { border: 4px solid transparent; background-clip: padding-box; margin: -.25rem; }
+  button.chip, label.chip { min-height: 34px; }
+  .seg button { min-height: 40px; }
+  .inp-sm { min-height: 40px; }
+  .att-st, .fee-st { min-height: 40px; }
+  .tbl-sticky tr > :first-child { position: sticky; right: 0; z-index: 1; background: rgb(var(--bg-white)); box-shadow: -6px 0 8px -6px rgb(var(--shadow) / .18); }
+  .modal-act { position: sticky; bottom: 0; z-index: 5; box-shadow: 0 1.5rem 0 .75rem rgb(var(--modal)), 0 -1rem 1.25rem .25rem rgb(var(--modal)); }
+}
+/* ===== الموبايل: الجداول الكبيرة تتحول لبطاقات ===== */
+@media (max-width: 639px) {
+  .tbl-cards, .tbl-cards tbody { display: block; width: 100%; }
+  .tbl-cards tr:has(> th) { display: none; }
+  .tbl-cards tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .375rem; padding: .75rem 0; border-bottom: 1px solid rgb(var(--line-soft)); }
+  .tbl-cards tr:hover > td { background: none; }
+  .tbl-cards td { display: block; border: 0; padding: 0; text-align: right; }
+  .tbl-cards td.hidden { display: none; }
+  .tbl-cards td.c-full { grid-column: 1 / -1; }
+  .tbl-cards td[data-l], .tbl-cards tr:hover > td[data-l] { background: rgb(var(--bg-slate-50)); border-radius: .75rem; padding: .4rem .5rem; text-align: center; }
+  .tbl-cards td[data-l]::before { content: attr(data-l); display: block; font-size: 10.5px; font-weight: 500; color: rgb(var(--fg-slate-500)); }
+}
+
+/* ===== واجهة الكمبيوتر (شاشة 1024 فأكثر): قائمة جانبية ومحتوى أعرض ===== */
+@media (min-width: 1024px) {
+  .card { transition: box-shadow .2s var(--ease), border-color .2s; }
+  .card:hover { box-shadow: 0 1px 2px rgb(var(--shadow) / .04), 0 8px 24px -10px rgb(var(--shadow) / .14); }
+  html.dark .card:hover { box-shadow: 0 1px 0 rgb(255 255 255 / .02) inset, 0 10px 28px -12px rgb(0 0 0 / .6); }
+  .tt-cell { min-width: 96px; height: 64px; font-size: 12px; }
+  .tbl th, .tbl td { padding: .7rem .8rem; font-size: 13px; }
+  .tbl th { font-size: 12px; }
+  #homeGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; align-items: start; }
+  #homeGrid > * { grid-column: 1 / -1; margin: 0 !important; }
+  #homeGrid > .lg-half { grid-column: auto; }
+  .lg-cards { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+  .lg-cards > * { margin: 0 !important; }
+}
+@media (min-width: 1536px) { .lg-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

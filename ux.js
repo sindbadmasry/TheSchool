@@ -19,6 +19,9 @@ const UX_GRID_KEY = 'school_ctl_grid';
 const UX_UNDO_MS = 5000;
 /** معالج الإعداد: إخفاؤه على هذا الجهاز، والصفوف والمواد المقترحة للإضافة السريعة */
 const UX_WIZ_KEY = 'school_setup_hide';
+/** المظهر على هذا الجهاز: light / dark / auto (حسب إعداد الجهاز) — يُطبَّق مبكراً من سكربت صغير في رأس index.html */
+const UX_THEME_KEY = 'school_theme';
+const UX_THEMES = [['light', 'فاتح', 'fa-sun'], ['dark', 'داكن', 'fa-moon'], ['auto', 'تلقائي', 'fa-circle-half-stroke']];
 /** الاسم الافتراضي عند إنشاء قاعدة البيانات (firebase-backend.js) لا يُحسب «بيانات مدرسة» */
 const UX_DEFAULT_SCHOOL = 'مدرستي';
 const UX_GRADES = ['الأول', 'الثاني', 'الثالث', 'الرابع', 'الخامس', 'السادس', 'السابع', 'الثامن', 'التاسع', 'العاشر', 'الحادي عشر', 'الثاني عشر'].map(x => 'الصف ' + x);
@@ -53,6 +56,8 @@ function uxTools() {
     ctlAuto: true, ctlSaveSt: '', ctlGrid: false,
     // معالج الإعداد لأول مرة: الخطوة المختارة، مفتوح في هذه الجلسة، مخفي على هذا الجهاز، وخانات الإضافة السريعة
     wiz: { step: '', open: false, hide: false }, wizCls: { grade: '', n: 2 }, wizSub: '', wizTch: '',
+    // المظهر: الاختيار المحفوظ والحالي الفعلي (داكن أم لا)
+    theme: 'light', isDark: false,
 
     initUx() {
       // Alpine يستدعي init() تلقائياً ومن x-init أيضاً: نسجّل المستمعين مرة واحدة فقط
@@ -68,6 +73,7 @@ function uxTools() {
       // حذف معلّق ينتظر مهلة التراجع: يُرسل فوراً لو خرج المستخدم من الصفحة أو التطبيق
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.commitDel(); });
       window.addEventListener('pagehide', () => this.commitDel());
+      this.themeInit();
       try { this.ctlAuto = localStorage.getItem(UX_AUTO_KEY) !== '0'; this.ctlGrid = localStorage.getItem(UX_GRID_KEY) === '1'; this.wiz.hide = localStorage.getItem(UX_WIZ_KEY) === '1'; } catch (e) {}
       // خطأ الخانة يختفي أول ما يعدّلها المستخدم، وكل الأخطاء تُمسح عند فتح نموذج أو غلقه
       const clr = e => this.feClear(e);
@@ -75,6 +81,30 @@ function uxTools() {
       document.addEventListener('change', clr, true);
       this.$watch('feScope', () => { if (Object.keys(this.fe).length) this.fe = {}; });
     },
+    /* ---------- المظهر: فاتح / داكن / تلقائي ---------- */
+    get themes() { return UX_THEMES.map(x => ({ k: x[0], name: x[1], icon: x[2], on: this.theme === x[0] })); },
+    themeInit() {
+      try { const t = localStorage.getItem(UX_THEME_KEY); if (UX_THEMES.some(x => x[0] === t)) this.theme = t; } catch (e) {}
+      const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+      UX_STATE.darkMq = mq;
+      if (mq) { const f = () => { if (this.theme === 'auto') this.themeApply(); }; if (mq.addEventListener) mq.addEventListener('change', f); else if (mq.addListener) mq.addListener(f); }
+      this.themeApply();
+    },
+    themeApply() {
+      const mq = UX_STATE.darkMq, dark = this.theme === 'dark' || (this.theme === 'auto' && !!(mq && mq.matches));
+      this.isDark = dark;
+      document.documentElement.classList.toggle('dark', dark);
+      const m = document.querySelector('meta[name="theme-color"]');
+      if (m) m.setAttribute('content', dark ? '#0a0f1c' : '#ffffff');
+    },
+    setTheme(t) {
+      if (!UX_THEMES.some(x => x[0] === t)) return;
+      this.theme = t;
+      try { localStorage.setItem(UX_THEME_KEY, t); } catch (e) {}
+      this.themeApply();
+    },
+    /** زر سريع: يبدّل بين الفاتح والداكن */
+    toggleTheme() { this.setTheme(this.isDark ? 'light' : 'dark'); },
     /** اختصارات لوحة المفاتيح: Ctrl/⌘+K للبحث، والأسهم و Enter و Esc داخل نافذة البحث */
     uxKey(e) {
       if (!this.isLoggedIn) return;
@@ -372,6 +402,7 @@ function uxTools() {
       cmd(this.can('finance', 'e') && !this.isGovFees, 'pay', 'تحصيل مصروفات', 'fa-money-bill-wave', () => { this.goTab('finance'); this.openPayModal(); });
       cmd(this.isAdmin, 'backup', 'تنزيل نسخة احتياطية', 'fa-download', () => this.doBackup());
       cmd(this.isAdmin, 'wiz', 'معالج إعداد المدرسة', 'fa-rocket', () => this.wizOpen());
+      cmd(true, 'theme', this.isDark ? 'الوضع الفاتح' : 'الوضع الداكن', this.isDark ? 'fa-sun' : 'fa-moon', () => this.toggleTheme());
       cmd(true, 'sync', 'تحديث البيانات الآن', 'fa-sync', () => this.fetchData());
       return out;
     },
