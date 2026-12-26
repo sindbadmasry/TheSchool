@@ -801,7 +801,7 @@ function uxTools() {
 /** ألوان المستويات (الصندوق، الأيقونة، الزر) */
 const UX_LVL = {
   danger: { box: 'bg-rose-50 border-rose-200 text-rose-900', icon: 'bg-rose-600 text-white', btn: 'bg-rose-600 text-white', txt: 'text-rose-700', mark: 'fa-xmark' },
-  warn: { box: 'bg-amber-50 border-amber-200 text-amber-900', icon: 'bg-amber-500 text-white', btn: 'bg-amber-600 text-white', txt: 'text-amber-700', mark: 'fa-exclamation' },
+  warn: { box: 'bg-amber-50 border-amber-200 text-amber-900', icon: 'bg-amber-600 text-white', btn: 'bg-amber-600 text-white', txt: 'text-amber-700', mark: 'fa-exclamation' },
   ok: { box: 'bg-emerald-50 border-emerald-200 text-emerald-900', icon: 'bg-emerald-600 text-white', btn: 'bg-emerald-600 text-white', txt: 'text-emerald-700', mark: 'fa-check' },
   off: { box: 'bg-slate-50 border-slate-200 text-slate-500', icon: 'bg-slate-200 text-slate-500', btn: 'bg-slate-200 text-slate-600', txt: 'text-slate-400', mark: '' },
   info: { box: 'bg-indigo-50 border-indigo-100 text-indigo-900', icon: 'bg-indigo-600 text-white', btn: 'bg-indigo-600 text-white', txt: 'text-indigo-700', mark: '' }

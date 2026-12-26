@@ -17,7 +17,7 @@ const mix = (a, b, t) => a.map((x, i) => Math.round(x + (b[i] - x) * t));   // �
 const trip = c => c.join(' ');
 
 // ===== الفاتح: ألوان Tailwind كما هي، مع نص ثانوي أوضح: slate-400 كان تباينه 2.6 فقط على الأبيض (الآن 4.5)
-const LIGHT_FG = { slate: { 400: '#6b778a', 500: '#5b687c' } };
+const LIGHT_FG = { slate: { 400: '#647083', 500: '#536074' } };
 // ===== الداكن
 const SURFACE = hex('#121a2b');          // البطاقات (bg-white)
 const DARK_SLATE_BG = {                  // خلفيات محايدة: من الأفتح للأغمق

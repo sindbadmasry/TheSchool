@@ -8,7 +8,7 @@ const JS_DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'ال�
 const ATT_STATUSES = [
   { code: '', name: 'حاضر', on: 'bg-emerald-600 text-white', off: 'bg-emerald-50 text-emerald-700' },
   { code: 'غ', name: 'غائب', on: 'bg-rose-600 text-white', off: 'bg-rose-50 text-rose-700' },
-  { code: 'ت', name: 'متأخر', on: 'bg-amber-500 text-white', off: 'bg-amber-50 text-amber-700' },
+  { code: 'ت', name: 'متأخر', on: 'bg-amber-600 text-white', off: 'bg-amber-50 text-amber-700' },
   { code: 'ع', name: 'بعذر', on: 'bg-sky-600 text-white', off: 'bg-sky-50 text-sky-700' },
   { code: 'ه', name: 'هروب', on: 'bg-fuchsia-600 text-white', off: 'bg-fuchsia-50 text-fuchsia-700', studentsOnly: true },
   { code: 'إ', name: 'خروج بإذن', on: 'bg-teal-600 text-white', off: 'bg-teal-50 text-teal-700' }
@@ -142,6 +142,29 @@ function loadXlsx() {
  * head: وسوم <style>/<link>، body: المحتوى. المحتوى في Shadow DOM حتى لا تؤثر أنماطه على التطبيق.
  */
 const printMode = () => window.SCHOOL_PRINT_MODE || (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (window.matchMedia && matchMedia('(display-mode: standalone)').matches) ? 'page' : 'popup');
+/**
+ * خط التقارير: Readex Pro المحلي. داخل نافذة الطباعة يُضمَّن الخط نفسه (data:) فلا تعتمد النافذة على الشبكة
+ * ولا تنتظر تحميله؛ وإن لم يكن جاهزاً بعد فرابط كامل للملف.
+ */
+const PRINT_FONTS = [
+  ['readex-pro-arabic.woff2', 'U+D,U+20,U+A0,U+60C,U+61B,U+61F,U+621-63A,U+640-656,U+660-671,U+6A1,U+6A4,U+6BA,U+2010,U+FD3E-FD3F'],
+  ['readex-pro-latin.woff2', 'U+D,U+20-7E,U+A0-FF,U+2013-2014,U+2018-201E,U+2022,U+2026,U+2212']
+];
+const printFontData_ = {};
+function preloadPrintFonts() {
+  if (preloadPrintFonts.started || typeof fetch !== 'function') return;
+  preloadPrintFonts.started = true;
+  PRINT_FONTS.forEach(([f]) => fetch('fonts/' + f).then(r => (r.ok ? r.arrayBuffer() : null)).then(b => {
+    if (!b) return;
+    const u = new Uint8Array(b);
+    let bin = '';
+    for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    printFontData_[f] = 'data:font/woff2;base64,' + btoa(bin);
+  }).catch(() => { preloadPrintFonts.started = false; }));
+}
+const printFontCss = () => PRINT_FONTS.map(([f, range]) =>
+  `@font-face{font-family:'Readex Pro';font-weight:160 700;src:url(${printFontData_[f] || new URL('fonts/' + f, document.baseURI).href}) format('woff2');unicode-range:${range}}`).join('');
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('load', () => setTimeout(preloadPrintFonts, 300));
 const fontsReady = () => (document.fonts && document.fonts.ready ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]) : Promise.resolve());
 function openPrint(title, head, body) {
   const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -151,7 +174,7 @@ function openPrint(title, head, body) {
     const w = window.open('', '_blank');
     if (w) {
       w.document.write(`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>${head}</head>
-        <body>${body}<script>window.onload=function(){(document.fonts&&document.fonts.ready?Promise.race([document.fonts.ready,new Promise(function(r){setTimeout(r,1500)})]):Promise.resolve()).then(function(){window.print()})}<\/script></body></html>`);
+        <body>${body}<script>window.onload=function(){document.body.getBoundingClientRect();(document.fonts&&document.fonts.ready?Promise.race([document.fonts.ready,new Promise(function(r){setTimeout(r,1500)})]):Promise.resolve()).then(function(){window.print()})}<\/script></body></html>`);
       w.document.close();
       return true;
     }
@@ -2274,14 +2297,21 @@ function schoolApp() {
       } finally { window.__printTarget = ''; window.__xlsxJob = null; this.xlsxBusy = false; }
     },
     printHtml(title, body, landscape) {
-      openPrint(title, `<style>@page{size:${landscape ? 'A4 landscape' : 'A4'};margin:12mm}body{font-family:Tahoma,Arial,sans-serif;color:#111;margin:0}h2,h3{margin:4px 0;text-align:center}
-        table{width:100%;border-collapse:collapse;margin-top:10px;font-size:12px}td,th{border:1px solid #888;padding:5px;text-align:center}th{background:#eef2ff}
-        .muted{color:#555;font-size:12px;text-align:center}.total{font-size:16px;font-weight:bold}.sign{display:flex;justify-content:space-between;margin-top:36px}
-        .page{page-break-after:always}.page:last-child{page-break-after:auto}.cell b{display:block}.cell small{color:#555}.left{text-align:right}</style>`, body);
+      preloadPrintFonts();
+      // تصميم التقارير العام: ترويسة بخط فاصل، عنوان التقرير في شارة، وجداول بحدود هادئة ورأس ملوّن
+      openPrint(title, `<style>${printFontCss()}@page{size:${landscape ? 'A4 landscape' : 'A4'};margin:12mm}
+        body{font-family:'Readex Pro','Segoe UI',Tahoma,Arial,sans-serif;color:#0f172a;margin:0}th,h3{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+        h2,h3{margin:4px 0;text-align:center}h2{font-size:20px;font-weight:700;color:#1e1b4b}
+        h3{font-size:14px;font-weight:600;color:#3730a3;background:#eef2ff;border:1px solid #c7d2fe;border-radius:99px;display:table;margin:10px auto 4px;padding:3px 18px}
+        .ph{text-align:center;padding-bottom:6px;margin-bottom:4px;border-bottom:2px solid #4f46e5}.ph .gov{margin:0;font-size:11.5px;font-weight:600;color:#475569}.ph h2{margin:2px 0 0}.ph .muted{margin:2px 0 0}
+        table{width:100%;border-collapse:collapse;margin-top:10px;font-size:12px}td,th{border:1px solid #cbd5e1;padding:5px 6px;text-align:center}th{background:#eef2ff}
+        .muted{color:#475569;font-size:12px;text-align:center}.total{font-size:16px;font-weight:700;color:#1e1b4b}.sign{display:flex;justify-content:space-between;margin-top:36px;font-weight:600}
+        .page{page-break-after:always}.page:last-child{page-break-after:auto}.cell b{display:block}.cell small{color:#475569}.left{text-align:right}</style>`, body);
     },
     printHeader(sub) {
       const phone = this.setting('School_Phone', ''), year = this.setting('Academic_Year', '');
-      return `${this.govLine ? `<p class="muted" style="margin:0;font-weight:bold">${this.escape(this.govLine)}</p>` : ''}<h2>${this.escape(this.schoolName)}</h2><p class="muted">${[phone, year ? 'العام الدراسي ' + year : ''].filter(Boolean).map(x => this.escape(x)).join(' — ')}</p>${sub ? `<h3>${this.escape(sub)}</h3>` : ''}`;
+      const meta = [phone, year ? 'العام الدراسي ' + year : ''].filter(Boolean).map(x => this.escape(x)).join(' — ');
+      return `<div class="ph">${this.govLine ? `<p class="gov">${this.escape(this.govLine)}</p>` : ''}<h2>${this.escape(this.schoolName)}</h2>${meta ? `<p class="muted">${meta}</p>` : ''}</div>${sub ? `<h3>${this.escape(sub)}</h3>` : ''}`;
     },
     ttTableHtml(mode, id) {
       const e = s => this.escape(s);

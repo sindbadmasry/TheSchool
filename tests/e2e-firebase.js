@@ -832,6 +832,8 @@ function del(url) {
       await D(() => { document.body._x_dataStack[0].ctlBook.show = false; });
       await page.setInputFiles('#ctlBookUp', file);
       await page.waitForFunction(() => document.body._x_dataStack[0].ctlBook.show);
+      // Alpine يُظهر عناصر x-show في الإطار التالي؛ ننتظر ظهور النافذة فعلاً قبل فحص محتواها
+      await page.waitForSelector('#ctlBookModal', { state: 'visible' });
       return D(() => JSON.parse(JSON.stringify(document.body._x_dataStack[0].ctlBook)));
     };
     const saveBook = async () => { await page.click('#ctlBookSave'); await page.waitForFunction(() => { const a = document.body._x_dataStack[0]; return !a.ctlBook.show && !a.loading; }, null, { timeout: 30000 }); };
@@ -1958,7 +1960,11 @@ function del(url) {
       return null;
     });
     assert(pr, 'no valid drag pair');
-    await page.dragAndDrop('[data-cell="' + pr.c + '|' + pr.a.join('|') + '"]', '[data-cell="' + pr.c + '|' + pr.b.join('|') + '"]');
+    // السحب متاح بعد أن يلتقط التطبيق عرض الكمبيوتر (تغيّر media query يصل في الإطار التالي)، والجدول في منتصف الشاشة
+    const src = '[data-cell="' + pr.c + '|' + pr.a.join('|') + '"]', dst = '[data-cell="' + pr.c + '|' + pr.b.join('|') + '"]';
+    await page.waitForSelector(src + '[draggable="true"]');
+    await page.locator('[data-tt-grid]').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await page.dragAndDrop(src, dst);
     const dd = await D(pr => { const a = document.body._x_dataStack[0]; return { at: (a.cellAt(pr.c, pr.b[0], pr.b[1]) || {}).assignmentId, back: (a.cellAt(pr.c, pr.a[0], pr.a[1]) || {}).assignmentId, dirty: a.ttDirty, drag: a.ttDrag }; }, pr);
     assert(dd.at === pr.ax && dd.back === pr.by && dd.dirty && !dd.drag, JSON.stringify(dd));
     await shot('n06-tt-drag-drop');
@@ -2384,6 +2390,55 @@ function del(url) {
     }
     await page.setViewportSize({ width: 390, height: 844 });
     assert(!bad.length, bad.join('\n'));
+  });
+
+  await step('المظهر: فاتح / داكن / تلقائي — من «المزيد» والهيدر والإعدادات، ويُحفظ على الجهاز', async () => {
+    const st = () => D(() => ({ dark: document.documentElement.classList.contains('dark'), saved: localStorage.getItem('school_theme'),
+      meta: document.querySelector('meta[name=theme-color]').content, bg: getComputedStyle(document.body).backgroundColor }));
+    // الموبايل: من «المزيد»
+    await page.setViewportSize({ width: 390, height: 844 });
+    await D(() => { const a = document.body._x_dataStack[0]; a.currentTab = 'home'; a.moreOpen = false; window.scrollTo(0, 0); });
+    await page.click('[data-more-btn]');
+    await page.click('[data-more-sheet] [data-theme-pick] button[data-theme="dark"]');
+    let s = await st();
+    assert(s.dark && s.saved === 'dark' && s.meta === '#0a0f1c' && s.bg === 'rgb(10, 15, 28)', 'dark from more sheet ' + JSON.stringify(s));
+    // داخل الوضع الداكن: البطاقة بسطح داكن، والنص الأبيض على الأزرار الملوّنة يبقى أبيض
+    const look = await D(() => {
+      const card = document.querySelector('.card:not([class*="bg-"])'), btn = document.querySelector('.btn-p');
+      return { card: card && getComputedStyle(card).backgroundColor, btn: btn && getComputedStyle(btn).color };
+    });
+    assert(look.card === 'rgb(18, 26, 43)' && (!look.btn || look.btn === 'rgb(255, 255, 255)'), 'dark surfaces ' + JSON.stringify(look));
+    // يبقى بعد إعادة التحميل
+    await page.reload();
+    await page.waitForFunction(() => document.body._x_dataStack && document.body._x_dataStack[0].isLoggedIn);
+    await synced();
+    s = await st();
+    assert(s.dark && s.saved === 'dark', 'dark after reload ' + JSON.stringify(s));
+    // تلقائي: يتبع إعداد الجهاز ويتغير معه
+    await page.click('[data-more-btn]');
+    await page.click('[data-more-sheet] [data-theme-pick] button[data-theme="auto"]');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.waitForTimeout(100);
+    s = await st();
+    assert(!s.dark && s.saved === 'auto' && s.meta === '#ffffff', 'auto + light system ' + JSON.stringify(s));
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForTimeout(100);
+    assert((await st()).dark, 'auto follows dark system');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.waitForTimeout(100);
+    assert(!(await st()).dark, 'auto follows light system');
+    await D(() => { document.body._x_dataStack[0].moreOpen = false; });
+    // الكمبيوتر: زر الهيدر يبدّل، وقسم «المظهر» في الإعدادات
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.click('header [data-theme-toggle]');
+    s = await st();
+    assert(s.dark && s.saved === 'dark', 'header toggle → dark ' + JSON.stringify(s));
+    await D(() => { const a = document.body._x_dataStack[0]; a.goSub('admin', 'settings'); });
+    await page.waitForTimeout(200);
+    await page.click('[data-theme-set] button[data-theme="light"]');
+    s = await st();
+    assert(!s.dark && s.saved === 'light' && s.bg === 'rgb(243, 245, 249)', 'settings → light ' + JSON.stringify(s));
+    await page.setViewportSize({ width: 390, height: 844 });
   });
 
   if (errors.length) { console.log('JS errors:\n' + errors.join('\n')); process.exitCode = 1; }
