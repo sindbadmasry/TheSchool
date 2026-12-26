@@ -70,9 +70,8 @@
           <p class="text-slate-500 font-bold mt-1">تسجيل الدخول</p>
         </div>
         <div x-show="!connected" class="mb-4 p-3.5 bg-amber-50 border border-amber-200 rounded-2xl text-amber-800 text-xs font-bold flex gap-2 leading-relaxed">
-          <i class="fa-solid fa-triangle-exclamation mt-0.5"></i><span>لم يتم ضبط الاتصال بـ Firebase بعد. اضغط على "إعدادات الاتصال" بالأسفل.</span>
+          <i class="fa-solid fa-triangle-exclamation mt-0.5"></i><span>لم يتم ضبط الاتصال بقاعدة البيانات بعد. اضغط على "إعدادات الاتصال" بالأسفل.</span>
         </div>
-        <p x-show="connected" class="mb-4 text-center text-xs font-bold text-slate-400 flex items-center justify-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span x-text="connLabel"></span></p>
         <div class="space-y-3">
           <div class="relative">
             <i class="fa-regular fa-user absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"></i>
@@ -2305,7 +2304,7 @@
         <div class="card p-0 overflow-hidden" data-sec="sync">
           <button @click="setSec = setSec === 'sync' ? '' : 'sync'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="sync"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-indigo-50 text-indigo-600"><i class="fa-solid fa-cloud"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">الاتصال بالخادم</span><span class="block text-[11px] font-bold text-slate-400 truncate">إعدادات الاتصال وطريقة جلب التحديثات</span></span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'sync' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
           <div x-show="setSec === 'sync'" class="px-4 pb-4 space-y-2">
-            <p class="text-xs text-slate-500 font-bold break-all" dir="ltr" x-text="connLabel"></p>
+            <p class="text-xs text-slate-500 font-bold flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full shrink-0" :class="connected ? 'bg-emerald-500' : 'bg-amber-500'"></span><span x-text="connLabel" data-conn-label></span></p>
             <button @click="openApiModal()" class="w-full btn btn-s"><i class="fa-solid fa-link ml-1"></i> إعدادات الاتصال</button>
             <p class="text-xs text-slate-500 font-bold pt-2 border-t">جلب التحديثات من الأجهزة الأخرى</p>
             <div class="grid grid-cols-3 gap-1">
@@ -3295,7 +3294,8 @@
     <div class="space-y-2">
       <p x-show="hasDefaultFb" class="text-xs font-bold text-emerald-700 bg-emerald-50 rounded-xl p-2"><i class="fa-solid fa-circle-check ml-1"></i> قاعدة بيانات المدرسة مدمجة في التطبيق ولا تحتاج أي إعداد. استخدم هذه النافذة فقط لتشغيل التطبيق على مشروع Firebase آخر.</p>
       <button x-show="hasDefaultFb && !usingDefaultFb" @click="useDefaultFb()" class="w-full btn btn-s text-xs"><i class="fa-solid fa-rotate-left ml-1"></i> الرجوع لقاعدة البيانات المدمجة</button>
-      <p class="text-xs font-bold text-slate-500">من Firebase Console ← إعدادات المشروع ← تطبيق الويب، انسخ firebaseConfig والصقه هنا. (الخطوات كاملة في ملف README)</p>
+      <p x-show="connected" class="text-xs font-bold text-slate-600 bg-slate-50 rounded-xl p-2" data-conn-current>الاتصال الحالي: <span x-text="connLabel"></span> — بياناته لا تُعرض هنا. زر «اختبار» بدون لصق شيء يختبر الاتصال الحالي.</p>
+      <p class="text-xs font-bold text-slate-500">من Firebase Console ← إعدادات المشروع ← تطبيق الويب، انسخ firebaseConfig والصقه هنا لتغيير قاعدة البيانات. (الخطوات كاملة في ملف README)</p>
       <textarea x-model="apiForm.fbText" dir="ltr" rows="6" placeholder='{ apiKey: "...", authDomain: "...", projectId: "...", appId: "..." }' class="inp text-xs font-mono"></textarea>
     </div>
     <p x-show="apiForm.status" class="text-xs font-black" :class="apiForm.ok ? 'text-emerald-600' : 'text-rose-600'" x-text="apiForm.status"></p>

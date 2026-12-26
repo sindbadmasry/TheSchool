@@ -422,7 +422,8 @@ function schoolApp() {
     /* ================= الاتصال بـ Firebase ================= */
     get connected() { return !!this.fbConfig; },
     get connId() { return 'fb:' + (this.fbConfig ? this.fbConfig.projectId : ''); },
-    get connLabel() { return 'Firebase: ' + (this.fbConfig ? this.fbConfig.projectId : '—') + (this.usingDefaultFb ? ' (مدمج في التطبيق)' : ''); },
+    /** وصف الاتصال بدون اسم قاعدة البيانات أو بياناتها (لا تُعرض في الواجهة) */
+    get connLabel() { return !this.fbConfig ? 'لم يتم ضبط الاتصال' : this.usingDefaultFb ? 'قاعدة بيانات المدرسة (مدمجة في التطبيق)' : 'قاعدة بيانات أخرى (مضبوطة يدوياً)'; },
     get hasDefaultFb() { return !!defaultFbConfig(); },
     get usingDefaultFb() { const d = defaultFbConfig(); return !!(d && this.fbConfig && d.projectId === this.fbConfig.projectId && d.apiKey === this.fbConfig.apiKey); },
     /** الرجوع لقاعدة البيانات المدمجة في التطبيق */
@@ -470,7 +471,8 @@ function schoolApp() {
       return false;
     },
     openApiModal() {
-      this.apiForm = { fbText: this.fbConfig ? JSON.stringify(this.fbConfig, null, 1) : '', status: '', ok: false };
+      // الحقل فارغ دائماً: إعدادات قاعدة البيانات الحالية لا تُعرض، ويُلصق فيه إعداد جديد فقط
+      this.apiForm = { fbText: '', status: '', ok: false };
       this.apiModal = true;
     },
     saveApiUrl() {
@@ -485,7 +487,8 @@ function schoolApp() {
       return true;
     },
     async testApi() {
-      const cfg = parseFbConfig(this.apiForm.fbText);
+      // بدون إعداد جديد: يختبر الاتصال الحالي
+      const cfg = String(this.apiForm.fbText || '').trim() ? parseFbConfig(this.apiForm.fbText) : this.fbConfig;
       if (!cfg) { this.apiForm.status = 'إعدادات Firebase غير صحيحة'; this.apiForm.ok = false; return; }
       this.apiForm.status = 'جاري الاختبار...'; this.apiForm.ok = true;
       let res;

@@ -1,0 +1,98 @@
+# بناء نسخة الويندوز (exe) تلقائياً على جهاز ويندوز من GitHub:
+#  - ملف تثبيت (Setup) + نسخة محمولة (Portable) لويندوز 10/11، ونفس الاثنين لويندوز 7/8.
+#  - يختبر البرنامج المبني فعلاً (يفتح، المكتبات من داخله، نافذة الطباعة، التنزيل، التحديث التلقائي).
+#  - الملفات تظهر في صفحة التشغيل (Artifacts)، ومع كل تحديث لفرع main تُنشر في Releases برقم إصدار جديد.
+# لا يحتاج أي أسرار؛ GITHUB_TOKEN يكفي للنشر.
+name: نسخة الويندوز
+
+on:
+  push:
+    branches: [main, ccr-b9072068-jp9i19]
+    paths: ['desktop/**', '.github/workflows/desktop-windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavor: win10
+            script: dist
+            out: dist
+          - flavor: win7
+            script: dist:win7
+            out: dist-win7
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: تثبيت الأدوات
+        working-directory: desktop
+        run: npm ci
+
+      - name: رقم الإصدار
+        working-directory: desktop
+        shell: bash
+        run: npm version --no-git-tag-version --allow-same-version "1.0.${{ github.run_number }}"
+
+      - name: البناء
+        working-directory: desktop
+        env:
+          STRICT_VENDOR: '1'
+        run: npm run ${{ matrix.script }}
+
+      - name: اختبار البرنامج المبني
+        if: matrix.flavor == 'win10'
+        working-directory: desktop
+        env:
+          SMOKE_OUT: ${{ runner.temp }}\smoke
+        run: node test/smoke.js --exe ${{ matrix.out }}/win-unpacked/TheSchool.exe
+
+      - name: لقطات الاختبار
+        if: always() && matrix.flavor == 'win10'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshots
+          path: ${{ runner.temp }}\smoke\*.png
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TheSchool-${{ matrix.flavor }}
+          path: desktop/${{ matrix.out }}/*.exe
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: TheSchool-*
+          path: out
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-v1.0.${{ github.run_number }}
+          name: نسخة الويندوز 1.0.${{ github.run_number }}
+          make_latest: true
+          files: out/*.exe
+          body: |
+            **إدارة المدرسة — نسخة الكمبيوتر**
+            - `TheSchool-Setup-…exe`: ملف التثبيت لويندوز 10/11 (يضيف اختصاراً على سطح المكتب وقائمة ابدأ).
+            - `TheSchool-Portable-…exe`: يعمل مباشرة بدون تثبيت.
+            - الملفات التي تنتهي بـ `-win7`: نفس البرنامج لويندوز 7 و 8.
+            البرنامج يحدّث نفسه تلقائياً من الموقع، فلا تحتاج تنزيل نسخة جديدة مع كل تعديل.
+            أول مرة قد يظهر تحذير SmartScreen («Windows protected your PC»): اضغط More info ثم Run anyway.

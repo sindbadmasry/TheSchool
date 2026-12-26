@@ -4,7 +4,7 @@
     "public": ".",
     "ignore": [
       "firebase.json", ".firebaserc", "**/.*", "**/.*/**", ".git/**", ".github/**", "**/node_modules/**", "tests/**", "test-results/**",
-      "*.md", "*.log", "package.json", "package-lock.json", "tailwind.config.js", "tailwind.src.css", "firestore.rules", "tools/**", "scripts/**", "firestore-debug.log"
+      "*.md", "*.log", "package.json", "package-lock.json", "tailwind.config.js", "tailwind.src.css", "firestore.rules", "tools/**", "scripts/**", "desktop/**", "firestore-debug.log"
     ],
     "headers": [
       { "source": "/sw.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },

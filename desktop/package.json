@@ -1,0 +1,65 @@
+{
+  "name": "theschool-desktop",
+  "productName": "TheSchool",
+  "version": "1.0.0",
+  "description": "إدارة المدرسة — نسخة الكمبيوتر (ويندوز)",
+  "author": "TheSchool",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "prepare-app": "node scripts/prepare.js",
+    "start": "npm run prepare-app && electron .",
+    "test": "node test/smoke.js",
+    "dist": "npm run prepare-app && electron-builder --win --x64 --publish never",
+    "dist:win7": "npm run prepare-app && electron-builder --win --x64 --publish never -c.electronVersion=22.3.27 -c.directories.output=dist-win7 -c.nsis.artifactName=TheSchool-Setup-${version}-win7.exe -c.portable.artifactName=TheSchool-Portable-${version}-win7.exe"
+  },
+  "devDependencies": {
+    "@fontsource/amiri": "6.0.0",
+    "@fontsource/cairo": "6.0.0",
+    "@fortawesome/fontawesome-free": "6.4.0",
+    "alpinejs": "3.14.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "exceljs": "4.4.0",
+    "firebase": "10.14.1",
+    "html2pdf.js": "0.10.2",
+    "jsqr": "1.4.0",
+    "playwright-core": "1.63.0",
+    "qrcode-generator": "1.4.4",
+    "xlsx": "0.18.5"
+  },
+  "build": {
+    "appId": "com.theschool.desktop",
+    "productName": "TheSchool",
+    "executableName": "TheSchool",
+    "copyright": "TheSchool",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "lib/**/*", "app/**/*", "package.json"],
+    "asar": true,
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "إدارة المدرسة",
+      "uninstallDisplayName": "إدارة المدرسة",
+      "installerLanguages": ["ar_SA"],
+      "language": "1025",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "TheSchool-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "TheSchool-Portable-${version}.exe"
+    }
+  }
+}

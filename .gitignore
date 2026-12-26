@@ -1,3 +1,8 @@
 node_modules/
 test-results/
 *.log
+desktop/node_modules/
+desktop/dist/
+desktop/dist-win7/
+desktop/app/
+desktop/build/icon.png

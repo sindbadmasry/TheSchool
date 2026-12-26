@@ -1121,7 +1121,16 @@ function del(url) {
     await p2.goto(base);
     await p2.waitForFunction(() => document.body._x_dataStack && document.body._x_dataStack[0].connected);
     const st = await p2.evaluate(() => { const a = document.body._x_dataStack[0]; return { saved: localStorage.getItem('school_fb_config'), def: a.usingDefaultFb, label: a.connLabel }; });
-    assert(!st.saved && st.def && /مدمج/.test(st.label), JSON.stringify(st));
+    assert(!st.saved && st.def && /مدمج/.test(st.label) && !st.label.includes(CONFIG.projectId), JSON.stringify(st));
+    // اسم قاعدة البيانات وبياناتها لا تظهر في شاشة الدخول ولا في نافذة «إعدادات الاتصال»، و«اختبار» بدون لصق يختبر الاتصال الحالي
+    const hidden = () => p2.evaluate(c => !document.body.innerText.includes(c.projectId) && !document.body.innerText.includes(c.apiKey) && [...document.querySelectorAll('textarea, input')].every(x => !String(x.value).includes(c.projectId)), CONFIG);
+    assert(await hidden(), 'database name visible on login');
+    await p2.click('button:has-text("إعدادات الاتصال")');
+    await p2.waitForSelector('[data-conn-current]', { state: 'visible' });
+    assert(await p2.inputValue('textarea[x-model="apiForm.fbText"]') === '' && await hidden(), 'database config visible in connection modal');
+    await p2.click('button:has-text("اختبار")');
+    await p2.waitForSelector('text=تم الاتصال بنجاح', { timeout: 20000 });
+    await p2.locator('.fixed:visible button', { hasText: /^إغلاق$/ }).last().click();
     await p2.fill('input[placeholder="اسم المستخدم"]', 'admin');
     await p2.fill('input[placeholder="كلمة المرور"]', 'secret1');
     await p2.click('button:has-text("دخول")');
