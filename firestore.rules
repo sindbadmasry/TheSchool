@@ -1,23 +1,28 @@
 rules_version = '2';
-// قواعد حماية نظام إدارة المدرسة على Firebase (بدون سيرفر).
-// كل مستخدم له مستند logins/{uid} فيه دوره؛ حذفه أو إيقافه يمنع الوصول فوراً.
+// قواعد حماية نظام إدارة المدرسة على Firebase (بدون سيرفر) — منصة لأكثر من مدرسة.
+// كل مستخدم له مستند logins/{uid} فيه دوره ومدرسته؛ حذفه أو إيقافه يمنع الوصول فوراً.
+// المدرسة الأساسية: المسارات في الجذر كما هي (school غير موجود في مستند الدخول).
+// أي مدرسة أخرى: نفس المسارات تحت schools/{كود المدرسة}/...، ومستند schools/{الكود} فيه اسمها واشتراكها.
 service cloud.firestore {
   match /databases/{db}/documents {
     function signedIn() { return request.auth != null; }
     function loginPath() { return /databases/$(db)/documents/logins/$(request.auth.uid); }
-    function active() { return signedIn() && exists(loginPath()) && get(loginPath()).data.active == true; }
-    function role() { return get(loginPath()).data.role; }
-    function isAdmin() { return active() && role() == 'admin'; }
-    function isStaff() { return active() && role() in ['admin', 'staff']; }
+    function hasLogin() { return signedIn() && exists(loginPath()); }
+    function login() { return get(loginPath()).data; }
+    // مدرسة المستخدم: '' = المدرسة الأساسية
+    function schoolOf() { return login().get('school', ''); }
+    function activeIn(sid) { return hasLogin() && login().active == true && schoolOf() == sid; }
+    function role() { return login().role; }
+    function isAdminIn(sid) { return activeIn(sid) && role() == 'admin'; }
+    function isStaffIn(sid) { return activeIn(sid) && role() in ['admin', 'staff']; }
     function isFinance(sheet) { return sheet in ['FeePlans', 'FeePayments', 'Expenses']; }
-    // إنشاء حساب المدير الأول: مسموح مرة واحدة فقط قبل تهيئة قاعدة البيانات
+    // إنشاء حساب المدير الأول للمدرسة الأساسية: مسموح مرة واحدة فقط قبل تهيئة قاعدة البيانات
     function setupBatch() {
       return signedIn()
         && !exists(/databases/$(db)/documents/meta/state)
         && getAfter(/databases/$(db)/documents/meta/state).data.setupBy == request.auth.uid;
     }
     // صلاحيات مخصصة لكل صفحة: مستند الدخول فيه w = الجداول المسموح الكتابة فيها (AttendanceT = حضور المعلمين) و rf = قراءة المالية
-    function login() { return get(loginPath()).data; }
     function custom() { return 'w' in login(); }
     // حضور المعلمين: مجموعة الشهر _T وأجزاؤها لو اتقسمت (_T~1, _T~2 ...)
     function isTeacherAtt(sheet, bucket) { return sheet == 'Attendance' && bucket.matches('.*_T(~[0-9]+)?$'); }
@@ -25,45 +30,131 @@ service cloud.firestore {
       return (isTeacherAtt(sheet, bucket) && 'AttendanceT' in login().w)
         || (!isTeacherAtt(sheet, bucket) && sheet in login().w);
     }
-    function canWrite(sheet, bucket) {
-      return isAdmin()
-        || (active() && role() != 'admin' && custom() && customWrite(sheet, bucket))
-        || (active() && !custom() && role() == 'staff' && sheet in ['Students', 'Attendance', 'Exams', 'FeePayments', 'Expenses', 'Substitutes', 'Warnings', 'Duties', 'Control'])
+    function canWriteIn(sid, sheet, bucket) {
+      return isAdminIn(sid)
+        || (activeIn(sid) && role() != 'admin' && custom() && customWrite(sheet, bucket))
+        || (activeIn(sid) && !custom() && role() == 'staff' && sheet in ['Students', 'Attendance', 'Exams', 'FeePayments', 'Expenses', 'Substitutes', 'Warnings', 'Duties', 'Control'])
         // المعلم: الحضور (بدون حضور المعلمين) والدرجات فقط
-        || (active() && !custom() && role() == 'teacher' && ((sheet == 'Attendance' && !isTeacherAtt(sheet, bucket)) || sheet == 'Exams'));
+        || (activeIn(sid) && !custom() && role() == 'teacher' && ((sheet == 'Attendance' && !isTeacherAtt(sheet, bucket)) || sheet == 'Exams'));
     }
-    function canReadFinance() {
-      return isAdmin() || (active() && custom() && login().rf == true) || (active() && !custom() && isStaff());
+    function canReadFinanceIn(sid) {
+      return isAdminIn(sid) || (activeIn(sid) && custom() && login().rf == true) || (activeIn(sid) && !custom() && isStaffIn(sid));
     }
 
+    // ================= المنصة =================
+    function schoolPath(sid) { return /databases/$(db)/documents/schools/$(sid); }
+    function reg(sid) { return get(schoolPath(sid)).data; }
+    // مالك المنصة: مدير في المدرسة الأساسية واسمه في owners
+    function isOwner() { return isAdminIn('') && exists(/databases/$(db)/documents/owners/$(login().username)); }
+    // الاشتراك: المدرسة الموقوفة لا تُقرأ ولا تُكتب، والمنتهي اشتراكها للعرض فقط. الأساسية بلا اشتراك.
+    function subRead(sid) { return sid == '' || (exists(schoolPath(sid)) && reg(sid).status != 'suspended'); }
+    function subWrite(sid) { return sid == '' || (exists(schoolPath(sid)) && reg(sid).status == 'active' && request.time < reg(sid).expiresAt); }
+    function validSchool() {
+      let d = request.resource.data;
+      return d.name is string && d.name.size() > 0 && d.name.size() <= 150
+        && d.status in ['active', 'suspended']
+        && d.expiresAt is timestamp;
+    }
+    // المالك ينشئ مدرسة جديدة (سجلها + حساب مديرها + إعداداتها) في دفعة واحدة قبل تهيئتها
+    function ownerSetup(sid) {
+      return isOwner()
+        && !exists(/databases/$(db)/documents/schools/$(sid)/meta/state)
+        && getAfter(/databases/$(db)/documents/schools/$(sid)/meta/state).data.setupBy == request.auth.uid;
+    }
+    // أول مدير في المدرسة الأساسية يفعّل لوحة المنصة يصبح مالكها (مرة واحدة)
+    function claimPlatform() {
+      return isAdminIn('')
+        && !exists(/databases/$(db)/documents/platform/state)
+        && getAfter(/databases/$(db)/documents/platform/state).data.owner == login().username;
+    }
+
+    // ================= المدرسة الأساسية (المسارات في الجذر) =================
     // حالة قاعدة البيانات: عداد الكتابات وأرقام الإصدارات (يقرأها الجميع لمعرفة هل تمت التهيئة)
     match /meta/state {
       allow get: if true;
       allow create: if signedIn() && request.resource.data.setupBy == request.auth.uid && request.resource.data.counter == 1;
-      allow update: if active()
+      allow update: if activeIn('')
         && request.resource.data.counter == resource.data.counter + 1
         && request.resource.data.setupBy == resource.data.setupBy;
     }
     // اسم المستخدم ← البريد الداخلي لتسجيل الدخول
     match /names/{username} {
       allow get: if true;
-      allow write: if isAdmin() || setupBatch();
-    }
-    match /logins/{uid} {
-      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow write: if isAdmin() || (setupBatch() && uid == request.auth.uid);
+      allow write: if isAdminIn('') || setupBatch();
     }
     match /users/{username} {
-      allow read: if isAdmin();
-      allow write: if isAdmin() || setupBatch();
+      allow read: if isAdminIn('');
+      allow write: if isAdminIn('') || setupBatch();
     }
     // منع تكرار العمليات المرسلة من طابور الجهاز
     match /requests/{id} {
-      allow get, create: if active() && id.matches(request.auth.uid + '_.+');
+      allow get, create: if activeIn('') && id.matches(request.auth.uid + '_.+');
     }
     match /data/{sheet}/buckets/{bucket} {
-      allow read: if active() && (!isFinance(sheet) || canReadFinance());
-      allow write: if canWrite(sheet, bucket) || (sheet == 'Settings' && setupBatch());
+      allow read: if activeIn('') && (!isFinance(sheet) || canReadFinanceIn(''));
+      allow write: if canWriteIn('', sheet, bucket) || (sheet == 'Settings' && setupBatch());
+    }
+
+    // ================= حسابات الدخول (كل المدارس) =================
+    // صاحب الحساب، أو مدير نفس المدرسة، أو مالك المنصة لحسابات المدارس الأخرى. لا أحد ينقل حساباً لمدرسة أخرى.
+    match /logins/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid
+        || (resource == null && hasLogin() && login().active == true && role() == 'admin')
+        || (resource != null && isAdminIn(resource.data.get('school', '')))
+        || (resource != null && resource.data.get('school', '') != '' && isOwner()));
+      allow create: if isAdminIn(request.resource.data.get('school', ''))
+        || (setupBatch() && uid == request.auth.uid && request.resource.data.get('school', '') == '')
+        || (request.resource.data.get('school', '') != '' && isOwner());
+      allow update: if request.resource.data.get('school', '') == resource.data.get('school', '')
+        && (isAdminIn(resource.data.get('school', '')) || (resource.data.get('school', '') != '' && isOwner()));
+      allow delete: if (resource == null && hasLogin() && login().active == true && role() == 'admin')
+        || (resource != null && isAdminIn(resource.data.get('school', '')))
+        || (resource != null && resource.data.get('school', '') != '' && isOwner());
+    }
+
+    // ================= مالك المنصة =================
+    match /owners/{username} {
+      allow get: if (hasLogin() && schoolOf() == '' && login().username == username) || isOwner();
+      allow list: if isOwner();
+      allow create: if (claimPlatform() && username == login().username) || isOwner();
+      allow delete: if isOwner() && username != login().username;
+    }
+    match /platform/state {
+      allow get: if hasLogin() && schoolOf() == '';
+      allow create: if claimPlatform() && request.resource.data.owner == login().username
+        && existsAfter(/databases/$(db)/documents/owners/$(login().username));
+    }
+
+    // ================= باقي المدارس =================
+    match /schools/{sid} {
+      // اسم المدرسة واشتراكها: يقرؤه أعضاؤها، ويديره المالك وحده (الحذف من Firebase Console فقط)
+      allow get: if activeIn(sid) || isOwner();
+      allow list: if isOwner();
+      allow create: if isOwner() && sid.matches('^[a-z0-9][a-z0-9-]{2,29}$') && validSchool();
+      allow update: if isOwner() && validSchool();
+      match /meta/state {
+        allow get: if true;
+        allow create: if isOwner() && request.resource.data.setupBy == request.auth.uid && request.resource.data.counter == 1;
+        allow update: if request.resource.data.counter == resource.data.counter + 1
+          && request.resource.data.setupBy == resource.data.setupBy
+          && ((activeIn(sid) && subWrite(sid)) || isOwner());
+      }
+      match /names/{username} {
+        allow get: if true;
+        allow write: if (isAdminIn(sid) && subWrite(sid)) || isOwner();
+      }
+      match /users/{username} {
+        allow read: if (isAdminIn(sid) && subRead(sid)) || isOwner();
+        allow write: if (isAdminIn(sid) && subWrite(sid)) || isOwner();
+      }
+      match /requests/{id} {
+        allow get, create: if activeIn(sid) && subWrite(sid) && id.matches(request.auth.uid + '_.+');
+      }
+      // بيانات المدرسة: أعضاؤها فقط (المالك لا يقرؤها)
+      match /data/{sheet}/buckets/{bucket} {
+        allow read: if activeIn(sid) && subRead(sid) && (!isFinance(sheet) || canReadFinanceIn(sid));
+        allow write: if (canWriteIn(sid, sheet, bucket) && subWrite(sid)) || (sheet == 'Settings' && ownerSetup(sid));
+      }
     }
   }
 }

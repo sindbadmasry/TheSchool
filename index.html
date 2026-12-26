@@ -20,6 +20,7 @@
 <script src="engine.js"></script>
 <script src="firebase-config.js"></script>
 <script src="tools.js"></script>
+<script src="saas.js"></script>
 <script src="control.js"></script>
 <script src="printxlsx.js"></script>
 <script src="ux.js"></script>
@@ -73,6 +74,12 @@
           <i class="fa-solid fa-triangle-exclamation mt-0.5"></i><span>لم يتم ضبط الاتصال بقاعدة البيانات بعد. اضغط على "إعدادات الاتصال" بالأسفل.</span>
         </div>
         <div class="space-y-3">
+          <!-- كود المدرسة (أكثر من مدرسة على نفس البرنامج): فارغ = المدرسة الأساسية -->
+          <div x-show="codeOpen" class="relative" data-school-code>
+            <i class="fa-solid fa-school absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"></i>
+            <input type="text" x-model="loginForm.school" placeholder="كود المدرسة" class="inp login-inp" dir="ltr" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="organization" maxlength="30">
+            <p x-show="!schoolCodeOk" class="text-xs font-bold text-rose-600 mt-1">الكود: حروف إنجليزية وأرقام وشرطة (-) فقط</p>
+          </div>
           <div class="relative">
             <i class="fa-regular fa-user absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"></i>
             <input type="text" x-model="loginForm.username" placeholder="اسم المستخدم" class="inp login-inp" autocomplete="username">
@@ -82,7 +89,9 @@
             <input type="password" x-model="loginForm.password" @keyup.enter="login()" placeholder="كلمة المرور" class="inp login-inp" autocomplete="current-password">
           </div>
           <button @click="login()" class="btn btn-p w-full !min-h-[3.25rem] !text-base !rounded-2xl">دخول</button>
-          <button @click="openApiModal()" class="btn btn-o w-full !rounded-2xl text-slate-600"><i class="fa-solid fa-link"></i> إعدادات الاتصال</button>
+          <button x-show="!codeOpen" @click="openCode()" class="w-full py-1.5 text-xs font-bold text-slate-500 hover:text-indigo-600" data-code-toggle><i class="fa-solid fa-school ml-1"></i> الدخول لمدرسة أخرى بكود المدرسة</button>
+          <!-- قاعدة البيانات مدمجة في التطبيق: لا داعي لإعدادات الاتصال هنا (تفتح بالرابط ?connect عند الحاجة) -->
+          <button x-show="!hasDefaultFb || !usingDefaultFb" @click="openApiModal()" class="btn btn-o w-full !rounded-2xl text-slate-600"><i class="fa-solid fa-link"></i> إعدادات الاتصال</button>
         </div>
       </div>
     </div>
@@ -176,6 +185,10 @@
   </header>
 
   <main class="p-4 lg:p-8 space-y-5 lg:max-w-7xl lg:mx-auto">
+    <!-- اشتراك المدرسة: قارب على الانتهاء أو انتهى (للعرض فقط) -->
+    <div x-show="subBanner" x-cloak class="card p-3.5 flex items-start gap-2.5 text-[13px] font-bold leading-relaxed border" :class="subBanner && subBanner.tone === 'rose' ? '!bg-rose-50 text-rose-800 !border-rose-200' : '!bg-amber-50 text-amber-800 !border-amber-200'" data-sub-banner>
+      <i class="fa-solid mt-1" :class="subBanner && subBanner.icon"></i><span x-text="subBanner && subBanner.text"></span>
+    </div>
     <!-- أثناء معالج الإعداد في شاشة أخرى: التقدم والرجوع إليه -->
     <div x-show="wiz.open && currentTab !== 'home' && wizShow" x-cloak class="card p-2 pr-3 flex items-center gap-3 border-2 border-indigo-100" data-wiz-back>
       <i class="fa-solid fa-rocket text-indigo-500"></i>
@@ -1482,8 +1495,8 @@
             <button x-show="(ctlGridOn ? ctlGridRows : ctlEntryRows).length > ctl.limit" @click="ctl.limit += 200" class="w-full btn btn-s">عرض المزيد</button>
             <div class="sticky bottom-20 lg:bottom-4 z-10 space-y-1.5">
               <div x-show="ctlAuto && ctlSaveText" class="flex justify-center"><span class="px-3 py-1 rounded-full text-xs font-black shadow" data-ctl-save-st :data-st="ctlSaveSt"
-                :class="{ saved: 'bg-emerald-600 text-white', saving: 'bg-indigo-600 text-white', wait: 'bg-slate-700 text-white', bad: 'bg-amber-600 text-white', offline: 'bg-rose-600 text-white', error: 'bg-rose-600 text-white' }[ctlSaveSt] || ''">
-                <i class="fa-solid ml-1" :class="ctlSaveSt === 'saving' ? 'fa-spinner fa-spin' : ctlSaveSt === 'saved' ? 'fa-cloud' : ctlSaveSt === 'wait' ? 'fa-pen' : 'fa-triangle-exclamation'"></i><span x-text="ctlSaveText"></span></span></div>
+                :class="{ saved: 'bg-emerald-600 text-white', local: 'bg-teal-600 text-white', saving: 'bg-indigo-600 text-white', wait: 'bg-slate-700 text-white', bad: 'bg-amber-600 text-white', offline: 'bg-rose-600 text-white', error: 'bg-rose-600 text-white' }[ctlSaveSt] || ''">
+                <i class="fa-solid ml-1" :class="ctlSaveSt === 'saving' ? 'fa-spinner fa-spin' : ctlSaveSt === 'saved' ? 'fa-cloud' : ctlSaveSt === 'local' ? 'fa-mobile-screen' : ctlSaveSt === 'wait' ? 'fa-pen' : 'fa-triangle-exclamation'"></i><span x-text="ctlSaveText"></span></span></div>
               <button @click="ctlEntrySave()" :disabled="!!ctlCfg.locked || !ctlChanges.n" class="w-full btn btn-p shadow-lg disabled:opacity-50" id="ctlEntrySave">
                 <i class="fa-solid fa-floppy-disk ml-1"></i> <span x-text="ctlChanges.n ? 'حفظ ' + ctlChanges.n + ' درجة' + (ctlChanges.bad ? ' (' + ctlChanges.bad + ' خطأ)' : '') : (ctlChanges.bad ? ctlChanges.bad + ' درجة غير صحيحة' : 'لا توجد تعديلات')"></span>
               </button>
@@ -2167,6 +2180,71 @@
           <span class="flex-1 min-w-0"><span class="block font-black text-sm">معالج إعداد المدرسة</span><span class="block text-xs font-bold text-slate-400 truncate" x-text="isAdmin ? 'بيانات المدرسة ← الفصول ← المواد والمعلمين ← الخطة ← التوليد • ' + wizDone + ' من ' + wizSteps.length : ''"></span></span>
           <i class="fa-solid fa-chevron-left text-slate-300"></i>
         </button>
+        <!-- المدارس المشتركة (لوحة مالك المنصة): إضافة المدارس واشتراكاتها -->
+        <div x-show="platTile" x-cloak class="card p-0 overflow-hidden" data-sec="platform">
+          <button @click="togglePlatSec()" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="platform"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-violet-50 text-violet-600"><i class="fa-solid fa-building-columns"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">المدارس المشتركة</span><span class="block text-xs font-bold text-slate-400 truncate" x-text="plat.owner ? (plat.schools.length ? plat.schools.length + ' مدرسة — إضافة مدرسة وتمديد الاشتراكات وإيقافها' : 'إضافة مدرسة جديدة بكود خاص وتحديد اشتراكها') : plat.rulesOutdated ? 'تحتاج نشر قواعد الأمان الجديدة أولاً' : 'تفعيل لوحة المنصة'"></span></span><i class="fa-solid fa-chevron-down text-slate-300 transition-transform" :class="setSec === 'platform' ? 'rotate-180' : ''"></i></button>
+          <div x-show="setSec === 'platform'" class="px-4 pb-4 space-y-3" data-platform>
+            <!-- قواعد الأمان القديمة -->
+            <div x-show="plat.rulesOutdated" class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-2" data-plat-rules>
+              <p class="font-black text-sm text-amber-800"><i class="fa-solid fa-shield-halved ml-1"></i> لتفعيل المدارس المشتركة: انشر قواعد الأمان الجديدة</p>
+              <p class="text-xs font-bold text-amber-800/90 leading-relaxed">من Firebase Console ← Firestore Database ← Rules: الصق محتوى ملف <span dir="ltr">firestore.rules</span> الجديد ثم Publish (الخطوات في README: «نشر قواعد الأمان»). مدرستك تعمل عادي قبلها وبعدها.</p>
+              <button @click="loadPlatformInfo()" class="btn btn-o text-xs"><i class="fa-solid fa-rotate ml-1"></i> نشرتها — تحقق الآن</button>
+            </div>
+            <!-- التفعيل لأول مرة -->
+            <div x-show="plat.claimable" class="space-y-3" data-plat-claim-box>
+              <ul class="text-xs font-bold text-slate-600 space-y-1.5 leading-relaxed list-disc pr-4">
+                <li>تضيف أي مدرسة بكود خاص بها، واسم مستخدم وكلمة مرور لمديرها؛ وهي تكمل بياناتها (العنوان، المدير، العام الدراسي…) من إعداداتها.</li>
+                <li>بيانات كل مدرسة منفصلة تماماً: لا تراها مدرسة أخرى، ولا أنت أيضاً.</li>
+                <li>تحدد تاريخ انتهاء الاشتراك: بعده تصبح المدرسة للعرض فقط حتى تجدده، ويمكنك إيقافها تماماً.</li>
+                <li>مدرستك الحالية كما هي بدون أي تغيير.</li>
+              </ul>
+              <button @click="claimPlatform()" class="btn btn-p w-full" data-plat-claim><i class="fa-solid fa-crown ml-1"></i> تفعيل — أنا مالك المنصة</button>
+            </div>
+            <!-- اللوحة -->
+            <template x-if="plat.owner">
+              <div class="space-y-3" data-plat-panel>
+                <div class="grid grid-cols-5 gap-1.5">
+                  <template x-for="f in [['', 'الكل', 'all'], ['active', 'نشط', 'active'], ['soon', 'قريباً', 'soon'], ['expired', 'منتهي', 'expired'], ['suspended', 'موقوف', 'suspended']]" :key="f[0]">
+                    <button @click="plat.filter = f[0]" class="rounded-xl py-2 px-1 text-center border" :class="plat.filter === f[0] ? 'bg-indigo-50 border-indigo-300 text-indigo-700' : 'bg-white border-slate-200 text-slate-600'">
+                      <span class="block text-lg font-black tabular-nums leading-none" x-text="platStats[f[2]]"></span><span class="block text-[11px] font-bold mt-1" x-text="f[1]"></span>
+                    </button>
+                  </template>
+                </div>
+                <div class="flex gap-2">
+                  <input type="text" x-model="plat.q" placeholder="بحث بالاسم أو الكود أو الهاتف" class="inp inp-sm flex-1 min-w-0">
+                  <button @click="openNewSchool()" class="btn btn-p text-xs shrink-0" data-plat-new><i class="fa-solid fa-plus ml-1"></i> مدرسة جديدة</button>
+                  <button @click="loadSchools()" class="btn btn-o text-xs shrink-0" title="تحديث"><i class="fa-solid fa-rotate" :class="plat.busy ? 'animate-spin' : ''"></i></button>
+                </div>
+                <div x-show="!plat.schools.length && !plat.busy" class="empty sm" data-empty="schools"><i class="fa-solid fa-building-columns"></i><p class="t">لا توجد مدارس مشتركة بعد</p><p class="h">أضف أول مدرسة: اسمها وكودها وحساب مديرها وتاريخ انتهاء الاشتراك.</p></div>
+                <div x-show="plat.schools.length && !platList.length" class="empty sm"><i class="fa-solid fa-magnifying-glass"></i><p class="t">لا توجد مدرسة مطابقة</p></div>
+                <div class="grid xl:grid-cols-2 gap-2.5">
+                  <template x-for="sc in platList" :key="sc.code">
+                    <div class="rounded-2xl border border-slate-200 p-3.5 space-y-2.5" :data-school="sc.code">
+                      <div class="flex items-start gap-2">
+                        <div class="flex-1 min-w-0">
+                          <p class="font-black text-sm truncate" x-text="sc.name"></p>
+                          <p class="text-xs font-bold text-slate-500 truncate">الكود: <span dir="ltr" class="font-mono" x-text="sc.code"></span> • المدير: <span dir="ltr" x-text="sc.admin"></span></p>
+                        </div>
+                        <span class="chip shrink-0 text-[11px]" :class="SCHOOL_STATES[schoolState(sc)][1]" x-text="SCHOOL_STATES[schoolState(sc)][0]" data-school-state></span>
+                      </div>
+                      <div class="grid grid-cols-2 gap-2 text-xs font-bold text-slate-600">
+                        <p><i class="fa-regular fa-calendar ml-1 text-slate-400"></i>ينتهي <span x-text="fmtDay(sc.expiresAt)"></span> <span class="text-slate-400" x-text="daysText(sc)"></span></p>
+                        <p><i class="fa-solid fa-clock-rotate-left ml-1 text-slate-400"></i>آخر نشاط: <span x-text="agoText(sc.lastAt)"></span></p>
+                        <p x-show="sc.phone" class="col-span-2"><i class="fa-solid fa-phone ml-1 text-slate-400"></i><span dir="ltr" x-text="sc.phone"></span><span x-show="sc.notes" class="text-slate-400" x-text="' — ' + sc.notes"></span></p>
+                      </div>
+                      <div class="flex flex-wrap gap-1.5">
+                        <button @click="openSchoolEdit(sc)" class="btn btn-s text-xs" data-school-edit><i class="fa-solid fa-calendar-plus ml-1"></i> تمديد / تعديل</button>
+                        <button @click="toggleSchool(sc)" class="btn text-xs" :class="sc.status === 'suspended' ? 'btn-s !text-emerald-700' : 'btn-o !text-rose-600'" data-school-toggle><i class="fa-solid ml-1" :class="sc.status === 'suspended' ? 'fa-play' : 'fa-pause'"></i><span x-text="sc.status === 'suspended' ? 'تفعيل' : 'إيقاف'"></span></button>
+                        <button @click="openSchoolPw(sc)" class="btn btn-o text-xs" data-school-pw><i class="fa-solid fa-key ml-1"></i> كلمة مرور</button>
+                        <button x-show="schoolLink(sc.code)" @click="copyText(schoolLink(sc.code), 'تم نسخ رابط دخول المدرسة')" class="btn btn-o text-xs"><i class="fa-solid fa-link ml-1"></i> رابط الدخول</button>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
         <div x-show="isAdmin" class="card p-0 overflow-hidden" data-sec="school">
           <button @click="setSec = setSec === 'school' ? '' : 'school'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="school"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-indigo-50 text-indigo-600"><i class="fa-solid fa-school"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">بيانات المدرسة</span><span class="block text-[11px] font-bold text-slate-400 truncate">الاسم والمرحلة وأيام الدراسة والحصص والترمات</span></span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'school' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
           <div x-show="setSec === 'school'" class="px-4 pb-4 space-y-3">
@@ -2251,7 +2329,7 @@
         <div x-show="isAdmin" class="card p-0 overflow-hidden" data-sec="size">
           <button @click="setSec = setSec === 'size' ? '' : 'size'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="size"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center" :class="sizeWarn ? 'bg-rose-50 text-rose-600' : 'bg-indigo-50 text-indigo-600'"><i class="fa-solid fa-database"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">حجم البيانات</span><span class="block text-[11px] font-bold text-slate-400 truncate" x-text="dbSize ? 'الإجمالي ' + kb(dbSize.total) + ' — أكبر مستند ' + (dbSize.biggest ? kb(dbSize.biggest.bytes) : '0') : 'حجم كل مستند والتقسيم التلقائي'"></span></span><span x-show="sizeWarn" class="chip bg-rose-100 text-rose-700">تحذير</span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'size' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
           <div x-show="setSec === 'size'" class="px-4 pb-4 space-y-3">
-            <p class="text-xs font-bold text-slate-500">حد Firebase للمستند الواحد 1 ميجا. أي مستند يكبر عن <span x-text="dbSize ? kb(dbSize.partLimit) : '700 ك.ب'"></span> يتقسم تلقائياً لأجزاء عند الحفظ، فلا تتوقف الكتابة. التحذير يظهر لو سجل واحد كبر جداً (لا يمكن تقسيمه) أو المساحة المجانية قربت تخلص. الأحجام تقريبية من البيانات على الجهاز.</p>
+            <p class="text-xs font-bold text-slate-500">حد قاعدة البيانات للمستند الواحد 1 ميجا. أي مستند يكبر عن <span x-text="dbSize ? kb(dbSize.partLimit) : '700 ك.ب'"></span> يتقسم تلقائياً لأجزاء عند الحفظ، فلا تتوقف الكتابة. التحذير يظهر لو سجل واحد كبر جداً (لا يمكن تقسيمه) أو المساحة المجانية قربت تخلص. الأحجام تقريبية من البيانات على الجهاز.</p>
             <template x-if="dbSize">
               <div class="space-y-3">
                 <div class="grid grid-cols-3 gap-2 text-center">
@@ -2302,11 +2380,15 @@
           </div>
         </div>
         <div class="card p-0 overflow-hidden" data-sec="sync">
-          <button @click="setSec = setSec === 'sync' ? '' : 'sync'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="sync"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-indigo-50 text-indigo-600"><i class="fa-solid fa-cloud"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">الاتصال بالخادم</span><span class="block text-[11px] font-bold text-slate-400 truncate">إعدادات الاتصال وطريقة جلب التحديثات</span></span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'sync' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
+          <button @click="setSec = setSec === 'sync' ? '' : 'sync'" class="w-full flex items-center gap-3 p-4 text-right" data-sec-head="sync"><span class="w-9 h-9 shrink-0 rounded-xl flex items-center justify-center bg-indigo-50 text-indigo-600"><i class="fa-solid fa-cloud"></i></span><span class="flex-1 min-w-0"><span class="block font-black text-sm">الاتصال بالخادم</span><span class="block text-[11px] font-bold text-slate-400 truncate" x-text="showConnSettings ? 'إعدادات الاتصال وطريقة جلب التحديثات' : 'طريقة جلب التحديثات من الأجهزة الأخرى'"></span></span><i class="fa-solid text-xs text-slate-400" :class="setSec === 'sync' ? 'fa-chevron-up' : 'fa-chevron-down'"></i></button>
           <div x-show="setSec === 'sync'" class="px-4 pb-4 space-y-2">
-            <p class="text-xs text-slate-500 font-bold flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full shrink-0" :class="connected ? 'bg-emerald-500' : 'bg-amber-500'"></span><span x-text="connLabel" data-conn-label></span></p>
-            <button @click="openApiModal()" class="w-full btn btn-s"><i class="fa-solid fa-link ml-1"></i> إعدادات الاتصال</button>
-            <p class="text-xs text-slate-500 font-bold pt-2 border-t">جلب التحديثات من الأجهزة الأخرى</p>
+            <template x-if="showConnSettings">
+              <div class="space-y-2 pb-2 border-b">
+                <p class="text-xs text-slate-500 font-bold flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full shrink-0" :class="connected ? 'bg-emerald-500' : 'bg-amber-500'"></span><span x-text="connLabel" data-conn-label></span></p>
+                <button @click="openApiModal()" class="w-full btn btn-s"><i class="fa-solid fa-link ml-1"></i> إعدادات الاتصال</button>
+              </div>
+            </template>
+            <p class="text-xs text-slate-500 font-bold">جلب التحديثات من الأجهزة الأخرى</p>
             <div class="grid grid-cols-3 gap-1">
               <template x-for="o in SYNC_MODES" :key="o.v">
                 <button @click="setSyncMode(o.v)" class="py-2 rounded-xl text-xs font-black" :class="syncMode === o.v ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'" x-text="o.name"></button>
@@ -3284,6 +3366,120 @@
       </div>
       <button @click="saveTeacher()" class="w-full py-4 bg-indigo-600 text-white rounded-2xl font-black modal-act">حفظ</button>
     </div>
+  </div>
+</div>
+
+<!-- ===================== مدرسة جديدة (مالك المنصة) ===================== -->
+<div x-show="platNew.show" x-cloak class="fixed inset-0 z-[2450] modal-ov flex items-center justify-center p-4" data-plat-new-modal>
+  <div class="modal-box bg-white w-full max-w-md rounded-[1.75rem] p-6 space-y-3 max-h-[92vh] overflow-y-auto">
+    <h3 class="font-black text-xl">مدرسة جديدة</h3>
+    <template x-if="!platNew.created">
+      <div class="space-y-3">
+        <p class="text-xs font-bold text-slate-500 leading-relaxed">الأساسيات فقط؛ باقي بيانات المدرسة (العنوان، المدير، العام الدراسي، الفصول…) يكملها مديرها من الإعدادات ومعالج الإعداد.</p>
+        <div><label class="lbl">اسم المدرسة</label><input type="text" x-model="platNew.name" placeholder="مثال: مدرسة النور الابتدائية" class="inp inp-sm" maxlength="150" data-f="name"></div>
+        <div>
+          <label class="lbl">كود المدرسة (للدخول وفي الرابط)</label>
+          <input type="text" x-model="platNew.code" placeholder="alnoor" class="inp inp-sm font-mono" dir="ltr" autocapitalize="none" spellcheck="false" maxlength="30" data-f="code">
+          <p class="text-[11px] font-bold mt-1" :class="newCodeOk ? 'text-slate-400' : 'text-rose-600'">حروف إنجليزية صغيرة وأرقام وشرطة (-)، من 3 إلى 30 حرفاً.</p>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="lbl">اسم مستخدم المدير</label><input type="text" x-model="platNew.adminUser" class="inp inp-sm" dir="ltr" autocapitalize="none" data-f="adminUser"></div>
+          <div><label class="lbl">كلمة المرور</label><div class="flex gap-1"><input type="text" x-model="platNew.adminPassword" class="inp inp-sm font-mono min-w-0" dir="ltr" data-f="adminPassword"><button @click="platNew.adminPassword = genPassword()" class="btn btn-o text-xs shrink-0" title="كلمة مرور جديدة"><i class="fa-solid fa-dice"></i></button></div></div>
+        </div>
+        <div>
+          <label class="lbl">ينتهي الاشتراك في</label>
+          <input type="date" x-model="platNew.expiresAt" class="inp inp-sm" data-f="expiresAt">
+          <div class="flex flex-wrap gap-1.5 mt-1.5">
+            <template x-for="m in [[1, 'شهر'], [3, '3 شهور'], [6, '6 شهور'], [12, 'سنة']]" :key="m[0]"><button @click="platNew.expiresAt = addMonths(m[0])" class="chip bg-slate-100 text-slate-700 text-xs" x-text="m[1]"></button></template>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="lbl">هاتف للتواصل (اختياري)</label><input type="tel" x-model="platNew.phone" class="inp inp-sm" dir="ltr"></div>
+          <div><label class="lbl">ملاحظات (اختياري)</label><input type="text" x-model="platNew.notes" class="inp inp-sm" maxlength="200"></div>
+        </div>
+        <div class="flex gap-2 pt-1">
+          <button @click="platNew.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button>
+          <button @click="createSchool()" :disabled="plat.busy" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm disabled:opacity-60" data-plat-create><i class="fa-solid ml-1" :class="plat.busy ? 'fa-spinner animate-spin' : 'fa-plus'"></i> إنشاء المدرسة</button>
+        </div>
+      </div>
+    </template>
+    <template x-if="platNew.created">
+      <div class="space-y-3" data-plat-created>
+        <p class="p-3 rounded-2xl bg-emerald-50 text-emerald-800 text-sm font-black"><i class="fa-solid fa-circle-check ml-1"></i> تم إنشاء «<span x-text="platNew.created.name"></span>». أرسل لمديرها بيانات الدخول:</p>
+        <div class="p-3 rounded-2xl bg-slate-50 border text-xs font-bold whitespace-pre-line break-words leading-relaxed select-all" x-text="credsText(platNew.created)" data-creds></div>
+        <div class="flex gap-2">
+          <button @click="copyText(credsText(platNew.created), 'تم نسخ بيانات الدخول')" class="flex-1 btn btn-s text-sm"><i class="fa-regular fa-copy ml-1"></i> نسخ</button>
+          <a x-show="platNew.created.phone" :href="waLink(platNew.created.phone, credsText(platNew.created))" target="_blank" rel="noopener" class="flex-1 btn btn-s !text-emerald-700 text-sm"><i class="fa-brands fa-whatsapp ml-1"></i> واتساب</a>
+        </div>
+        <button @click="platNew.show = false" class="w-full py-3 bg-slate-100 rounded-2xl font-black text-sm">تم</button>
+      </div>
+    </template>
+  </div>
+</div>
+
+<!-- ===================== تعديل مدرسة وتمديد اشتراكها ===================== -->
+<div x-show="platEdit.show" x-cloak class="fixed inset-0 z-[2450] modal-ov flex items-center justify-center p-4" data-plat-edit-modal>
+  <div class="modal-box bg-white w-full max-w-md rounded-[1.75rem] p-6 space-y-3 max-h-[92vh] overflow-y-auto">
+    <template x-if="platEdit.s">
+      <div class="space-y-3">
+        <h3 class="font-black text-xl">تمديد / تعديل</h3>
+        <p class="text-xs font-bold text-slate-500">الكود: <span dir="ltr" class="font-mono" x-text="platEdit.s.code"></span> • الانتهاء الحالي: <span x-text="fmtDay(platEdit.s.expiresAt)"></span></p>
+        <div>
+          <label class="lbl">ينتهي الاشتراك في</label>
+          <input type="date" x-model="platEdit.expiresAt" class="inp inp-sm" data-f="editExpires">
+          <div class="flex flex-wrap gap-1.5 mt-1.5">
+            <template x-for="m in [[1, '+ شهر'], [3, '+ 3 شهور'], [6, '+ 6 شهور'], [12, '+ سنة']]" :key="m[0]"><button @click="extendBy(m[0])" class="chip bg-slate-100 text-slate-700 text-xs" x-text="m[1]" :data-extend="m[0]"></button></template>
+          </div>
+          <p class="text-[11px] font-bold text-slate-400 mt-1">التمديد يُحسب من تاريخ الانتهاء الحالي (أو من اليوم لو انتهى).</p>
+        </div>
+        <div><label class="lbl">اسم المدرسة</label><input type="text" x-model="platEdit.name" class="inp inp-sm" maxlength="150"></div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="lbl">هاتف للتواصل</label><input type="tel" x-model="platEdit.phone" class="inp inp-sm" dir="ltr"></div>
+          <div><label class="lbl">ملاحظات</label><input type="text" x-model="platEdit.notes" class="inp inp-sm" maxlength="200"></div>
+        </div>
+        <p x-show="platEdit.s.status === 'suspended'" class="text-xs font-bold text-amber-800 bg-amber-50 rounded-xl p-2"><i class="fa-solid fa-pause ml-1"></i> المدرسة موقوفة: فعّلها من زر «تفعيل» في بطاقتها.</p>
+        <div class="flex gap-2 pt-1">
+          <button @click="platEdit.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button>
+          <button @click="saveSchoolEdit()" :disabled="plat.busy" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm disabled:opacity-60" data-plat-save>حفظ</button>
+        </div>
+      </div>
+    </template>
+  </div>
+</div>
+
+<!-- ===================== كلمة مرور جديدة لحساب في مدرسة ===================== -->
+<div x-show="platPw.show" x-cloak class="fixed inset-0 z-[2450] modal-ov flex items-center justify-center p-4" data-plat-pw-modal>
+  <div class="modal-box bg-white w-full max-w-md rounded-[1.75rem] p-6 space-y-3 max-h-[92vh] overflow-y-auto">
+    <template x-if="platPw.s">
+      <div class="space-y-3">
+        <h3 class="font-black text-xl">كلمة مرور جديدة</h3>
+        <p class="text-xs font-bold text-slate-500" x-text="platPw.s.name + ' — مثلاً لو نسي المدير كلمة المرور. الكلمة القديمة تتوقف فوراً.'"></p>
+        <template x-if="!platPw.done">
+          <div class="space-y-3">
+            <div><label class="lbl">الحساب</label>
+              <select x-model="platPw.username" class="inp inp-sm" dir="ltr">
+                <template x-for="u in platPw.users" :key="u.username"><option :value="u.username" :selected="u.username === platPw.username" x-text="u.username + ' (' + (ROLE_NAMES[u.role] || u.role) + ')'"></option></template>
+              </select>
+            </div>
+            <div><label class="lbl">كلمة المرور الجديدة</label><div class="flex gap-1"><input type="text" x-model="platPw.password" class="inp inp-sm font-mono min-w-0" dir="ltr"><button @click="platPw.password = genPassword()" class="btn btn-o text-xs shrink-0"><i class="fa-solid fa-dice"></i></button></div></div>
+            <div class="flex gap-2 pt-1">
+              <button @click="platPw.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button>
+              <button @click="saveSchoolPw()" :disabled="plat.busy || !platPw.users.length" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm disabled:opacity-60" data-plat-pw-save>تغيير</button>
+            </div>
+          </div>
+        </template>
+        <template x-if="platPw.done">
+          <div class="space-y-3">
+            <div class="p-3 rounded-2xl bg-slate-50 border text-xs font-bold whitespace-pre-line break-words leading-relaxed select-all" x-text="credsText(platPw.done)"></div>
+            <div class="flex gap-2">
+              <button @click="copyText(credsText(platPw.done), 'تم نسخ بيانات الدخول')" class="flex-1 btn btn-s text-sm"><i class="fa-regular fa-copy ml-1"></i> نسخ</button>
+              <a x-show="platPw.done.phone" :href="waLink(platPw.done.phone, credsText(platPw.done))" target="_blank" rel="noopener" class="flex-1 btn btn-s !text-emerald-700 text-sm"><i class="fa-brands fa-whatsapp ml-1"></i> واتساب</a>
+            </div>
+            <button @click="platPw.show = false" class="w-full py-3 bg-slate-100 rounded-2xl font-black text-sm">تم</button>
+          </div>
+        </template>
+      </div>
+    </template>
   </div>
 </div>
 

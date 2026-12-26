@@ -158,7 +158,10 @@ function siteServer(dir) {
     const A = fn => S(page, fn);
 
     await step('الاتصال بقاعدة البيانات + أول دخول ينشئ المدير', async () => {
-      await page.click('button:has-text("إعدادات الاتصال")');
+      // إعدادات الاتصال مخفية (قاعدة البيانات مدمجة): تفتح بالرابط ?connect
+      assert(!(await page.locator('button:has-text("إعدادات الاتصال")').isVisible()), 'connection button visible');
+      await page.goto('app://school/index.html?connect');
+      await page.waitForFunction(() => window.Alpine && document.body._x_dataStack && document.body._x_dataStack[0].apiModal);
       await page.fill('textarea[x-model="apiForm.fbText"]', JSON.stringify(CONFIG));
       await page.click('button:has-text("اختبار")');
       await page.waitForSelector('text=تم الاتصال بنجاح', { timeout: 20000 });
@@ -215,13 +218,14 @@ function siteServer(dir) {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].unmaximize());
       await page.waitForTimeout(700);
     }
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 40, y: 30, width: 1100, height: 700 }));
+    // مقاس يناسب أصغر شاشة (أجهزة GitHub الويندوز شاشتها 1024×768)
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 40, y: 30, width: 900, height: 620 }));
     await page.waitForTimeout(1200);
     await app.close();
     app = await launch(ud);
     page = await ready(app);
     const b = await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; return Object.assign(w.getBounds(), { max: w.isMaximized() }); });
-    assert(!b.max && Math.abs(b.width - 1100) <= 16 && Math.abs(b.height - 700) <= 40, JSON.stringify(b));
+    assert(!b.max && Math.abs(b.width - 900) <= 16 && Math.abs(b.height - 620) <= 40, JSON.stringify(b));
   });
 
   await step('نسخة واحدة فقط: التشغيل الثاني يقفل نفسه ويُظهر الأول', async () => {

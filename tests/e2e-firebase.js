@@ -100,6 +100,7 @@ function del(url) {
   await page.waitForFunction(() => window.Alpine && document.body._x_dataStack);
 
   await step('ضبط إعدادات Firebase', async () => {
+    // لا توجد قاعدة بيانات مدمجة هنا: زر «إعدادات الاتصال» يظهر في شاشة الدخول (مع المدمجة يختفي — خطوة لاحقة)
     await page.click('button:has-text("إعدادات الاتصال")');
     await page.fill('textarea[x-model="apiForm.fbText"]', JSON.stringify(CONFIG));
     await page.click('button:has-text("اختبار")');
@@ -1125,7 +1126,8 @@ function del(url) {
     // اسم قاعدة البيانات وبياناتها لا تظهر في شاشة الدخول ولا في نافذة «إعدادات الاتصال»، و«اختبار» بدون لصق يختبر الاتصال الحالي
     const hidden = () => p2.evaluate(c => !document.body.innerText.includes(c.projectId) && !document.body.innerText.includes(c.apiKey) && [...document.querySelectorAll('textarea, input')].every(x => !String(x.value).includes(c.projectId)), CONFIG);
     assert(await hidden(), 'database name visible on login');
-    await p2.click('button:has-text("إعدادات الاتصال")');
+    assert(!(await p2.locator('button:has-text("إعدادات الاتصال")').isVisible()), 'connection button visible on login (embedded DB)');
+    await p2.goto(base + '?connect');
     await p2.waitForSelector('[data-conn-current]', { state: 'visible' });
     assert(await p2.inputValue('textarea[x-model="apiForm.fbText"]') === '' && await hidden(), 'database config visible in connection modal');
     await p2.click('button:has-text("اختبار")');
@@ -1975,7 +1977,7 @@ function del(url) {
     await page.locator('[data-tt-grid]').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await page.dragAndDrop(src, dst);
     const dd = await D(pr => { const a = document.body._x_dataStack[0]; return { at: (a.cellAt(pr.c, pr.b[0], pr.b[1]) || {}).assignmentId, back: (a.cellAt(pr.c, pr.a[0], pr.a[1]) || {}).assignmentId, dirty: a.ttDirty, drag: a.ttDrag }; }, pr);
-    assert(dd.at === pr.ax && dd.back === pr.by && dd.dirty && !dd.drag, JSON.stringify(dd));
+    assert(dd.at === pr.ax && dd.back === pr.by && dd.dirty && !dd.drag, JSON.stringify({ dd, pr }));
     await shot('n06-tt-drag-drop');
     await D(() => { const a = document.body._x_dataStack[0]; a.loadTT(); a.goTab('home'); });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -2070,8 +2072,9 @@ function del(url) {
     assert(await D(() => document.body._x_dataStack[0].ttView) === 'duty', 'side sub duty');
     await page.click('[data-side-tab="admin"]');
     await page.click('[data-side-sub="admin:teachers"]');
-    const s1 = await D(() => { const a = document.body._x_dataStack[0]; return { tab: a.currentTab, v: a.admView, subs: document.querySelectorAll('[data-side-sub]').length, on: document.querySelector('[data-side-sub].on')?.dataset.sideSub }; });
-    assert(s1.tab === 'admin' && s1.v === 'teachers' && s1.subs === 6 && s1.on === 'admin:teachers', JSON.stringify(s1));
+    const s1 = await D(() => { const a = document.body._x_dataStack[0]; return { tab: a.currentTab, v: a.admView, subs: document.querySelectorAll('[data-side-sub]').length, plat: a.platTile, on: document.querySelector('[data-side-sub].on')?.dataset.sideSub }; });
+    // 6 روابط + «المدارس المشتركة» للمدير الأساسي (مالك المنصة أو قبل التفعيل)
+    assert(s1.tab === 'admin' && s1.v === 'teachers' && s1.subs === (s1.plat ? 7 : 6) && s1.on === 'admin:teachers', JSON.stringify(s1));
     await page.mouse.move(5, 5); await page.waitForTimeout(300);
     await shot('n03-desktop-sidebar');
     await D(() => { const a = document.body._x_dataStack[0]; a.ttView = 'grid'; a.admView = 'classes'; a.goTab('home'); });
@@ -2448,6 +2451,207 @@ function del(url) {
     s = await st();
     assert(!s.dark && s.saved === 'light' && s.bg === 'rgb(243, 245, 249)', 'settings → light ' + JSON.stringify(s));
     await page.setViewportSize({ width: 390, height: 844 });
+  });
+
+  await step('المدارس المشتركة: المالك يضيف مدرسة من الإعدادات، والمدرسة تدخل بكودها ببيانات منفصلة، والاشتراك (انتهاء/تمديد/إيقاف) وكلمة المرور', async () => {
+    const A = (fn, arg) => page.evaluate(fn, arg);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    // متصفح جديد بقاعدة بيانات مدمجة (موجّهة للمحاكي): مثل أي مدرسة تفتح الموقع
+    const newCtx = async () => {
+      const c = await browser.newContext({ viewport: { width: 1280, height: 860 }, serviceWorkers: 'block' });
+      await c.route(/www\.gstatic\.com\/firebasejs\/.*\/firebase-(\w+)-compat\.js/, r => r.fulfill({ contentType: 'text/javascript', body: fbJs(/firebase-(\w+)-compat/.exec(r.request().url())[1]) }));
+      if (LIBS) {
+        const nm = path.join(LIBS, 'node_modules');
+        await c.route('https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js', r => r.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(path.join(nm, 'alpinejs/dist/cdn.min.js')) }));
+        await c.route('https://cdnjs.cloudflare.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
+        await c.route('https://fonts.googleapis.com/**', r => r.fulfill({ contentType: 'text/css', body: '' }));
+      }
+      await c.route('**/firebase-config.js', r => r.fulfill({ contentType: 'text/javascript', body: 'window.SCHOOL_FIREBASE_CONFIG = ' + JSON.stringify(CONFIG) + ';' }));
+      return c;
+    };
+    // 1) التفعيل: قسم «المدارس المشتركة» في الإعدادات للمدير الأساسي (مرة واحدة)
+    await A(() => document.body._x_dataStack[0].loadPlatformInfo());
+    await page.waitForFunction(() => document.body._x_dataStack[0].plat.claimable);
+    await A(() => document.body._x_dataStack[0].goSub('admin', 'platform'));
+    await page.waitForSelector('[data-sec="platform"] [data-plat-claim]', { state: 'visible' });
+    assert(await A(() => document.body._x_dataStack[0].subLinks('admin').some(l => l.k === 'platform')), 'platform link in admin sub nav');
+    await page.click('[data-plat-claim]');
+    await page.locator('.fixed:visible button', { hasText: /^تأكيد$/ }).last().click();
+    await page.waitForSelector('[data-plat-panel]', { state: 'visible', timeout: 15000 });
+    await page.waitForSelector('[data-empty="schools"]', { state: 'visible' });
+    // 2) مدرسة جديدة: الأساسيات فقط (الاسم، الكود، حساب المدير، تاريخ الانتهاء)
+    await page.click('[data-plat-new]');
+    await page.waitForSelector('[data-plat-new-modal] [data-f="name"]', { state: 'visible' });
+    await page.fill('[data-plat-new-modal] [data-f="name"]', 'مدرسة النور');
+    await page.fill('[data-plat-new-modal] [data-f="code"]', 'AlNoor');
+    const pw = await page.inputValue('[data-plat-new-modal] [data-f="adminPassword"]');
+    assert(pw.length === 8, 'generated password ' + pw);
+    await page.click('[data-plat-create]');
+    await page.waitForSelector('[data-plat-created]', { state: 'visible', timeout: 20000 });
+    const creds = await page.textContent('[data-creds]');
+    assert(/كود المدرسة: alnoor/.test(creds) && creds.includes(pw) && creds.includes(base + '?s=alnoor'), creds);
+    await shot('f40-school-created');
+    await page.locator('[data-plat-new-modal] button', { hasText: /^تم$/ }).click();
+    await page.waitForSelector('[data-school="alnoor"] [data-school-state]', { state: 'visible' });
+    assert(/نشط/.test(await page.textContent('[data-school="alnoor"] [data-school-state]')), 'state active');
+    await shot('f41-platform');
+
+    // 3) المدرسة تدخل بالرابط ?s=الكود: لا إعدادات اتصال، ولا بيانات من المدرسة الأساسية، ومعالج الإعداد يبدأ ببياناتها
+    const ctx3 = await newCtx();
+    const p3 = await ctx3.newPage();
+    const err3 = [];
+    p3.on('pageerror', e => err3.push(e.message));
+    const S = (fn, arg) => p3.evaluate(fn, arg);
+    const login3 = async (code, u, pass) => {
+      if (!(await p3.locator('[data-school-code] input').isVisible())) await p3.click('[data-code-toggle]');
+      await p3.fill('[data-school-code] input', code);
+      await p3.fill('input[placeholder="اسم المستخدم"]', u);
+      await p3.fill('input[placeholder="كلمة المرور"]', pass);
+      await p3.click('button:has-text("دخول")');
+    };
+    await p3.goto(base + '?s=alnoor');
+    await p3.waitForFunction(() => document.body._x_dataStack && document.body._x_dataStack[0].connected);
+    assert(await p3.inputValue('[data-school-code] input') === 'alnoor', 'code prefilled from link');
+    assert(!(await p3.locator('button:has-text("إعدادات الاتصال")').isVisible()), 'no connection settings for schools');
+    await login3('alnoor', 'admin', pw);
+    await p3.waitForFunction(() => { const a = document.body._x_dataStack[0]; return a.isLoggedIn && a.lastSync; }, null, { timeout: 20000 });
+    let t = await S(() => { const a = document.body._x_dataStack[0]; return { school: a.school, students: a.data.Students.length, teachers: a.data.Teachers.length, name: a.setting('School_Name', ''), conn: a.showConnSettings, wiz: a.wizShow, code: localStorage.getItem('school_code'), plat: a.platTile }; });
+    assert(t.school === 'alnoor' && t.students === 0 && t.teachers === 0 && t.name === 'مدرسة النور' && !t.conn && t.wiz && t.code === 'alnoor' && !t.plat, JSON.stringify(t));
+    // بيانات المدرسة تُضاف من إعداداتها
+    await S(() => document.body._x_dataStack[0].goSub('admin', 'settings'));
+    await p3.click('[data-sec-head="school"]');
+    await p3.fill('[data-sec="school"] input[x-model="settingsForm.Principal_Name"]', 'أ. سامي');
+    await p3.fill('[data-sec="school"] input[x-model="settingsForm.School_Phone"]', '01000000000');
+    await p3.locator('[data-sec="school"] button', { hasText: 'حفظ الإعدادات' }).click();
+    await p3.waitForFunction(() => document.body._x_dataStack[0].setting('Principal_Name', '') === 'أ. سامي', null, { timeout: 15000 });
+    assert(!(await p3.locator('[data-sec="sync"] button:has-text("إعدادات الاتصال")').count()), 'school sees connection settings');
+    assert(!(await p3.locator('[data-sec="platform"]').isVisible()), 'school sees platform section');
+    if (SHOTS) await p3.screenshot({ path: path.join(SHOTS, 'f42-tenant.png') });
+    // المدرسة الأساسية لم تتأثر
+    const mainName = await A(() => document.body._x_dataStack[0].setting('Principal_Name', ''));
+    assert(mainName !== 'أ. سامي', 'main school changed');
+
+    // 4) انتهاء الاشتراك ← للعرض فقط، ثم التمديد من تاريخ اليوم
+    await page.click('[data-school="alnoor"] [data-school-edit]');
+    await page.waitForSelector('[data-plat-edit-modal] [data-f="editExpires"]', { state: 'visible' });
+    const y = new Date(Date.now() - 2 * 86400000); const ymd = y.getFullYear() + '-' + String(y.getMonth() + 1).padStart(2, '0') + '-' + String(y.getDate()).padStart(2, '0');
+    await page.fill('[data-plat-edit-modal] [data-f="editExpires"]', ymd);
+    await page.click('[data-plat-save]');
+    await page.waitForSelector('[data-plat-edit-modal]', { state: 'hidden' });
+    await page.waitForFunction(() => /منتهي/.test(document.querySelector('[data-school="alnoor"] [data-school-state]').textContent));
+    await S(() => document.body._x_dataStack[0].fetchData(true));
+    await p3.waitForSelector('[data-sub-banner]', { state: 'visible', timeout: 15000 });
+    t = await S(() => { const a = document.body._x_dataStack[0]; return { ro: a.readOnly, text: document.querySelector('[data-sub-banner]').textContent }; });
+    assert(t.ro && /للعرض فقط/.test(t.text), JSON.stringify(t));
+    await p3.fill('[data-sec="school"] input[x-model="settingsForm.Principal_Name"]', 'أ. منتهي');
+    await p3.locator('[data-sec="school"] button', { hasText: 'حفظ الإعدادات' }).click();
+    await p3.waitForFunction(() => /انتهى اشتراك المدرسة/.test(document.body._x_dataStack[0].toast.message));
+    assert(await S(() => document.body._x_dataStack[0].setting('Principal_Name', '')) === 'أ. سامي', 'read-only school saved');
+    // حتى لو تخطّى الجهاز المنع: الخادم يرفض (قواعد الأمان/الاشتراك)
+    const direct = await S(() => document.body._x_dataStack[0].callApi('saveSettings', { values: { Principal_Name: 'x' } }));
+    assert(direct && !direct.success, 'server accepted write on expired subscription ' + JSON.stringify(direct));
+    if (SHOTS) await p3.screenshot({ path: path.join(SHOTS, 'f43-expired.png') });
+    await page.click('[data-school="alnoor"] [data-school-edit]');
+    await page.click('[data-plat-edit-modal] [data-extend="1"]');
+    const ext = await page.inputValue('[data-plat-edit-modal] [data-f="editExpires"]');
+    const exp = new Date(); exp.setMonth(exp.getMonth() + 1);
+    assert(ext === exp.getFullYear() + '-' + String(exp.getMonth() + 1).padStart(2, '0') + '-' + String(exp.getDate()).padStart(2, '0'), 'extend from today ' + ext);
+    await page.click('[data-plat-save]');
+    await page.waitForSelector('[data-plat-edit-modal]', { state: 'hidden' });
+    await S(() => document.body._x_dataStack[0].fetchData(true));
+    await p3.waitForSelector('[data-sub-banner]', { state: 'hidden', timeout: 15000 });
+    assert(!(await S(() => document.body._x_dataStack[0].readOnly)), 'still read-only after extend');
+
+    // 5) الإيقاف: يخرج المستخدم ولا يستطيع الدخول، ثم إعادة التفعيل
+    await page.click('[data-school="alnoor"] [data-school-toggle]');
+    await page.locator('.fixed:visible button', { hasText: /^تأكيد$/ }).last().click();
+    await page.waitForFunction(() => /موقوف/.test(document.querySelector('[data-school="alnoor"] [data-school-state]').textContent), null, { timeout: 15000 });
+    await S(() => document.body._x_dataStack[0].fetchData(true));
+    await p3.waitForFunction(() => !document.body._x_dataStack[0].isLoggedIn, null, { timeout: 15000 });
+    await login3('alnoor', 'admin', pw);
+    await p3.waitForFunction(() => /موقوف/.test(document.body._x_dataStack[0].toast.message), null, { timeout: 15000 });
+    assert(!(await S(() => document.body._x_dataStack[0].isLoggedIn)), 'suspended school logged in');
+    await page.click('[data-school="alnoor"] [data-school-toggle]');
+    await page.locator('.fixed:visible button', { hasText: /^تأكيد$/ }).last().click();
+    await page.waitForFunction(() => /نشط/.test(document.querySelector('[data-school="alnoor"] [data-school-state]').textContent), null, { timeout: 15000 });
+
+    // 6) نسي المدير كلمة المرور: المالك يعيّن كلمة جديدة
+    await page.click('[data-school="alnoor"] [data-school-pw]');
+    await page.waitForFunction(() => document.body._x_dataStack[0].platPw.users.length > 0, null, { timeout: 15000 });
+    const pw2 = await A(() => document.body._x_dataStack[0].platPw.password);
+    await page.click('[data-plat-pw-save]');
+    await page.waitForFunction(() => document.body._x_dataStack[0].platPw.done, null, { timeout: 15000 });
+    await page.locator('[data-plat-pw-modal] button', { hasText: /^تم$/ }).click();
+    await login3('alnoor', 'admin', pw);
+    await p3.waitForFunction(() => /غير صحيحة|خطأ/.test(document.body._x_dataStack[0].toast.message), null, { timeout: 15000 });
+    await login3('alnoor', 'admin', pw2);
+    await p3.waitForFunction(() => document.body._x_dataStack[0].isLoggedIn && document.body._x_dataStack[0].lastSync, null, { timeout: 20000 });
+    assert(await S(() => document.body._x_dataStack[0].setting('Principal_Name', '')) === 'أ. سامي', 'tenant data after re-login');
+
+    // 7) نفس الجهاز: الخروج ثم الدخول للمدرسة الأساسية (بدون كود) ← بياناتها هي، ولا خلط في الذاكرة المحلية
+    await S(() => document.body._x_dataStack[0].logout(true));
+    await login3('', 'admin', 'secret1');
+    await p3.waitForFunction(() => document.body._x_dataStack[0].isLoggedIn && document.body._x_dataStack[0].data.Students.length > 0, null, { timeout: 20000 });
+    t = await S(() => { const a = document.body._x_dataStack[0]; return { school: a.school, name: a.setting('Principal_Name', ''), code: localStorage.getItem('school_code'), key: a.cacheKey() }; });
+    assert(t.school === '' && t.name !== 'أ. سامي' && t.code === null && !/alnoor/.test(t.key), JSON.stringify(t));
+    assert(!err3.length, 'tenant JS errors: ' + err3.join(' | '));
+    await ctx3.close();
+    await page.setViewportSize({ width: 390, height: 844 });
+  });
+
+  await step('بدون إنترنت: كل العمليات على الجهاز (فصل جديد ثم طالب فيه، معلم، إعدادات، حذف) وتُرسل بالترتيب بنفس الأرقام', async () => {
+    const A = (fn, arg) => page.evaluate(fn, arg);
+    await sent();
+    await ctx.setOffline(true);
+    await A(() => window.dispatchEvent(new Event('offline')));
+    const r = await A(async () => {
+      const a = document.body._x_dataStack[0];
+      const c = await a.run('saveClass', { Name: 'فصل بدون نت', Grade: 'الأول' });
+      const cls = a.data.Classes.find(x => x.Name === 'فصل بدون نت');
+      const st = await a.run('saveStudent', { Name: 'طالب بدون نت', Class_ID: cls && cls.ID });
+      const stu = a.data.Students.find(x => x.Name === 'طالب بدون نت');
+      const t = await a.run('saveTeacher', { Name: 'معلم بدون نت', Phone: '01033334444' });
+      const set = await a.run('saveSettings', { values: { School_Phone: '0225550000' } });
+      const victim = a.data.Students.find(x => x.Name !== 'طالب بدون نت' && !a.data.FeePayments.some(p => String(p.Student_ID) === String(x.ID)));
+      const del = await a.run('deleteStudent', { id: victim.ID });
+      // بيانات غير صحيحة: رسالة فورية ولا تدخل الطابور؛ حسابات الدخول تحتاج الخادم
+      const bad = await a.run('saveClass', { Name: '' });
+      const badMsg = a.toast.message;
+      const acct = await a.run('addUser', { username: 'offline1', password: '123456', role: 'teacher' });
+      return { c: !!c, st: !!st, t: !!t, set: !!set, del: !!del, bad, badMsg, acct, acctMsg: a.toast.message, cls: cls && cls.ID, stu: stu && stu.ID, stuClass: stu && stu.Class_ID, stuPend: !!(stu && stu._pending), victim: victim.ID,
+        n: a.outbox.length, phone: a.setting('School_Phone', ''), gone: !a.data.Students.some(x => x.ID === victim.ID), text: a.pendingText, online: a.online };
+    });
+    assert(r.c && r.st && r.t && r.set && r.del && r.cls && r.stu && r.stuClass === r.cls && r.stuPend && r.n === 5 && r.phone === '0225550000' && r.gone && /انتظار الاتصال/.test(r.text) && !r.online, JSON.stringify(r));
+    assert(r.bad === false && /اسم الفصل/.test(r.badMsg) && r.acct === false && /اتصال/.test(r.acctMsg), JSON.stringify(r));
+    await shot('f44-offline-all');
+    // يعيش بعد إغلاق التطبيق: نسخة الخادم + الطابور محفوظان على الجهاز، ويُعاد بناء العرض منهما عند الفتح
+    const re = await A(async victim => {
+      const a = document.body._x_dataStack[0];
+      await new Promise(res => setTimeout(res, 700));
+      a.outbox = []; SHADOW_ = {}; a.data = EMPTY_DATA();
+      await a.loadCache();
+      return { n: a.outbox.length, stu: a.data.Students.some(x => x.Name === 'طالب بدون نت' && x._pending), victim: a.data.Students.some(x => x.ID === victim), phone: a.setting('School_Phone', ''),
+        srvVictim: SHADOW_.Students && SHADOW_.Students.some(x => x.ID === victim), srvStu: SHADOW_.Students && SHADOW_.Students.some(x => x.Name === 'طالب بدون نت') };
+    }, r.victim);
+    assert(re.n === 5 && re.stu && !re.victim && re.phone === '0225550000' && re.srvVictim && !re.srvStu, JSON.stringify(re));
+    // عودة الاتصال: تُرسل بالترتيب، والخادم يحفظ نفس الأرقام (الطالب في الفصل الجديد)
+    await ctx.setOffline(false);
+    await A(() => window.dispatchEvent(new Event('online')));
+    await sent();
+    const after = await A(async ids => {
+      const a = document.body._x_dataStack[0];
+      await a.fetchData(true);
+      const stu = a.data.Students.find(x => x.Name === 'طالب بدون نت');
+      return { n: a.outbox.length, shadow: Object.keys(SHADOW_).length, cls: a.data.Classes.some(x => x.ID === ids.cls), stu: stu && stu.ID, stuClass: stu && stu.Class_ID, pend: a.data.Students.some(x => x._pending),
+        victim: a.data.Students.some(x => x.ID === ids.victim), phone: a.setting('School_Phone', ''), teacher: a.data.Teachers.some(x => x.Name === 'معلم بدون نت'), online: a.online };
+    }, { cls: r.cls, victim: r.victim });
+    assert(after.n === 0 && !after.shadow && after.cls && after.stu === r.stu && after.stuClass === r.cls && !after.pend && !after.victim && after.phone === '0225550000' && after.teacher && after.online, JSON.stringify(after));
+    // الرصد التلقائي للدرجات بدون اتصال: «اتحفظ على الجهاز»
+    const w = await A(async () => {
+      const a = document.body._x_dataStack[0];
+      return a.write('saveSettings', { values: { School_Phone: '0225550001' } }, { quiet: true }).then(x => ({ ok: !!(x && x.success), pending: !!(x && x.pending) }));
+    });
+    assert(w.ok && !w.pending, 'online write goes straight to server ' + JSON.stringify(w));
   });
 
   if (errors.length) { console.log('JS errors:\n' + errors.join('\n')); process.exitCode = 1; }

@@ -9,6 +9,8 @@
  *    الحضور لكل فصل في كل شهر، المدفوعات والمصروفات والامتحانات لكل شهر، والباقي مستند واحد.
  *  - meta/state فيه عداد يزيد مع كل كتابة + رقم إصدار لكل جدول، فالمزامنة تجلب المجموعات المتغيرة فقط.
  *  - الحماية بقواعد الأمان (firestore.rules) حسب الدور: مدير / موظف / معلم.
+ *  - منصة لأكثر من مدرسة (SaaS): المدرسة الأساسية في الجذر كما هي، وكل مدرسة أخرى بكودها تحت
+ *    schools/{الكود}/... (نفس الشكل تماماً)، ومستند schools/{الكود} فيه اسمها واشتراكها (يديره مالك المنصة).
  *
  * يعمل في المتصفح (Firebase compat من CDN) وفي Node للاختبارات (حزمة firebase).
  */
@@ -22,6 +24,31 @@
   const WIPEABLE = { Classes: 1, Subjects: 1, Teachers: 1, Students: 1, Assignments: 1, Timetable: 1, Assignments_X: 1, Timetable_X: 1, Attendance: 1, Exams: 1, FeePlans: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1, Duties: 1, Control: 1 };
   const NETWORK_CODES = { unavailable: 1, 'deadline-exceeded': 1, 'auth/network-request-failed': 1 };
   const AUTH_ERRORS = { 'auth/wrong-password': 1, 'auth/invalid-credential': 1, 'auth/user-not-found': 1, 'auth/invalid-login-credentials': 1, 'auth/invalid-email': 1 };
+  /** كود المدرسة: حروف إنجليزية صغيرة وأرقام و - (يظهر في رابط الدخول) */
+  const CODE_RE = /^[a-z0-9][a-z0-9-]{2,29}$/;
+  const normCode = c => String(c === undefined || c === null ? '' : c).trim().toLowerCase();
+  const SUB_MSG = {
+    expired: 'انتهى اشتراك المدرسة — البرنامج للعرض فقط. للتجديد تواصل مع إدارة المنصة.',
+    suspended: 'حساب المدرسة موقوف. تواصل مع إدارة المنصة.',
+    missing: 'المدرسة غير موجودة على المنصة.'
+  };
+  /** تاريخ (Timestamp من Firestore أو Date أو نص أو رقم) ← ملّي ثانية */
+  function ms(v) {
+    if (!v) return 0;
+    if (typeof v.toMillis === 'function') return v.toMillis();
+    if (v instanceof Date) return v.getTime();
+    if (typeof v === 'number') return v;
+    const t = Date.parse(v);
+    return isNaN(t) ? 0 : t;
+  }
+  /** تاريخ انتهاء الاشتراك من النموذج: yyyy-mm-dd ← نهاية ذلك اليوم */
+  function toDate(v) {
+    if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+    const s = String(v || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { const d = new Date(s + 'T23:59:59'); return isNaN(d.getTime()) ? null : d; }
+    const t = ms(v);
+    return t ? new Date(t) : null;
+  }
   const DEFAULT_SETTINGS = [
     { Key: 'School_Name', Value: 'مدرستي' },
     { Key: 'Days', Value: JSON.stringify(['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس']) },
@@ -122,16 +149,31 @@
     }
     const core = opts.engine || (typeof module !== 'undefined' && module.exports ? require('./engine.js') : root.SchoolEngine);
     const SHEET_NAMES = Object.keys(core.SHEETS);
-    const metaRef = db.collection('meta').doc('state');
-    const buckets = name => db.collection('data').doc(name).collection('buckets');
+    /* ---- المدارس: الأساسية ('') في الجذر، والأخرى تحت schools/{الكود} بنفس الشكل ---- */
+    const paths = sid => {
+      const reg = sid ? db.collection('schools').doc(sid) : null;
+      const col = n => (reg ? reg.collection(n) : db.collection(n));
+      return { sid, reg, meta: col('meta').doc('state'), names: col('names'), users: col('users'), requests: col('requests'), buckets: n => col('data').doc(n).collection('buckets') };
+    };
+    let T = paths('');
     let me = null;
+    /** اشتراك المدرسة الحالية (آخر قراءة) */
+    let sub = null, subAt = 0;
+    /** اختيار المدرسة: من شاشة الدخول أو الجلسة المحفوظة (كل طلب يحدد مدرسته) */
+    function useSchool(code) {
+      const sid = normCode(code);
+      if (sid && !CODE_RE.test(sid)) throw Object.assign(new Error('كود المدرسة غير صحيح'), { badCode: true });
+      if (sid !== T.sid) { T = paths(sid); me = null; sub = null; subAt = 0; }
+      return T;
+    }
+    const logins = uid => db.collection('logins').doc(uid);
 
     let authReadyResolve;
     const authReady = new Promise(r => { authReadyResolve = r; });
     auth.onAuthStateChanged(() => authReadyResolve());
 
     const emailFor = async username => {
-      const s = await db.collection('names').doc(username).get();
+      const s = await T.names.doc(username).get();
       return s.exists ? s.data().email : null;
     };
     const newEmail = () => 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) + '@school-users.example.com';
@@ -156,13 +198,30 @@
       await authReady;
       const u = auth.currentUser;
       if (!u) return null;
-      const s = await db.collection('logins').doc(u.uid).get();
+      const s = await logins(u.uid).get();
       if (!s.exists || s.data().active !== true) return null;
       const d = s.data();
+      // الحساب تابع لمدرسة غير المختارة
+      if (normCode(d.school) !== T.sid) return null;
       me = { username: d.username, role: core.ROLES.indexOf(d.role) >= 0 ? d.role : 'staff', teacherId: String(d.teacherId || '') };
+      if (T.sid) me.school = T.sid;
       if (me.role !== 'admin' && d.perms && typeof d.perms === 'object') me.perms = core.cleanPerms(d.perms);
       return me;
     }
+
+    /** اشتراك المدرسة: active / expired (للعرض فقط) / suspended (موقوفة) / missing — المدرسة الأساسية بلا اشتراك */
+    async function loadSub() {
+      if (!T.sid) return null;
+      const s = await T.reg.get();
+      const d = s.exists ? s.data() : null;
+      const exp = d ? ms(d.expiresAt) : 0;
+      sub = !d ? { code: T.sid, status: 'missing', name: '', expiresAt: 0 }
+        : { code: T.sid, name: String(d.name || ''), expiresAt: exp, status: d.status === 'suspended' ? 'suspended' : (!exp || Date.now() >= exp ? 'expired' : 'active') };
+      subAt = Date.now();
+      return sub;
+    }
+    async function currentSub() { return sub && Date.now() - subAt < 300000 ? sub : loadSub(); }
+    const subError = s => ({ success: false, subscription: s.status, school: s, error: SUB_MSG[s.status] || SUB_MSG.missing });
 
     function fullVersions(v) {
       const out = {};
@@ -187,7 +246,12 @@
     async function getData(known, force, since, cache) {
       const user = await loadMe();
       if (!user) return { success: false, authError: true, error: 'انتهت الجلسة، سجّل الدخول مرة أخرى' };
-      const metaSnap = await metaRef.get();
+      let school = null;
+      if (T.sid) {
+        school = await loadSub();
+        if (school.status === 'suspended' || school.status === 'missing') { me = null; await auth.signOut().catch(() => {}); return Object.assign(subError(school), { authError: true }); }
+      }
+      const metaSnap = await T.meta.get();
       if (!metaSnap.exists) return { success: false, error: 'قاعدة البيانات غير مهيأة' };
       const versions = fullVersions(metaSnap.data().versions);
       const sinceDay = /^\d{4}-\d{2}-\d{2}$/.test(String(since || '')) ? String(since) : '';
@@ -196,7 +260,7 @@
         if (!force && known && String(known[n]) === String(versions[n])) return;
         if (n === 'Users') {
           if (user.role !== 'admin') { data.Users = []; return; }
-          const s = await db.collection('users').get();
+          const s = await T.users.get();
           data.Users = s.docs.map(userRow);
           return;
         }
@@ -205,11 +269,11 @@
         const full = force || !known || known[n] === undefined || !Array.isArray(prev);
         let rows;
         if (full) {
-          let q = buckets(n);
+          let q = T.buckets(n);
           if (core.DATED_SHEETS[n] && sinceDay) q = q.where('m', '>=', sinceDay.slice(0, 7));
           rows = rowsOfDocs(n, (await q.get()).docs);
         } else {
-          const s = await buckets(n).where('v', '>', Number(known[n]) || 0).get();
+          const s = await T.buckets(n).where('v', '>', Number(known[n]) || 0).get();
           const changed = {};
           s.docs.forEach(d => { changed[baseId(d.id)] = 1; });
           rows = prev.filter(r => !changed[bucketOf(n, r)]).concat(rowsOfDocs(n, s.docs));
@@ -217,7 +281,7 @@
         if (core.DATED_SHEETS[n] && sinceDay) rows = rows.filter(r => { const d = String(r.Date || '').slice(0, 10); return !d || d >= sinceDay; });
         data[n] = sortRows(n, rows);
       }));
-      return { success: true, me: user, versions, data };
+      return { success: true, me: user, versions, data, school };
     }
 
     /* ================= الكتابة ================= */
@@ -269,9 +333,11 @@
 
     async function commit(plan, ctx) {
       const names = Object.keys(plan);
-      const reqRef = ctx.requestId ? db.collection('requests').doc(auth.currentUser.uid + '_' + ctx.requestId) : null;
+      const t = T;
+      const buckets = t.buckets;
+      const reqRef = ctx.requestId ? t.requests.doc(auth.currentUser.uid + '_' + ctx.requestId) : null;
       return db.runTransaction(async tx => {
-        const metaSnap = await tx.get(metaRef);
+        const metaSnap = await tx.get(t.meta);
         if (!metaSnap.exists) throw new Error('قاعدة البيانات غير مهيأة');
         if (reqRef) {
           const r = await tx.get(reqRef);
@@ -324,7 +390,7 @@
         if (writes.reduce((n, w) => n + (w.del ? 0 : valueBytes(w.doc)), 0) > TX_BYTES) throw Object.assign(new Error('حجم العملية أكبر من المسموح في كتابة واحدة. قسّم الملف إلى أكثر من ملف — مثلاً لكل ترم أو لكل صف.'), { tooBig: true });
         writes.forEach(w => { if (w.del) tx.delete(w.ref); else tx.set(w.ref, w.doc); });
         names.forEach(n => { versions[n] = counter; });
-        tx.update(metaRef, { counter, versions });
+        tx.update(t.meta, { counter, versions, at: new Date().toISOString() });
         if (reqRef) tx.set(reqRef, { at: new Date().toISOString(), action: ctx.action, result: ctx.small || {} });
         return { counter, before, dupRow, merged };
       });
@@ -334,7 +400,8 @@
       const user = me || await loadMe();
       if (!user) return { success: false, authError: true, error: 'انتهت الجلسة، سجّل الدخول مرة أخرى' };
       let out;
-      try { out = core.run(action, data, user, ctx.cache || {}); }
+      // رقم الطلب يثبّت أرقام السجلات الجديدة: نفس العملية على الجهاز (بدون نت) وعلى الخادم تعطي نفس الأرقام
+      try { out = core.run(action, data, user, ctx.cache || {}, ctx.requestId ? { seed: ctx.requestId, at: ctx.at } : null); }
       catch (e) { return { success: false, error: String(e.message || e) }; }
       const result = Object.assign({ success: true }, out.result);
       const plan = planOf(out);
@@ -362,6 +429,8 @@
 
     /* ================= المستخدمين ================= */
     const userRow = d => ({ Username: d.id, Role: d.data().Role, Teacher_ID: String(d.data().Teacher_ID || ''), Perms: d.data().Perms || '' });
+    /** حسابات المدارس الأخرى: مستند الدخول يحمل كود مدرستها (تقرؤه قواعد الأمان) */
+    const schoolField = () => (T.sid ? { school: T.sid } : {});
     /** حقول الصلاحيات في مستند الدخول (تقرؤها قواعد الأمان): perms + w الجداول المسموح الكتابة فيها + rf قراءة المالية */
     function loginPerms(role, perms) {
       if (role === 'admin' || !perms) return {};
@@ -375,21 +444,21 @@
     /** تعديل صلاحيات مستخدم (أو الرجوع لصلاحيات دوره بـ perms = null) */
     async function setUserPerms(data) {
       const username = core.clean(data.username);
-      const ref = db.collection('users').doc(username);
+      const ref = T.users.doc(username);
       const counter = await db.runTransaction(async tx => {
-        const metaSnap = await tx.get(metaRef);
+        const metaSnap = await tx.get(T.meta);
         const s = await tx.get(ref);
         if (!s.exists) throw new Error('المستخدم غير موجود');
         const u = s.data();
         if (u.Role === 'admin') throw new Error('المدير له كل الصلاحيات دائماً');
         const perms = parsePerms(data.perms);
         const uids = u.uids || [];
-        const logins = await Promise.all(uids.map(uid => tx.get(db.collection('logins').doc(uid))));
-        logins.forEach((l, i) => {
+        const ls = await Promise.all(uids.map(uid => tx.get(logins(uid))));
+        ls.forEach((l, i) => {
           if (!l.exists) return;
           const doc = Object.assign({}, l.data());
           delete doc.perms; delete doc.w; delete doc.rf;
-          tx.set(db.collection('logins').doc(uids[i]), Object.assign(doc, loginPerms(u.Role, perms)));
+          tx.set(logins(uids[i]), Object.assign(doc, loginPerms(u.Role, perms)));
         });
         tx.update(ref, { Perms: perms ? JSON.stringify(perms) : '' });
         return bumpUsers(tx, metaSnap);
@@ -401,12 +470,12 @@
       const meta = metaSnap.data();
       const counter = (Number(meta.counter) || 0) + 1;
       const versions = Object.assign({}, meta.versions || {}, { Users: counter });
-      tx.update(metaRef, { counter, versions });
+      tx.update(T.meta, { counter, versions, at: new Date().toISOString() });
       return counter;
     }
     /** بعد تعديل المستخدمين: نرجع القائمة كاملة (عددها صغير) */
     async function usersResult(counter) {
-      const s = await db.collection('users').get();
+      const s = await T.users.get();
       const full = s.docs.map(userRow);
       return { success: true, changes: { Users: { full } }, versions: { Users: counter } };
     }
@@ -415,15 +484,21 @@
       await authReady;
       const username = core.clean(data.username), password = String(data.password || '');
       if (!username || !password) return { success: false, error: 'أدخل اسم المستخدم وكلمة المرور' };
-      const meta = await metaRef.get();
-      if (!meta.exists) return { success: false, needsSetup: true, error: 'لا يوجد حساب مدير بعد' };
+      const meta = await T.meta.get();
+      if (!meta.exists) return T.sid ? { success: false, badCode: true, error: 'كود المدرسة غير صحيح' } : { success: false, needsSetup: true, error: 'لا يوجد حساب مدير بعد' };
       const email = await emailFor(username);
       if (!email) return { success: false, error: 'اسم المستخدم أو كلمة المرور غير صحيحة' };
       try { await auth.signInWithEmailAndPassword(email, password); }
       catch (e) { if (AUTH_ERRORS[e.code]) return { success: false, error: 'اسم المستخدم أو كلمة المرور غير صحيحة' }; throw e; }
+      me = null;
       const u = await loadMe();
       if (!u) { await auth.signOut(); return { success: false, error: 'هذا الحساب موقوف أو محذوف' }; }
-      return { success: true, user: u, token: 'firebase' };
+      let school = null;
+      if (T.sid) {
+        school = await loadSub();
+        if (school.status === 'suspended' || school.status === 'missing') { me = null; await auth.signOut(); return subError(school); }
+      }
+      return { success: true, user: u, token: 'firebase', school };
     }
 
     /** أول تشغيل: إنشاء حساب المدير والإعدادات الافتراضية */
@@ -431,7 +506,8 @@
       const username = core.clean(data.username), password = String(data.password || '');
       if (!username || !password) return { success: false, error: 'أدخل اسم المستخدم وكلمة المرور' };
       if (password.length < 6) return { success: false, error: 'كلمة المرور قصيرة (6 أحرف على الأقل)' };
-      if ((await metaRef.get()).exists) return { success: false, error: 'تم إنشاء حساب المدير من قبل. سجّل الدخول.' };
+      if (T.sid) return { success: false, error: 'حساب مدير المدرسة يُنشأ من لوحة المنصة' };
+      if ((await T.meta.get()).exists) return { success: false, error: 'تم إنشاء حساب المدير من قبل. سجّل الدخول.' };
       const email = newEmail();
       const cred = await auth.createUserWithEmailAndPassword(email, password);
       const uid = cred.user.uid;
@@ -439,11 +515,11 @@
       const settings = {};
       DEFAULT_SETTINGS.forEach(s => { settings[s.Key] = s; });
       const b = db.batch();
-      b.set(metaRef, { counter: 1, versions: { Settings: 1, Users: 1 }, setupBy: uid, createdAt: now, schema: 1 });
-      b.set(db.collection('users').doc(username), { Role: 'admin', Teacher_ID: '', Created_At: now, uids: [uid] });
-      b.set(db.collection('names').doc(username), { email });
-      b.set(db.collection('logins').doc(uid), { username, role: 'admin', teacherId: '', active: true });
-      b.set(buckets('Settings').doc('all'), { v: 1, m: '9999', rows: settings });
+      b.set(T.meta, { counter: 1, versions: { Settings: 1, Users: 1 }, setupBy: uid, createdAt: now, schema: 1 });
+      b.set(T.users.doc(username), { Role: 'admin', Teacher_ID: '', Created_At: now, uids: [uid] });
+      b.set(T.names.doc(username), { email });
+      b.set(logins(uid), { username, role: 'admin', teacherId: '', active: true });
+      b.set(T.buckets('Settings').doc('all'), { v: 1, m: '9999', rows: settings });
       await b.commit();
       const u = await loadMe();
       return { success: true, user: u, token: 'firebase' };
@@ -457,16 +533,16 @@
       const role = core.ROLES.indexOf(data.role) >= 0 ? data.role : 'staff';
       const teacherId = role === 'teacher' ? core.clean(data.teacherId) : '';
       if (role === 'teacher' && !teacherId) return { success: false, error: 'اختر المعلم المرتبط بهذا الحساب' };
-      if ((await db.collection('names').doc(username).get()).exists) return { success: false, error: 'اسم المستخدم موجود بالفعل' };
+      if ((await T.names.doc(username).get()).exists) return { success: false, error: 'اسم المستخدم موجود بالفعل' };
       const perms = role === 'admin' ? null : parsePerms(data.perms);
       const login = await createLogin(password);
       const counter = await db.runTransaction(async tx => {
-        const metaSnap = await tx.get(metaRef);
-        const nameSnap = await tx.get(db.collection('names').doc(username));
+        const metaSnap = await tx.get(T.meta);
+        const nameSnap = await tx.get(T.names.doc(username));
         if (nameSnap.exists) throw new Error('اسم المستخدم موجود بالفعل');
-        tx.set(db.collection('users').doc(username), { Role: role, Teacher_ID: teacherId, Created_At: new Date().toISOString(), uids: [login.uid], Perms: perms ? JSON.stringify(perms) : '' });
-        tx.set(db.collection('names').doc(username), { email: login.email });
-        tx.set(db.collection('logins').doc(login.uid), Object.assign({ username, role, teacherId, active: true }, loginPerms(role, perms)));
+        tx.set(T.users.doc(username), { Role: role, Teacher_ID: teacherId, Created_At: new Date().toISOString(), uids: [login.uid], Perms: perms ? JSON.stringify(perms) : '' });
+        tx.set(T.names.doc(username), { email: login.email });
+        tx.set(logins(login.uid), Object.assign({ username, role, teacherId, active: true }, schoolField(), loginPerms(role, perms)));
         return bumpUsers(tx, metaSnap);
       });
       return usersResult(counter);
@@ -476,13 +552,13 @@
       const username = core.clean(data.username);
       if (me && username === me.username) return { success: false, error: 'لا يمكنك حذف حسابك الحالي' };
       const counter = await db.runTransaction(async tx => {
-        const metaSnap = await tx.get(metaRef);
-        const ref = db.collection('users').doc(username);
+        const metaSnap = await tx.get(T.meta);
+        const ref = T.users.doc(username);
         const s = await tx.get(ref);
         if (!s.exists) throw new Error('المستخدم غير موجود');
-        (s.data().uids || []).forEach(uid => tx.delete(db.collection('logins').doc(uid)));
+        (s.data().uids || []).forEach(uid => tx.delete(logins(uid)));
         tx.delete(ref);
-        tx.delete(db.collection('names').doc(username));
+        tx.delete(T.names.doc(username));
         return bumpUsers(tx, metaSnap);
       });
       return usersResult(counter);
@@ -492,19 +568,19 @@
     async function resetPassword(data) {
       const username = core.clean(data.username), password = String(data.password || '').trim();
       if (password.length < 6) return { success: false, error: 'كلمة المرور قصيرة (6 أحرف على الأقل)' };
-      const ref = db.collection('users').doc(username);
+      const ref = T.users.doc(username);
       const s = await ref.get();
       if (!s.exists) return { success: false, error: 'المستخدم غير موجود' };
       if (me && username === me.username) return { success: false, error: 'لتغيير كلمة مرورك استخدم «تغيير كلمة المرور»' };
       const login = await createLogin(password);
       const counter = await db.runTransaction(async tx => {
-        const metaSnap = await tx.get(metaRef);
+        const metaSnap = await tx.get(T.meta);
         const cur = await tx.get(ref);
         if (!cur.exists) throw new Error('المستخدم غير موجود');
         const u = cur.data();
-        (u.uids || []).forEach(uid => tx.delete(db.collection('logins').doc(uid)));
-        tx.set(db.collection('logins').doc(login.uid), Object.assign({ username, role: u.Role, teacherId: String(u.Teacher_ID || ''), active: true }, loginPerms(u.Role, parsePerms(u.Perms))));
-        tx.set(db.collection('names').doc(username), { email: login.email });
+        (u.uids || []).forEach(uid => tx.delete(logins(uid)));
+        tx.set(logins(login.uid), Object.assign({ username, role: u.Role, teacherId: String(u.Teacher_ID || ''), active: true }, schoolField(), loginPerms(u.Role, parsePerms(u.Perms))));
+        tx.set(T.names.doc(username), { email: login.email });
         tx.update(ref, { uids: [login.uid] });
         return bumpUsers(tx, metaSnap);
       });
@@ -522,14 +598,134 @@
       return { success: true };
     }
 
+    /* ================= المنصة (SaaS): مالك المنصة يدير المدارس واشتراكاتها ================= */
+    // المالك: مدير في المدرسة الأساسية اسمه في owners/{اسم المستخدم}. أول مدير يفعّل اللوحة يصبح المالك.
+    // المالك لا يقرأ بيانات المدارس (طلاب، درجات...)؛ يدير فقط اسمها واشتراكها وحساب مديرها.
+    const ownerRef = username => db.collection('owners').doc(username);
+    const platformRef = db.collection('platform').doc('state');
+    async function platformInfo() {
+      const user = me || await loadMe();
+      if (!user || T.sid || user.role !== 'admin') return { success: true, owner: false, claimable: false };
+      try {
+        const [o, p] = await Promise.all([ownerRef(user.username).get(), platformRef.get()]);
+        return { success: true, owner: o.exists, claimable: !p.exists };
+      } catch (e) {
+        // قواعد الأمان القديمة لا تعرف المنصة: يلزم نشر firestore.rules الجديد
+        if (e && e.code === 'permission-denied') return { success: true, owner: false, claimable: false, rulesOutdated: true };
+        throw e;
+      }
+    }
+    async function claimOwner() {
+      const at = new Date().toISOString();
+      const b = db.batch();
+      b.set(ownerRef(me.username), { at, uid: auth.currentUser.uid });
+      b.set(platformRef, { owner: me.username, at });
+      try { await b.commit(); }
+      catch (e) { if (e && e.code === 'permission-denied') return { success: false, error: 'تعذر التفعيل: المنصة لها مالك بالفعل، أو قواعد الأمان الجديدة لم تُنشر بعد' }; throw e; }
+      return { success: true, owner: true };
+    }
+    const schoolRow = (code, x, meta) => ({
+      code, name: String(x.name || ''), status: x.status === 'suspended' ? 'suspended' : 'active', expiresAt: ms(x.expiresAt),
+      createdAt: String(x.createdAt || ''), admin: String(x.admin || ''), phone: String(x.phone || ''), notes: String(x.notes || ''),
+      writes: meta ? Number(meta.counter) || 0 : 0, lastAt: meta ? ms(meta.at) || ms(meta.createdAt) : 0
+    });
+    async function listSchools() {
+      const s = await db.collection('schools').get();
+      const rows = await Promise.all(s.docs.map(async d => {
+        let meta = null;
+        try { const m = await paths(d.id).meta.get(); meta = m.exists ? m.data() : null; } catch (e) { /* */ }
+        return schoolRow(d.id, d.data(), meta);
+      }));
+      rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.code.localeCompare(b.code));
+      return { success: true, schools: rows };
+    }
+    /** مدرسة جديدة: سجلها واشتراكها + حساب مديرها + الإعدادات الأولى (معاملة واحدة) */
+    async function createSchool(data) {
+      const code = normCode(data.code);
+      if (!CODE_RE.test(code)) return { success: false, error: 'كود المدرسة: حروف إنجليزية صغيرة وأرقام وشرطة (-) فقط، من 3 إلى 30 حرفاً، ويبدأ بحرف أو رقم' };
+      const name = core.clean(data.name);
+      if (!name) return { success: false, error: 'اكتب اسم المدرسة' };
+      const username = core.clean(data.adminUser) || 'admin';
+      if (/[\/]/.test(username) || username.length > 60) return { success: false, error: 'اسم المستخدم غير صالح' };
+      const password = String(data.adminPassword || '').trim();
+      if (password.length < 6) return { success: false, error: 'كلمة مرور المدير قصيرة (6 أحرف على الأقل)' };
+      const exp = toDate(data.expiresAt);
+      if (!exp) return { success: false, error: 'حدد تاريخ انتهاء الاشتراك' };
+      const t = paths(code);
+      const [r, m] = await Promise.all([t.reg.get(), t.meta.get()]);
+      if (r.exists || m.exists) return { success: false, error: 'كود المدرسة مستخدم بالفعل — اختر كوداً آخر' };
+      const login = await createLogin(password);
+      const now = new Date().toISOString();
+      const settings = {};
+      DEFAULT_SETTINGS.forEach(x => { settings[x.Key] = Object.assign({}, x); });
+      settings.School_Name = { Key: 'School_Name', Value: name };
+      const b = db.batch();
+      b.set(t.reg, { name, status: 'active', expiresAt: exp, createdAt: now, createdBy: me.username, admin: username, phone: core.clean(data.phone), notes: core.clean(data.notes) });
+      b.set(t.meta, { counter: 1, versions: { Settings: 1, Users: 1 }, setupBy: auth.currentUser.uid, createdAt: now, at: now, schema: 1 });
+      b.set(t.users.doc(username), { Role: 'admin', Teacher_ID: '', Created_At: now, uids: [login.uid] });
+      b.set(t.names.doc(username), { email: login.email });
+      b.set(logins(login.uid), { username, role: 'admin', teacherId: '', active: true, school: code });
+      b.set(t.buckets('Settings').doc('all'), { v: 1, m: '9999', rows: settings });
+      await b.commit();
+      return Object.assign(await listSchools(), { created: schoolRow(code, { name, status: 'active', expiresAt: exp, createdAt: now, admin: username }, { counter: 1, at: now }) });
+    }
+    /** تعديل اسم المدرسة أو اشتراكها: status = active/suspended، expiresAt = yyyy-mm-dd */
+    async function updateSchool(data) {
+      const code = normCode(data.code);
+      if (!CODE_RE.test(code)) return { success: false, error: 'كود المدرسة غير صحيح' };
+      const ref = paths(code).reg;
+      if (!(await ref.get()).exists) return { success: false, error: 'المدرسة غير موجودة' };
+      const patch = { updatedAt: new Date().toISOString() };
+      if (data.name !== undefined) { const n = core.clean(data.name); if (!n) return { success: false, error: 'اكتب اسم المدرسة' }; patch.name = n; }
+      if (data.status !== undefined) patch.status = data.status === 'suspended' ? 'suspended' : 'active';
+      if (data.expiresAt !== undefined) { const d = toDate(data.expiresAt); if (!d) return { success: false, error: 'تاريخ غير صحيح' }; patch.expiresAt = d; }
+      ['phone', 'notes'].forEach(k => { if (data[k] !== undefined) patch[k] = core.clean(data[k]); });
+      await ref.update(patch);
+      return listSchools();
+    }
+    /** حسابات مدرسة (للمالك: لاختيار الحساب عند نسيان كلمة المرور) */
+    async function schoolUsers(data) {
+      const t = paths(normCode(data.code));
+      if (!t.sid) return { success: false, error: 'كود المدرسة غير صحيح' };
+      const s = await t.users.get();
+      return { success: true, users: s.docs.map(d => ({ username: d.id, role: d.data().Role || '' })) };
+    }
+    /** كلمة مرور جديدة لحساب في مدرسة (مثلاً مديرها نسي كلمة المرور) */
+    async function resetSchoolUser(data) {
+      const code = normCode(data.code);
+      if (!CODE_RE.test(code)) return { success: false, error: 'كود المدرسة غير صحيح' };
+      const t = paths(code);
+      const username = core.clean(data.username);
+      const password = String(data.password || '').trim();
+      if (!username) return { success: false, error: 'اختر الحساب' };
+      if (password.length < 6) return { success: false, error: 'كلمة المرور قصيرة (6 أحرف على الأقل)' };
+      if (!(await t.users.doc(username).get()).exists) return { success: false, error: 'الحساب غير موجود في هذه المدرسة' };
+      const login = await createLogin(password);
+      await db.runTransaction(async tx => {
+        const metaSnap = await tx.get(t.meta);
+        const ref = t.users.doc(username);
+        const cur = await tx.get(ref);
+        if (!cur.exists) throw new Error('الحساب غير موجود في هذه المدرسة');
+        const u = cur.data();
+        (u.uids || []).forEach(uid => tx.delete(logins(uid)));
+        tx.set(logins(login.uid), Object.assign({ username, role: u.Role, teacherId: String(u.Teacher_ID || ''), active: true, school: code }, loginPerms(u.Role, parsePerms(u.Perms))));
+        tx.set(t.names.doc(username), { email: login.email });
+        tx.update(ref, { uids: [login.uid] });
+        const meta = metaSnap.data() || {};
+        const counter = (Number(meta.counter) || 0) + 1;
+        tx.update(t.meta, { counter, versions: Object.assign({}, meta.versions || {}, { Users: counter }), at: new Date().toISOString() });
+      });
+      return { success: true };
+    }
+
     /* ================= النسخة الكاملة وحذف البيانات (المدير فقط) ================= */
     /** كل البيانات من قاعدة البيانات مباشرة (كل السنوات، وليس ما على الجهاز فقط) */
     async function exportAll() {
       const out = {};
       await Promise.all(SHEET_NAMES.filter(n => n !== 'Users').map(async n => {
-        out[n] = sortRows(n, rowsOfDocs(n, (await buckets(n).get()).docs));
+        out[n] = sortRows(n, rowsOfDocs(n, (await T.buckets(n).get()).docs));
       }));
-      out.Users = (await db.collection('users').get()).docs.map(d => ({ Username: d.id, Role: d.data().Role, Teacher_ID: String(d.data().Teacher_ID || ''), Created_At: d.data().Created_At || '' }));
+      out.Users = (await T.users.get()).docs.map(d => ({ Username: d.id, Role: d.data().Role, Teacher_ID: String(d.data().Teacher_ID || ''), Created_At: d.data().Created_At || '' }));
       return { success: true, data: out, exportedAt: new Date().toISOString() };
     }
 
@@ -540,12 +736,12 @@
     async function wipeData(data) {
       const sheets = Array.from(new Set((data && data.sheets) || [])).filter(n => WIPEABLE[n]);
       if (!sheets.length) return { success: false, error: 'اختر البيانات المطلوب حذفها' };
-      const start = (await metaRef.get()).data();
+      const start = (await T.meta.get()).data();
       const v = (Number(start.counter) || 0) + 1;
       const refs = [];
       let rowsDeleted = 0;
       for (const n of sheets) {
-        (await buckets(n).get()).docs.forEach(d => {
+        (await T.buckets(n).get()).docs.forEach(d => {
           const x = d.data();
           const cnt = Array.isArray(x.list) ? x.list.length : Object.keys(x.rows || {}).length;
           if (!cnt) return;
@@ -561,11 +757,11 @@
         await b.commit();
       }
       const counter = await db.runTransaction(async tx => {
-        const meta = (await tx.get(metaRef)).data();
+        const meta = (await tx.get(T.meta)).data();
         const c = (Number(meta.counter) || 0) + 1; // قواعد الأمان: العداد يزيد 1 فقط (يساوي v ما لم يكتب أحد أثناء الحذف)
         const versions = Object.assign({}, meta.versions || {});
         sheets.forEach(n => { versions[n] = c; });
-        tx.update(metaRef, { counter: c, versions });
+        tx.update(T.meta, { counter: c, versions, at: new Date().toISOString() });
         return c;
       });
       const changes = {}, versions = {};
@@ -578,32 +774,51 @@
       ctx = ctx || {};
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return { success: false, network: true, error: 'لا يوجد اتصال بالإنترنت' };
       try {
+        // كل طلب يحدد مدرسته: الدخول من النموذج، والباقي من الجلسة ('' = المدرسة الأساسية)
+        useSchool(action === 'login' ? (data || {}).school : ctx.school);
         switch (action) {
-          case 'ping': await metaRef.get(); return { success: true, message: 'تم الاتصال بنجاح' };
+          case 'ping': await T.meta.get(); return { success: true, message: 'تم الاتصال بنجاح' };
           case 'login': return await login(data || {});
           case 'setup': return await setup(data || {});
           case 'getData': return await getData((data || {}).versions, (data || {}).force, ctx.since, ctx.cache);
         }
         const user = me || await loadMe();
         if (!user) return { success: false, authError: true, error: 'انتهت الجلسة، سجّل الدخول مرة أخرى' };
+        if (action === 'changePassword') return await changePassword(data || {});
+        const platform = { platformInfo, claimOwner, listSchools, createSchool, updateSchool, schoolUsers, resetSchoolUser };
+        if (platform[action]) {
+          // لوحة المنصة لمديري المدرسة الأساسية فقط (وقواعد الأمان تسمح للمالك وحده)
+          if (T.sid || user.role !== 'admin') return { success: false, error: 'ليس لديك صلاحية لهذه العملية' };
+          return await platform[action](data || {});
+        }
+        // المدرسة المنتهي اشتراكها: للعرض فقط (والنسخة الكاملة مسموحة)
+        if (T.sid && action !== 'exportAll') {
+          const st = await currentSub();
+          if (st.status !== 'active') return subError(st);
+        }
         const adminOnly = { addUser: addUser, deleteUser: deleteUser, resetPassword: resetPassword, setUserPerms: setUserPerms, exportAll: exportAll, wipeData: wipeData };
         if (adminOnly[action]) {
           if (user.role !== 'admin') return { success: false, error: 'ليس لديك صلاحية لهذه العملية' };
           return await adminOnly[action](data || {});
         }
-        if (action === 'changePassword') return await changePassword(data || {});
         return await write(action, data, ctx);
       } catch (e) {
+        if (e && e.badCode) return { success: false, badCode: true, error: e.message };
+        // رفض من الخادم لمدرسة انتهى اشتراكها أثناء العمل: رسالة واضحة بدل «ليس لديك صلاحية»
+        if (e && e.code === 'permission-denied' && T.sid) {
+          const st = await loadSub().catch(() => null);
+          if (st && st.status !== 'active') return subError(st);
+        }
         return friendlyError(e);
       }
     }
 
     async function logout() { me = null; try { await auth.signOut(); } catch (e) { /* ignore */ } }
 
-    return { call, logout, authReady, app, db, auth, bucketOf };
+    return { call, logout, authReady, app, db, auth, bucketOf, school: () => T.sid };
   }
 
-  const api = { create, bucketOf, rowBytes, DOC_LIMIT, PART_BYTES };
+  const api = { create, bucketOf, rowBytes, DOC_LIMIT, PART_BYTES, CODE_RE, normCode };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SchoolFirebase = api;
 })(typeof window !== 'undefined' ? window : globalThis);

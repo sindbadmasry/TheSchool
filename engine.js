@@ -247,7 +247,18 @@ function deleteRow_(name, row) {
   if (i >= 0) { (DEL_[name] = DEL_[name] || {})[id] = MEM_[name][i]; MEM_[name].splice(i, 1); }
   touch_(name, [], [id]);
 }
+/**
+ * أرقام السجلات الجديدة. مع رقم الطلب (seed) تكون ثابتة: نفس العملية على الجهاز بدون نت ثم على الخادم
+ * تعطي نفس الأرقام، فالعمليات التالية في الطابور (مثل حضور لطالب أُضيف بدون نت) تشير لنفس السجل.
+ */
+let ID_SEED_ = null;
+function seedHash_(s) {
+  let a = 0x811c9dc5, b = 5381;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619) >>> 0; b = ((b << 5) + b + c) >>> 0; }
+  return ((a % 46656).toString(36).padStart(3, '0') + (b % 46656).toString(36).padStart(3, '0')).toUpperCase();
+}
 function newId_(prefix) {
+  if (ID_SEED_) return prefix + '-' + fmtDate_(ID_SEED_.at, 'UTC', 'yyMMddHHmmss') + '-' + seedHash_(ID_SEED_.s + ':' + (ID_SEED_.n++));
   return prefix + '-' + fmtDate_(new Date(), 'UTC', 'yyMMddHHmmss') + '-' + Math.random().toString(36).slice(2, 8).toUpperCase();
 }
 const FB_ACTIONS_ = {
@@ -270,12 +281,15 @@ const FB_ACTIONS_ = {
   saveControl: (d, u) => saveControl_(d, u), saveControlScores: (d, u) => saveControlScores_(d, u),
   saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_(), customMode: d => customMode_(d), customToDefault: d => customToDefault_(d)
 };
-function fbRun_(action, data, user, cache) {
+/** opts.seed (رقم الطلب) + opts.at (وقت العملية): أرقام سجلات ثابتة — انظر newId_ */
+function fbRun_(action, data, user, cache, opts) {
   const fn = FB_ACTIONS_[action];
   if (!fn) throw new Error('إجراء غير معروف: ' + action);
   if (!allowed_(action, data || {}, user)) throw new Error('ليس لديك صلاحية لهذه العملية');
   fbBegin_(cache || {});
   CUSTOM_ = false;
+  const at = opts && opts.at ? new Date(opts.at) : new Date();
+  ID_SEED_ = opts && opts.seed ? { s: String(opts.seed), n: 0, at: isNaN(at.getTime()) ? new Date() : at } : null;
   if (data && data._mode === 'custom') {
     if (user.role !== 'admin') throw new Error('الوضع المخصص للمدير فقط');
     CUSTOM_ = true;
@@ -286,7 +300,7 @@ function fbRun_(action, data, user, cache) {
     // حذف فصل/معلم/مادة: تنظيف الوضع الآخر أيضاً (خطة بلا فصل أو معلم)
     if (user.role === 'admin' && (TOUCH_.Classes || TOUCH_.Teachers || TOUCH_.Subjects)) cleanOtherMode_();
     return { result: result, touched: TOUCH_, mem: MEM_, base: BASE_, del: DEL_ };
-  } finally { CUSTOM_ = false; }
+  } finally { CUSTOM_ = false; ID_SEED_ = null; }
 }
 /** خطة الوضع الآخر: حذف بنود لفصول أو مواد محذوفة، وتفريغ معلم محذوف (يحتاج مدرس)، ثم مطابقة جدوله */
 function cleanOtherMode_() {
@@ -2348,7 +2362,7 @@ function loadDemoData_() {
   return { success: true };
 }
 
-const api = { dayPlan: dayPlan_, PAGES, LEVEL_NAMES, ROLE_PERMS, cleanPerms: cleanPerms_, can: can_, userPerms: userPerms_, permSheets: permSheets_, IMPORT_PAGE: IMPORT_PAGE_, CTL_SESSIONS: CTL_SESSIONS_, EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_, gradeName: gradeName_, gradeNo: gradeNo_, nidInfo: nidInfo_ };
+const api = { ACTIONS: Object.keys(FB_ACTIONS_), dayPlan: dayPlan_, PAGES, LEVEL_NAMES, ROLE_PERMS, cleanPerms: cleanPerms_, can: can_, userPerms: userPerms_, permSheets: permSheets_, IMPORT_PAGE: IMPORT_PAGE_, CTL_SESSIONS: CTL_SESSIONS_, EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_, gradeName: gradeName_, gradeNo: gradeNo_, nidInfo: nidInfo_ };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else root.SchoolEngine = api;
 })(typeof self !== 'undefined' ? self : this);

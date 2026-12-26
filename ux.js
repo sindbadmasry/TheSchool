@@ -265,7 +265,8 @@ function uxTools() {
       Object.keys(ch.scores).forEach(sub => { snap[sub] = {}; Object.keys(ch.scores[sub]).forEach(sid => { snap[sub][sid] = ent.map[sub][sid]; }); });
       UX_STATE.autoBusy = true; this.ctlSaveSt = 'saving';
       let res = null;
-      try { res = await this.callApi('saveControlScores', { Year: this.ctlYear, Session: session, Grade: this.cg, Scores: ch.scores }); }
+      // بدون اتصال: يُحفظ على الجهاز (نفس حساب الخادم) ويُرسل عند عودة الاتصال
+      try { res = await this.write('saveControlScores', { Year: this.ctlYear, Session: session, Grade: this.cg, Scores: ch.scores }, { quiet: true }); }
       catch (e) { res = { success: false, error: e.message }; }
       finally { UX_STATE.autoBusy = false; }
       if (res && res.success) {
@@ -281,7 +282,7 @@ function uxTools() {
             cur.base[sub][sid] = stored;
           }));
         }
-        this.ctlSaveSt = this.ctlSaveSt === 'wait' ? 'wait' : (ch.bad ? 'bad' : 'saved');
+        this.ctlSaveSt = this.ctlSaveSt === 'wait' ? 'wait' : (ch.bad ? 'bad' : res.pending ? 'local' : 'saved');
       } else {
         this.ctlSaveSt = res && res.network ? 'offline' : 'error';
         if (res && !res.network && !res.authError && res.error !== 'no url') this.notify(res.error || 'حدث خطأ', 'error');
@@ -289,7 +290,7 @@ function uxTools() {
       if (UX_STATE.autoAgain) { UX_STATE.autoAgain = false; this.ctlAutoSave(); }
     },
     get ctlSaveText() {
-      return { wait: 'جاري الكتابة…', saving: 'جاري الحفظ…', saved: 'اتحفظ ✓', bad: 'فيه درجات غلط (بالأحمر) لم تُحفظ', offline: 'لم يُحفظ — لا يوجد اتصال، اضغط حفظ بعد عودته', error: 'لم يُحفظ تلقائياً — اضغط حفظ' }[this.ctlSaveSt] || '';
+      return { wait: 'جاري الكتابة…', saving: 'جاري الحفظ…', saved: 'اتحفظ ✓', local: 'اتحفظ على الجهاز ✓ — يُرسل عند عودة الاتصال', bad: 'فيه درجات غلط (بالأحمر) لم تُحفظ', offline: 'لم يُحفظ — لا يوجد اتصال، اضغط حفظ بعد عودته', error: 'لم يُحفظ تلقائياً — اضغط حفظ' }[this.ctlSaveSt] || '';
     },
     /**
      * التنقل بين خانات الدرجات كالجدول: Enter أو ↓ للتالي، ↑ أو Shift+Enter للسابق،
@@ -369,8 +370,8 @@ function uxTools() {
         l = [['collect', 'التحصيل', 'fa-money-bill-wave'], ['expenses', 'المصروفات', 'fa-receipt'], this.can('finance', 'e') && ['plans', 'بنود الرسوم', 'fa-list-ul']];
       } else if (id === 'admin') {
         if (!(this.isAdmin || this.can('data'))) return [];
-        cur = this.admView;
-        l = [['classes', 'الفصول', 'fa-door-open'], ['subjects', 'المواد', 'fa-book'], ['teachers', 'المعلمين', 'fa-chalkboard-user'], this.isAdmin && ['users', 'المستخدمين', 'fa-users'], ['settings', 'الإعدادات', 'fa-sliders'], this.isAdmin && ['yearEnd', 'نهاية العام', 'fa-graduation-cap']];
+        cur = this.admView === 'settings' && this.setSec === 'platform' ? 'platform' : this.admView;
+        l = [['classes', 'الفصول', 'fa-door-open'], ['subjects', 'المواد', 'fa-book'], ['teachers', 'المعلمين', 'fa-chalkboard-user'], this.isAdmin && ['users', 'المستخدمين', 'fa-users'], ['settings', 'الإعدادات', 'fa-sliders'], this.isAdmin && ['yearEnd', 'نهاية العام', 'fa-graduation-cap'], this.platTile && ['platform', 'المدارس المشتركة', 'fa-building-columns']];
       }
       return l.filter(Boolean).map(x => ({ k: x[0], name: x[1], icon: x[2], on: this.currentTab === id && cur === x[0] }));
     },
@@ -381,7 +382,7 @@ function uxTools() {
       else if (id === 'timetable') { this.ttView = k; if (k === 'duty') this.loadDuty(); }
       else if (id === 'grades') this.ctlGo(k);
       else if (id === 'finance') this.finView = k;
-      else if (id === 'admin') { if (k === 'yearEnd') this.openPromotion(); else this.admView = k; }
+      else if (id === 'admin') { if (k === 'yearEnd') this.openPromotion(); else if (k === 'platform') this.openPlatform(); else this.admView = k; }
     },
 
     /* ================= البحث السريع ================= */

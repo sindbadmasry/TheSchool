@@ -1466,5 +1466,6 @@ function withTools(base) {
   Object.defineProperties(base, Object.getOwnPropertyDescriptors(schoolTools()));
   if (typeof controlTools === 'function') Object.defineProperties(base, Object.getOwnPropertyDescriptors(controlTools()));
   if (typeof uxTools === 'function') Object.defineProperties(base, Object.getOwnPropertyDescriptors(uxTools()));
+  if (typeof saasTools === 'function') Object.defineProperties(base, Object.getOwnPropertyDescriptors(saasTools()));
   return base;
 }

@@ -23,14 +23,17 @@ function newApp() {
 }
 
 /** عميل مبسّط يحاكي ما يفعله app.js: كاش البيانات + الإصدارات + تطبيق التغييرات */
-function client() {
+function client(school) {
   const app = newApp();
   const b = SchoolFirebase.create({ firebase, app, emulatorAuth: AUTH_URL });
   const c = {
-    b, app, versions: {}, data: {}, since: '',
-    call(action, data, requestId) { return b.call(action, data, { versions: c.versions, since: c.since, requestId, cache: c.data }); },
+    b, app, versions: {}, data: {}, since: '', school: school || '',
+    call(action, data, requestId) {
+      if (action === 'login') data = Object.assign({ school: c.school }, data);
+      return b.call(action, data, { versions: c.versions, since: c.since, requestId, cache: c.data, school: c.school });
+    },
     async sync(force) {
-      const r = await b.call('getData', { versions: force ? {} : c.versions, force: !!force }, { since: c.since, cache: c.data });
+      const r = await b.call('getData', { versions: force ? {} : c.versions, force: !!force }, { since: c.since, cache: c.data, school: c.school });
       ok(r);
       Object.assign(c.data, r.data);
       c.versions = r.versions;
@@ -196,6 +199,21 @@ async function main() {
     await A.sync();
     assert.strictEqual(A.data.FeePayments.filter(p => p.ID === pay.ID).length, 1);
     assert.strictEqual(A.data.FeePayments.find(p => p.ID === pay.ID).Amount, 150);
+    // كل عمليات الكتابة (وليس الإيصالات فقط) تحمل رقم طلب: العملية التي وصلت وانقطع ردها ثم أُعيد إرسالها من طابور الجهاز
+    // لا تتكرر، وأرقام السجلات الجديدة هي نفسها على الجهاز (بدون نت) وعلى الخادم
+    const SchoolEngine = require('../engine.js');
+    const at = Date.parse('2026-12-02T10:00:00Z'), rq = 'reqclass00001';
+    const before = JSON.parse(JSON.stringify(A.data));
+    const cls = { Name: 'فصل برقم طلب', Grade: 'الأول' };
+    const local = SchoolEngine.run('saveClass', cls, { username: 'admin', role: 'admin' }, before, { seed: rq, at });
+    const localId = local.mem.Classes.find(c => c.Name === cls.Name).ID;
+    ok(await A.b.call('saveClass', cls, { versions: A.versions, requestId: rq, at, cache: before, school: '' }));
+    const again = ok(await A.b.call('saveClass', cls, { versions: A.versions, requestId: rq, at, cache: before, school: '' }));
+    assert(again.duplicate, 'retried request applied twice: ' + JSON.stringify(again));
+    await A.sync(true);
+    const made = A.data.Classes.filter(c => c.Name === cls.Name);
+    assert(made.length === 1 && made[0].ID === localId, JSON.stringify({ made, localId }));
+    ok(await A.run('deleteClass', { id: localId }));
   });
 
   let staff, teacher, tch;
@@ -448,6 +466,142 @@ async function main() {
     await F.sync(true);
     assert.strictEqual(F.data.Students.length, 1);
     assert.strictEqual(F.data.Attendance.length, 0);
+  });
+
+
+  await step('منصة لأكثر من مدرسة: المالك، إنشاء مدرسة، العزل التام، والاشتراك (منتهٍ = للعرض فقط، موقوف = ممنوع)', async () => {
+    // OLD_RULES=1: نفس الاختبارات على قواعد الأمان السابقة (قبل نشر القواعد الجديدة): المدرسة الأساسية تعمل،
+    // واللوحة تقول إن القواعد تحتاج نشراً
+    if (process.env.OLD_RULES) {
+      assert.deepStrictEqual(ok(await A.call('platformInfo', {})), { success: true, owner: false, claimable: false, rulesOutdated: true });
+      fail(await A.call('claimOwner', {}), /قواعد الأمان/);
+      return;
+    }
+    const fs = A.app.firestore();
+    const day = 86400000, iso = t => new Date(t).toISOString().slice(0, 10);
+    // قبل التفعيل: لا أحد مالك، والموظف لا يرى اللوحة
+    assert.deepStrictEqual(ok(await A.call('platformInfo', {})), { success: true, owner: false, claimable: true });
+    fail(await staff.call('listSchools', {}), /صلاحية/);
+    fail(await A.call('listSchools', {}), /صلاحية/);
+    // مدير آخر في المدرسة الأساسية (لن يصبح مالكاً بعد التفعيل)
+    ok(await A.run('addUser', { username: 'admin2', password: 'pass123', role: 'admin' }));
+    const A2 = client(); ok(await A2.call('login', { username: 'admin2', password: 'pass123' }));
+    ok(await A.call('claimOwner', {}));
+    assert.deepStrictEqual(ok(await A.call('platformInfo', {})), { success: true, owner: true, claimable: false });
+    fail(await A2.call('claimOwner', {}), /مالك بالفعل/);
+    assert.strictEqual(ok(await A2.call('platformInfo', {})).owner, false);
+    fail(await A2.call('listSchools', {}), /صلاحية/);
+    assert.deepStrictEqual(ok(await A.call('listSchools', {})).schools, []);
+
+    // إنشاء مدرسة: التحقق من البيانات ثم الإنشاء
+    const until = iso(Date.now() + 30 * day);
+    fail(await A.call('createSchool', { code: 'B!', name: 'س', adminUser: 'admin', adminPassword: 'pass123', expiresAt: until }), /كود المدرسة/);
+    fail(await A.call('createSchool', { code: 'beta', name: '', adminUser: 'admin', adminPassword: 'pass123', expiresAt: until }), /اسم المدرسة/);
+    fail(await A.call('createSchool', { code: 'beta', name: 'مدرسة بيتا', adminUser: 'admin', adminPassword: '12', expiresAt: until }), /6 أحرف/);
+    fail(await A.call('createSchool', { code: 'beta', name: 'مدرسة بيتا', adminUser: 'admin', adminPassword: 'pass123', expiresAt: '' }), /تاريخ/);
+    const cr = ok(await A.call('createSchool', { code: 'Beta', name: 'مدرسة بيتا', adminUser: 'admin', adminPassword: 'betapass', expiresAt: until, phone: '01000000000' }));
+    assert.strictEqual(cr.created.code, 'beta');
+    assert.deepStrictEqual(cr.schools.map(x => [x.code, x.name, x.status, x.admin]), [['beta', 'مدرسة بيتا', 'active', 'admin']]);
+    assert(Math.abs(cr.schools[0].expiresAt - new Date(until + 'T23:59:59').getTime()) < 1000);
+    fail(await A.call('createSchool', { code: 'beta', name: 'تكرار', adminUser: 'admin', adminPassword: 'pass123', expiresAt: until }), /مستخدم بالفعل/);
+    // المدير الآخر (ليس مالكاً) لا ينشئ مدارس
+    fail(await A2.call('createSchool', { code: 'gamma', name: 'جاما', adminUser: 'admin', adminPassword: 'pass123', expiresAt: until }), /صلاحية/);
+
+    // الدخول بكود المدرسة: نفس اسم المستخدم admin موجود في المدرستين بكلمتي مرور مختلفتين
+    const B = client('beta');
+    fail(await client('nope').call('login', { username: 'admin', password: 'betapass' }), /كود المدرسة غير صحيح/);
+    fail(await client('a/b').call('login', { username: 'admin', password: 'betapass' }), /كود المدرسة غير صحيح/);
+    fail(await B.call('login', { username: 'admin', password: 'secret1' }), /غير صحيحة/);
+    const bl = ok(await B.call('login', { username: 'admin', password: 'betapass' }));
+    assert.strictEqual(bl.user.school, 'beta');
+    assert.strictEqual(bl.school.name, 'مدرسة بيتا');
+    assert.strictEqual(bl.school.status, 'active');
+    const bs = await B.sync();
+    assert.strictEqual(bs.school.status, 'active');
+    assert.strictEqual(B.data.Settings.find(x => x.Key === 'School_Name').Value, 'مدرسة بيتا');
+    assert.strictEqual(B.data.Students.length, 0);
+    assert.deepStrictEqual(B.data.Users.map(u => u.Username), ['admin']);
+    // حساب مدرسة بيتا لا يدخل المدرسة الأساسية، والعكس
+    fail(await client().call('login', { username: 'admin', password: 'betapass' }), /غير صحيحة/);
+    // بيانات بيتا منفصلة: إضافة فصل وطالب ومستخدم معلم
+    ok(await B.run('saveClass', { Name: 'أولى أ', Grade: '1' }));
+    ok(await B.run('saveStudent', { Name: 'طالب بيتا', Class_ID: B.data.Classes[0].ID }));
+    ok(await B.run('saveTeacher', { Name: 'معلم بيتا' }));
+    ok(await B.run('addUser', { username: 'mona', password: 'monabeta', role: 'teacher', teacherId: B.data.Teachers[0].ID }));
+    const Bt = client('beta');
+    assert.strictEqual(ok(await Bt.call('login', { username: 'mona', password: 'monabeta' })).user.teacherId, B.data.Teachers[0].ID);
+    await Bt.sync();
+    assert.deepStrictEqual(Bt.data.Students.map(x => x.Name), ['طالب بيتا']);
+    // المدرسة الأساسية لم تتأثر
+    const mainCount = (await A.sync(true), A.data.Students.length);
+    assert(!A.data.Students.some(x => x.Name === 'طالب بيتا'));
+    assert.strictEqual(A.data.Settings.find(x => x.Key === 'School_Name').Value, 'مدرسة النور');
+
+    // العزل في قواعد الأمان نفسها (قراءة وكتابة مباشرة على Firestore)
+    const bfs = B.app.firestore();
+    await denied(bfs.collection('data').doc('Students').collection('buckets').get());
+    await denied(bfs.collection('users').get());
+    await denied(bfs.collection('data').doc('Students').collection('buckets').doc('h0').set({ v: 1, m: '9999', rows: {} }));
+    await denied(fs.collection('schools').doc('beta').collection('data').doc('Students').collection('buckets').get()); // المالك لا يقرأ بيانات المدارس
+    await denied(A2.app.firestore().collection('schools').doc('beta').get());
+    // مدير بيتا لا يمد اشتراكه ولا يغيّر حالته ولا يرى المدارس الأخرى
+    await denied(bfs.collection('schools').doc('beta').update({ expiresAt: new Date(Date.now() + 999 * day) }));
+    await denied(bfs.collection('schools').get());
+    // ولا ينشئ حساب دخول لمدرسة أخرى أو للمدرسة الأساسية
+    await denied(bfs.collection('logins').doc('fake-uid').set({ username: 'x', role: 'admin', teacherId: '', active: true }));
+    await denied(bfs.collection('logins').doc('fake-uid').set({ username: 'x', role: 'admin', teacherId: '', active: true, school: 'other' }));
+    // ولا يتحول من مدرسته لمدرسة أخرى
+    const myLogin = (await bfs.collection('logins').doc(B.app.auth().currentUser.uid).get()).data();
+    await denied(bfs.collection('logins').doc(B.app.auth().currentUser.uid).set(Object.assign({}, myLogin, { school: '' })));
+    // ومدير المدرسة الأساسية لا يكتب في بيتا
+    await denied(fs.collection('schools').doc('beta').collection('data').doc('Classes').collection('buckets').doc('all').set({ v: 9, m: '9999', rows: {} }));
+
+    // انتهاء الاشتراك: للعرض فقط
+    ok(await A.call('updateSchool', { code: 'beta', expiresAt: iso(Date.now() - 2 * day) }));
+    const B2 = client('beta');
+    const el = ok(await B2.call('login', { username: 'admin', password: 'betapass' }));
+    assert.strictEqual(el.school.status, 'expired');
+    await B2.sync();
+    assert.deepStrictEqual(B2.data.Students.map(x => x.Name), ['طالب بيتا']);
+    const ex = fail(await B2.call('saveClass', { Name: 'ثانية أ', Grade: '2' }), /انتهى اشتراك/);
+    assert.strictEqual(ex.subscription, 'expired');
+    fail(await B2.call('addUser', { username: 'z', password: 'pass123', role: 'staff' }), /انتهى اشتراك/);
+    ok(await B2.call('exportAll', {}));
+    // جهاز عرف الاشتراك نشطاً قبل الانتهاء: الخادم يرفض والرسالة واضحة
+    fail(await B.call('saveClass', { Name: 'ثانية ب', Grade: '2' }), /انتهى اشتراك/);
+    await denied(bfs.collection('schools').doc('beta').collection('data').doc('Classes').collection('buckets').doc('all').set({ v: 99, m: '9999', rows: {} }));
+
+    // الإيقاف: لا دخول ولا قراءة
+    ok(await A.call('updateSchool', { code: 'beta', status: 'suspended', expiresAt: iso(Date.now() + 60 * day) }));
+    fail(await client('beta').call('login', { username: 'admin', password: 'betapass' }), /موقوف/);
+    const sr = fail(await B2.call('getData', { versions: {} }), /موقوف/);
+    assert(sr.authError);
+    await denied(Bt.app.firestore().collection('schools').doc('beta').collection('data').doc('Students').collection('buckets').get());
+
+    // إعادة التفعيل والتمديد: يعمل من جديد
+    const li = ok(await A.call('updateSchool', { code: 'beta', status: 'active' }));
+    assert.strictEqual(li.schools[0].status, 'active');
+    const B3 = client('beta');
+    ok(await B3.call('login', { username: 'admin', password: 'betapass' }));
+    await B3.sync();
+    ok(await B3.run('saveClass', { Name: 'ثانية أ', Grade: '2' }));
+    assert.strictEqual(B3.data.Classes.length, 2);
+
+    // نسي مدير المدرسة كلمة المرور: المالك يعيّن كلمة جديدة
+    assert.deepStrictEqual(ok(await A.call('schoolUsers', { code: 'beta' })).users.map(u => u.username).sort(), ['admin', 'mona']);
+    fail(await A2.call('resetSchoolUser', { code: 'beta', username: 'admin', password: 'newpass1' }), /صلاحية/);
+    ok(await A.call('resetSchoolUser', { code: 'beta', username: 'admin', password: 'newpass1' }));
+    fail(await client('beta').call('login', { username: 'admin', password: 'betapass' }), /غير صحيحة/);
+    const B4 = client('beta');
+    ok(await B4.call('login', { username: 'admin', password: 'newpass1' }));
+    await B4.sync();
+    assert.strictEqual(B4.data.Classes.length, 2);
+    // آخر نشاط وعدد الكتابات يظهران للمالك
+    const row = ok(await A.call('listSchools', {})).schools[0];
+    assert(row.writes >= 6 && row.lastAt > Date.now() - 600000, JSON.stringify(row));
+    // المدرسة الأساسية تعمل كما هي
+    ok(await A.run('saveStudent', { Name: 'طالب المدرسة الأساسية', Class_ID: A.data.Classes[0].ID }));
+    assert.strictEqual(A.data.Students.length, mainCount + 1);
   });
 
   console.log('all firebase tests passed');

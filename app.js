@@ -269,6 +269,46 @@ const KEY_COLS = { Users: 'Username', Settings: 'Key' };
 /** عمليات تُحفظ فوراً على الجهاز وتُرسل في الخلفية (تنتظر في طابور لو النت مقطوع) */
 const QUEUED = { saveAttendance: 'Attendance', saveExam: 'Exams', saveFeePayment: 'FeePayments', saveExpense: 'Expenses' };
 const DATED_SHEETS = ['Attendance', 'Exams', 'FeePayments', 'Expenses'];
+/* ---- العمل بدون إنترنت ----
+ * كل عملية بيانات تُنفَّذ على الجهاز بنفس محرك الخادم (engine.js) ونفس أرقام السجلات (رقم الطلب)، وتُحفظ في طابور
+ * وتُرسل بالترتيب عند عودة الاتصال. العرض = نسخة الخادم + ما لم يُرسل بعد.
+ * SHADOW_: نسخة الخادم من الجداول التي عليها تعديلات لم تُرسل (باقي الجداول: this.data هي نسخة الخادم نفسها). */
+let SHADOW_ = {};
+/** عمليات المحرك تعمل بدون اتصال؛ حسابات الدخول والتصدير الكامل ولوحة المنصة تحتاج الخادم */
+const canQueue_ = a => !!(window.SchoolEngine && SchoolEngine.ACTIONS.indexOf(a) >= 0);
+/** عملية أحدث لنفس السجل (مثل إعادة حفظ حضور نفس اليوم) تحل محل القديمة التي لم تُرسل */
+function queueKey_(action, d) {
+  if (action === 'saveAttendance') return action + '|' + d.Date + '|' + (d.Kind === 'معلمين' ? '*' : d.Class_ID);
+  if ((action === 'saveExam' || action === 'saveFeePayment' || action === 'saveExpense') && d.ID) return action + '|' + d.ID;
+  return '';
+}
+/** ما غيّرته العملية في كل جدول (نفس شكل رد الخادم): full = الجدول كاملاً، أو rows + deleted */
+function engineChanges_(out) {
+  const ch = {}, full = (window.SchoolEngine && SchoolEngine.FULL_SHEETS) || {};
+  Object.keys(out.touched || {}).forEach(n => {
+    const t = out.touched[n], key = KEY_COLS[n] || 'ID';
+    if (full[n] || t.full) { ch[n] = { full: out.mem[n] }; return; }
+    const idx = {};
+    out.mem[n].forEach(r => { idx[String(r[key])] = r; });
+    const rows = Object.keys(t.ids || {}).map(id => idx[id]).filter(Boolean);
+    const deleted = Object.keys(t.deleted || {}).filter(id => !idx[id]);
+    if (rows.length || deleted.length) ch[n] = { rows, deleted };
+  });
+  return ch;
+}
+/** دمج تغييرات جدول: الصفوف المعدلة/الجديدة/المحذوفة فقط (mark = تعليم الصفوف بأنها لم تُرسل بعد) */
+function mergeChanges_(arr, c, key, mark) {
+  if (c.full) return c.full;
+  let out = (arr || []).slice();
+  const pos = new Map(out.map((r, i) => [String(r[key]), i]));
+  (c.rows || []).forEach(r => {
+    if (mark) r = Object.assign({}, r, { _pending: true });
+    const i = pos.get(String(r[key]));
+    if (i !== undefined) out[i] = r; else { pos.set(String(r[key]), out.length); out.push(r); }
+  });
+  if (c.deleted && c.deleted.length) { const del = new Set(c.deleted.map(String)); out = out.filter(r => !del.has(String(r[key]))); }
+  return out;
+}
 const rid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9]/g, '').slice(0, 24);
 
 function parseJson(v, def) {
@@ -286,7 +326,7 @@ function schoolApp() {
     currentTab: 'home',
     data: EMPTY_DATA(),
     idx: { att: {}, classDays: {}, teacherAtt: {}, paid: {} },
-    loginForm: { username: '', password: '' },
+    loginForm: { username: '', password: '', school: '' },
     toast: { show: false, message: '', type: 'ok', timer: null },
     confirmBox: { show: false, message: '', fn: null },
     apiModal: false,
@@ -348,6 +388,7 @@ function schoolApp() {
     /* ================= التهيئة ================= */
     init() {
       this.fbConfig = parseFbConfig(this.storageGet(FB_CONFIG_KEY)) || defaultFbConfig();
+      if (this.initSaas) this.initSaas();
       this.initTools();
       if (this.initUx) this.initUx();
       const t = this.today();
@@ -374,6 +415,7 @@ function schoolApp() {
         try {
           const s = JSON.parse(saved);
           this.user = s.user; this.token = s.token; this.isLoggedIn = true;
+          this.school = s.school || ''; this.schoolSub = s.sub || null;
           this.loadCache().then(() => {
             // في الوضع اليدوي: نعرض المحفوظ على الجهاز ولا نجلب إلا إن لم يوجد شيء محفوظ
             if (this.syncMode === 'manual' && this.lastSync) { if (this.outbox.length) this.flush(); }
@@ -440,35 +482,66 @@ function schoolApp() {
     /** البيانات كما هي على الخادم (بدون العمليات التي تنتظر الإرسال) — يعتمد عليها محرك Firebase */
     serverData() {
       const out = {};
-      // السجل المعدّل محلياً ينوب عنه أصله كما على الخادم (_orig)، والجديد كلياً لا يُرسل
-      Object.keys(this.data).forEach(n => { const a = this.data[n]; out[n] = a.some(r => r && r._pending) ? a.map(r => (r && r._pending ? r._orig : r)).filter(Boolean) : a; });
+      Object.keys(this.data).forEach(n => { out[n] = n in SHADOW_ ? SHADOW_[n] : this.data[n]; });
       return out;
     },
-    async callApi(action, data = {}, requestId) {
-      if (!this.fbConfig) { this.notify('اضبط إعدادات Firebase من إعدادات الاتصال أولاً', 'error'); return { success: false, error: 'no url' }; }
+    /** البيانات المعروضة (مع ما لم يُرسل بعد) بدون غلاف Alpine — للحساب على الجهاز */
+    viewData() { return window.Alpine && Alpine.raw ? Alpine.raw(this.data) : this.data; },
+    srvSheet(n) { return n in SHADOW_ ? SHADOW_[n] : this.data[n]; },
+    setSrvSheet(n, arr) { if (n in SHADOW_) SHADOW_[n] = arr; else this.data[n] = arr; },
+    /** حساب على الجهاز فقط (معاينة) بنفس محرك الخادم — لا يحفظ شيئاً */
+    localRun(action, data) {
+      try { return Object.assign({ success: true }, window.SchoolEngine.run(action, data, this.user, this.viewData()).result); }
+      catch (e) { return { success: false, error: String((e && e.message) || e) }; }
+    },
+    async callApi(action, data = {}, requestId, at) {
+      if (!this.fbConfig) { this.notify('اضبط إعدادات الاتصال بقاعدة البيانات أولاً', 'error'); return { success: false, error: 'no url' }; }
       let json;
       try {
         const fb = await this.fb();
-        json = await fb.call(action, data, { versions: this.versions, since: this.since, requestId, cache: this.serverData() });
+        // school: مدرسة الجلسة ('' = المدرسة الأساسية)؛ at: وقت العملية الأصلي (أرقام السجلات الجديدة ثابتة)
+        json = await fb.call(action, data, { versions: this.versions, since: this.since, requestId, at, cache: this.serverData(), school: this.school });
       } catch (e) {
-        return { success: false, network: true, error: 'فشل الاتصال بـ Firebase. تأكد من الإنترنت.' };
+        if (action !== 'ping') this.online = false;
+        return { success: false, network: true, error: 'فشل الاتصال بالخادم. تأكد من الإنترنت.' };
       }
+      // الخادم قد يرد نفسه بأن الاتصال مقطوع (network) بدل خطأ
+      if (action !== 'ping') this.online = !(json && json.network);
+      if (json && json.subscription && this.applySub) this.applySub(json);
       if (json && json.authError) { this.notify(json.error, 'error'); this.logout(true); }
       return json;
     },
+    saveSession() { this.storageSet(SESSION_KEY, JSON.stringify({ user: this.user, token: this.token, school: this.school, sub: this.schoolSub })); },
     async run(action, payload, okMsg) {
       if (MODE_ACTIONS[action] && this.custom) payload = Object.assign({}, payload, { _mode: 'custom' });
-      if (QUEUED[action] && (action !== 'saveExam' || payload.ID)) return this.enqueue(action, payload, okMsg);
-      this.loading = true;
-      const res = await this.callApi(action, payload);
-      this.loading = false;
+      const res = await this.write(action, payload, { okMsg });
+      if (res && res.pending) return res;
       if (res && res.success) {
         this.applyChanges(res);
         if (okMsg) this.notify(okMsg);
         return res;
       }
-      if (res && !res.authError && res.error !== 'no url') this.notify(res.error || 'حدث خطأ', 'error');
+      if (res && res.network) this.notify('هذه العملية تحتاج اتصالاً بالإنترنت — جرّبها بعد عودة الاتصال', 'error');
+      else if (res && !res.authError && res.error !== 'no url') this.notify(res.error || 'حدث خطأ', 'error');
       return false;
+    },
+    /**
+     * كتابة واحدة: للخادم مباشرة، أو على الجهاز أولاً وتُرسل لاحقاً (بدون اتصال، أو توجد عمليات سابقة تنتظر الإرسال
+     * فنحافظ على الترتيب، أو الحفظ السريع للحضور والدرجات والإيصالات). الرد: رد الخادم، أو { success, pending } على الجهاز.
+     */
+    async write(action, payload, opts = {}) {
+      // مدرسة انتهى اشتراكها: للعرض فقط
+      if (this.readOnly && action !== 'exportAll' && action !== 'changePassword') return { success: false, error: 'انتهى اشتراك المدرسة — البرنامج للعرض فقط. للتجديد تواصل مع إدارة المنصة.' };
+      const q = canQueue_(action);
+      if (q && (QUEUED[action] || this.outbox.length || !this.online)) return this.enqueue(action, payload, opts.okMsg);
+      // رقم الطلب يمنع التكرار لو انقطع الاتصال بعد وصول العملية، ويثبّت أرقام السجلات الجديدة
+      const requestId = rid(), at = Date.now();
+      if (!opts.quiet) this.loading = true;
+      const res = await this.callApi(action, payload, requestId, at);
+      if (!opts.quiet) this.loading = false;
+      // انقطع الاتصال أثناء الإرسال: نكمل على الجهاز بنفس رقم الطلب (لو كانت وصلت فعلاً لا تتكرر)
+      if (res && res.network && q) return this.enqueue(action, payload, opts.okMsg, requestId, at);
+      return res;
     },
     openApiModal() {
       // الحقل فارغ دائماً: إعدادات قاعدة البيانات الحالية لا تُعرض، ويُلصق فيه إعداد جديد فقط
@@ -506,7 +579,8 @@ function schoolApp() {
       this.loading = false;
       if (res && res.success) {
         this.user = res.user; this.token = res.token; this.isLoggedIn = true; this.currentTab = 'home';
-        this.storageSet(SESSION_KEY, JSON.stringify({ user: res.user, token: res.token }));
+        if (this.rememberSchool) this.rememberSchool(res);
+        this.saveSession();
         this.loginForm.password = '';
         await this.loadCache();
         this.fetchData();
@@ -525,33 +599,38 @@ function schoolApp() {
       }
       if (this.user.username) { idb.del(this.cacheKey()); idb.del(this.outboxKey()); }
       if (this.fbConfig) this.fb().then(f => f.logout()).catch(() => {});
-      this.outbox = []; this.since = '';
+      this.outbox = []; this.since = ''; this.lastSync = 0; SHADOW_ = {};
+      this.schoolSub = null; this.school = '';
+      if (this.plat) this.plat = { loaded: false, owner: false, claimable: false, rulesOutdated: false, schools: [], q: '', filter: '', busy: false };
       this.storageRemove(SESSION_KEY);
       this.isLoggedIn = false; this.token = ''; this.user = { username: '', role: '', teacherId: '' };
       this.data = EMPTY_DATA(); this.versions = {}; this.tt = []; this.ttIndex = { c: {}, t: {}, iss: new WeakMap(), v: 0 }; this.ttDirty = false;
     },
 
     /* ================= المزامنة ================= */
-    cacheKey() { return 'data|' + this.connId + '|' + this.user.username; },
-    outboxKey() { return 'outbox|' + this.connId + '|' + this.user.username; },
+    /** مفاتيح الذاكرة المحلية: لكل مدرسة ومستخدم (المدرسة الأساسية بنفس المفاتيح القديمة) */
+    schoolKey() { return this.school ? this.school + '|' : ''; },
+    cacheKey() { return 'data|' + this.connId + '|' + this.schoolKey() + this.user.username; },
+    outboxKey() { return 'outbox|' + this.connId + '|' + this.schoolKey() + this.user.username; },
     async loadCache() {
       const [c, ob] = await Promise.all([idb.get(this.cacheKey()), idb.get(this.outboxKey())]);
       if (!this.isLoggedIn) return;
       this.outbox = Array.isArray(ob) ? ob : [];
       this.since = (c && c.since !== undefined) ? c.since : this.defaultSince();
       if (!c || !c.data) return;
+      SHADOW_ = {};
       this.data = Object.assign(EMPTY_DATA(), c.data);
       this.versions = c.versions || {};
       this.lastSync = c.savedAt || 0;
-      this.reapplyPending();
+      if (this.outbox.length) this.replayOutbox();
       this.afterData(Object.keys(EMPTY_DATA()), true);
     },
     saveCache() {
       clearTimeout(this.cacheTimer);
       this.cacheTimer = setTimeout(() => {
         if (!this.isLoggedIn) return;
-        // الحقول التي تبدأ بـ _ محسوبة محلياً فلا تُحفظ
-        const data = JSON.parse(JSON.stringify(this.data, (k, v) => (k && k.charAt(0) === '_' ? undefined : v)));
+        // نحفظ نسخة الخادم (ما لم يُرسل في الطابور ويُعاد تطبيقه عند الفتح)؛ الحقول التي تبدأ بـ _ محسوبة محلياً فلا تُحفظ
+        const data = JSON.parse(JSON.stringify(this.serverData(), (k, v) => (k && k.charAt(0) === '_' ? undefined : v)));
         idb.set(this.cacheKey(), { data, versions: JSON.parse(JSON.stringify(this.versions)), since: this.since, savedAt: Date.now() });
       }, 400);
     },
@@ -567,12 +646,15 @@ function schoolApp() {
       if (res && res.success) {
         // تغيّرت صلاحيات المستخدم (مثلاً أُضيفت له المالية): إعادة تحميل كاملة لجلب ما لم يكن مسموحاً له
         const permsChanged = res.me && !force && JSON.stringify(res.me.perms || null) !== JSON.stringify(this.user.perms || null);
-        if (res.me) { this.user = res.me; this.storageSet(SESSION_KEY, JSON.stringify({ user: res.me, token: this.token })); }
+        if (res.me) this.user = res.me;
+        if (this.school && res.school) this.schoolSub = res.school;
+        if (res.me || res.school) this.saveSession();
+        if (this.plat && !this.plat.loaded && this.isAdmin && !this.school) this.loadPlatformInfo();
         if (permsChanged) { setTimeout(() => this.fetchData(true), 0); }
-        const names = Object.keys(res.data || {});
-        names.forEach(n => { this.data[n] = res.data[n]; });
+        let names = Object.keys(res.data || {});
+        names.forEach(n => this.setSrvSheet(n, res.data[n]));
         this.versions = Object.assign({}, res.versions);
-        if (this.outbox.length && names.length) this.reapplyPending();
+        if (names.length && (this.outbox.length || Object.keys(SHADOW_).length)) names = [...new Set(names.concat(this.syncView(true)))];
         this.lastSync = Date.now();
         if (names.length || first) this.afterData(names, first);
         this.saveCache();
@@ -588,104 +670,101 @@ function schoolApp() {
       const changes = res.changes || {};
       const names = Object.keys(changes);
       if (!names.length) return;
-      names.forEach(n => {
-        const c = changes[n];
-        if (c.full) { this.data[n] = c.full; return; }
-        const key = KEY_COLS[n] || 'ID';
-        let arr = (this.data[n] || []).slice();
-        const pos = new Map(arr.map((r, i) => [String(r[key]), i]));
-        (c.rows || []).forEach(r => { const i = pos.get(String(r[key])); if (i !== undefined) arr[i] = r; else { pos.set(String(r[key]), arr.length); arr.push(r); } });
-        if (c.deleted && c.deleted.length) { const del = new Set(c.deleted.map(String)); arr = arr.filter(r => !del.has(String(r[key]))); }
-        this.data[n] = arr;
-      });
+      // على نسخة الخادم (والجداول التي عليها تعديلات لم تُرسل تُحدَّث في العرض عند انتهاء الطابور)
+      names.forEach(n => this.setSrvSheet(n, mergeChanges_(this.srvSheet(n), changes[n], KEY_COLS[n] || 'ID')));
       // نعتمد إصدارات الجداول التي وصلتنا فقط؛ غيرها يُجلب في المزامنة القادمة
       const v = Object.assign({}, this.versions);
       names.forEach(n => { if (res.versions && res.versions[n] !== undefined) v[n] = res.versions[n]; });
       this.versions = v;
-      if (this.outbox.length) this.reapplyPending();
-      this.afterData(names, false);
+      const shown = names.filter(n => !(n in SHADOW_));
+      if (shown.length) this.afterData(shown, false);
       this.saveCache();
     },
     /* ---- الحفظ الفوري + طابور الإرسال ---- */
-    /** يحفظ على الجهاز فوراً ويضيف العملية للطابور، ثم يرسلها في الخلفية */
-    enqueue(action, payload, okMsg) {
+    /** يحفظ على الجهاز فوراً (نفس حساب الخادم) ويضيف العملية للطابور، ثم يرسلها في الخلفية */
+    enqueue(action, payload, okMsg, requestId, at) {
       const data = JSON.parse(JSON.stringify(payload));
       delete data.search;
       if ((action === 'saveFeePayment' || action === 'saveExpense') && !data.ID) data.ID = (action === 'saveFeePayment' ? 'RCP-' : 'EXP-') + rid().slice(0, 12).toUpperCase();
-      const item = { requestId: rid(), action, data, sheet: QUEUED[action], at: Date.now() };
-      const id = this.optimistic(item);
-      if (!id) return false;
-      item.id = id;
-      // عملية أحدث لنفس السجل (مثل إعادة حفظ حضور نفس اليوم) تحل محل القديمة التي لم تُرسل
-      this.outbox = this.outbox.filter(o => !(o.id === id && o.action === action)).concat([item]);
+      const item = { requestId: requestId || rid(), action, data, at: at || Date.now(), key: queueKey_(action, data) };
+      // نفس قواعد الخادم: بيانات غير صحيحة أو بدون صلاحية ← رسالة فورية ولا تدخل الطابور
+      const r = this.applyLocal(item);
+      if (r.error) { this.notify(r.error, 'error'); return false; }
+      const busy = this.flushing ? this.outbox[0] : null;
+      const old = item.key ? this.outbox.filter(o => o.key === item.key && o !== busy) : [];
+      this.outbox = this.outbox.filter(o => old.indexOf(o) < 0).concat([item]);
+      let names = r.names;
+      if (old.length) names = [...new Set(names.concat(this.replayOutbox()))];
       this.saveOutbox();
-      this.afterData([item.sheet], false);
-      this.saveCache();
+      this.afterData(names, false);
       if (okMsg) this.notify(this.online ? okMsg : okMsg + ' على الجهاز — سيُرسل عند عودة الاتصال');
       this.flush();
-      return { success: true, id, pending: true };
+      return Object.assign({}, r.result, { success: true, pending: true, id: (r.result && r.result.id) || data.ID });
     },
     saveOutbox() { idb.set(this.outboxKey(), JSON.parse(JSON.stringify(this.outbox))); },
-    /** نفس ما يكتبه الخادم، لعرضه فوراً قبل وصول الرد */
-    optimistic(item) {
-      const d = item.data, me = this.user.username;
-      let row;
-      if (item.action === 'saveAttendance') {
-        const kind = d.Kind === 'معلمين' ? 'معلمين' : 'طلاب';
-        const recs = {};
-        Object.keys(d.Records || {}).forEach(k => { if (ATT_NAMES[d.Records[k]] && d.Records[k] && !(kind === 'معلمين' && d.Records[k] === 'ه')) recs[k] = d.Records[k]; });
-        const total = kind === 'طلاب' ? this.data.Students.filter(x => String(x.Class_ID) === String(d.Class_ID) && !INACTIVE[x.Status]).length : this.data.Teachers.length;
-        const cnt = c => Object.keys(recs).filter(k => recs[k] === c).length;
-        row = { ID: 'ATT-' + d.Date + '-' + (kind === 'طلاب' ? d.Class_ID : 'TEACHERS'), Date: d.Date, Kind: kind, Class_ID: kind === 'طلاب' ? d.Class_ID : '', Records: JSON.stringify(recs),
-          Present: Math.max(0, total - cnt('غ') - cnt('ع')), Absent: cnt('غ'), Late: cnt('ت'), Excused: cnt('ع'), Escaped: cnt('ه'), Permitted: cnt('إ'), User: me, Updated_At: new Date().toISOString() };
-      } else if (item.action === 'saveExam') {
-        const old = this.data.Exams.find(x => x.ID === d.ID);
-        if (!old) return false;
-        row = Object.assign({}, old, { Name: d.Name, Term: d.Term, Class_ID: d.Class_ID, Subject_ID: d.Subject_ID, Date: d.Date, Max_Score: d.Max_Score, Pass_Score: d.Pass_Score, User: me });
-        if (d.Scores !== undefined) row.Scores = JSON.stringify(d.Scores);
-      } else if (item.action === 'saveFeePayment') {
-        row = { ID: d.ID, Date: d.Date, Student_ID: d.Student_ID, Amount: this.num(d.Amount), Notes: d.Notes || '', User: me };
-      } else if (item.action === 'saveExpense') {
-        row = { ID: d.ID, Date: d.Date, Description: d.Description, Category: d.Category || '', Amount: this.num(d.Amount), Notes: d.Notes || '', User: me };
-      }
-      row._pending = true;
-      const arr = this.data[item.sheet].slice();
-      const i = arr.findIndex(r => r.ID === row.ID);
-      // نحتفظ بنسخة الخادم الأصلية: يحتاجها منطق الحفظ (مثل تعديل امتحان موجود) وتعود لو رُفض التعديل
-      const orig = i >= 0 ? (arr[i]._pending ? arr[i]._orig : arr[i]) : null;
-      if (orig) row._orig = orig; else delete row._orig;
-      if (i >= 0) arr[i] = row; else arr.push(row);
-      this.data[item.sheet] = arr;
-      return row.ID;
+    /** تنفيذ عملية من الطابور على البيانات المعروضة (نفس المحرك ونفس أرقام السجلات): أثرها يظهر فوراً */
+    applyLocal(item) {
+      let out;
+      try { out = window.SchoolEngine.run(item.action, item.data, this.user, this.viewData(), { seed: item.requestId, at: item.at }); }
+      catch (e) { return { error: String((e && e.message) || e) }; }
+      const ch = engineChanges_(out);
+      const names = Object.keys(ch);
+      names.forEach(n => {
+        if (!(n in SHADOW_)) SHADOW_[n] = this.data[n];
+        this.data[n] = mergeChanges_(this.data[n], ch[n], KEY_COLS[n] || 'ID', true);
+      });
+      item.sheets = names;
+      return { result: out.result || {}, names };
     },
-    /** بعد استبدال بيانات من الخادم: نعيد إظهار ما لم يُرسل بعد */
-    reapplyPending() { this.outbox.forEach(o => this.optimistic(o)); },
+    /** العرض من جديد = نسخة الخادم + كل ما في الطابور بالترتيب؛ يرجع الجداول التي تغيّرت */
+    replayOutbox() {
+      const names = new Set(Object.keys(SHADOW_));
+      names.forEach(n => { this.data[n] = SHADOW_[n]; });
+      SHADOW_ = {};
+      // ما لم يعد ممكناً (مثلاً حُذف الفصل من جهاز آخر) لا يظهر، ويقرر الخادم فيه عند الإرسال
+      this.outbox.forEach(item => { const r = this.applyLocal(item); (r.names || []).forEach(n => names.add(n)); });
+      return [...names];
+    },
+    /** بعد وصول بيانات من الخادم: الطابور فارغ ← العرض = نسخة الخادم، وإلا نعيد تطبيق ما لم يُرسل */
+    syncView(silent) {
+      let names;
+      if (this.outbox.length) names = this.replayOutbox();
+      else { names = Object.keys(SHADOW_); names.forEach(n => { this.data[n] = SHADOW_[n]; }); SHADOW_ = {}; }
+      if (!silent && names.length) this.afterData(names, false);
+      return names;
+    },
+    /** للتوافق: إعادة إظهار ما لم يُرسل بعد */
+    reapplyPending() { return this.syncView(); },
     /** إرسال الطابور بالترتيب؛ يتوقف عند انقطاع النت ويكمل لاحقاً */
     async flush() {
       if (this.flushing || !this.outbox.length || !this.isLoggedIn) return;
       this.flushing = true;
+      const refetch = new Set();
       try {
         while (this.outbox.length) {
           const item = this.outbox[0];
-          const res = await this.callApi(item.action, item.data, item.requestId);
+          const res = await this.callApi(item.action, item.data, item.requestId, item.at);
           if (!res || res.network) { this.online = false; break; }
-          this.online = true;
           if (res.authError) break;
           this.outbox = this.outbox.filter(o => o !== item);
           this.saveOutbox();
+          let replay = false;
           if (res.success) {
             if (res.changes && Object.keys(res.changes).length) this.applyChanges(res);
-            else { const v = Object.assign({}, this.versions); delete v[item.sheet]; this.versions = v; this.reapplyPending(); this.afterData([item.sheet], false); this.saveCache(); }
+            // وصلت من قبل (انقطع الرد) أو بلا رد بالتغييرات: نجلب نسخة الخادم الصحيحة لجداولها
+            else (item.sheets || []).forEach(n => refetch.add(n));
           } else {
-            // رفضها الخادم (بيانات غير صحيحة): نلغي الأثر المحلي ونجلب النسخة الصحيحة
-            this.notify('لم يُحفظ: ' + (res.error || 'خطأ') , 'error');
-            const v = Object.assign({}, this.versions); delete v[item.sheet]; this.versions = v;
-            this.data[item.sheet] = this.data[item.sheet].map(r => (r._pending && r.ID === item.id ? r._orig : r)).filter(Boolean);
-            this.reapplyPending(); this.afterData([item.sheet], false); this.saveCache();
+            // رفضها الخادم (بيانات غير صحيحة، أو الاشتراك…): نلغي أثرها المحلي ونجلب النسخة الصحيحة
+            this.notify('لم يُحفظ: ' + (res.error || 'خطأ'), 'error');
+            (item.sheets || []).forEach(n => refetch.add(n));
+            replay = true;
           }
+          if (replay || !this.outbox.length) this.syncView();
+          this.saveCache();
         }
       } finally { this.flushing = false; }
-      if (this.outbox.length === 0 && DATED_SHEETS.some(n => this.versions[n] === undefined) && Object.keys(this.versions).length) this.fetchData();
+      if (refetch.size) { const v = Object.assign({}, this.versions); refetch.forEach(n => { delete v[n]; }); this.versions = v; }
+      if (!this.outbox.length && (refetch.size || (DATED_SHEETS.some(n => this.versions[n] === undefined) && Object.keys(this.versions).length))) this.fetchData();
     },
     get pendingText() {
       const n = this.outbox.length;
@@ -861,7 +940,8 @@ function schoolApp() {
     async customToDefault() {
       if (this.ttDirty) return this.notify('احفظ تعديلات الجدول أو تراجع عنها أولاً', 'error');
       this.loading = true;
-      const pv = await this.callApi('customToDefault', { preview: true });
+      // معاينة فقط: تُحسب على الجهاز بنفس المحرك (تعمل بدون اتصال)
+      const pv = this.localRun('customToDefault', { preview: true });
       this.loading = false;
       if (!pv || !pv.success) return this.notify((pv && pv.error) || 'تعذر الحساب', 'error');
       if (!pv.changed) return this.notify('خطة الافتراضي مطابقة للمخصص بالفعل (مع الإضافات)');
@@ -1652,8 +1732,9 @@ function schoolApp() {
       if (!todo.length) return this.notify('كل المواد موجودة بالفعل', 'error');
       this.loading = true;
       for (const a of todo) {
-        const res = await this.callApi('saveAssignment', { Class_ID: target, Subject_ID: a.Subject_ID, Teacher_ID: a.Teacher_ID, Periods: a.Periods, Max_Per_Day: a.Max_Per_Day });
+        const res = await this.write('saveAssignment', { Class_ID: target, Subject_ID: a.Subject_ID, Teacher_ID: a.Teacher_ID, Periods: a.Periods, Max_Per_Day: a.Max_Per_Day }, { quiet: true });
         if (!res || !res.success) { this.notify(res && res.error || 'خطأ', 'error'); break; }
+        if (!res.pending) this.applyChanges(res);
       }
       this.loading = false;
       this.notify('تم نسخ الخطة. راجع المعلمين المسندين.');
