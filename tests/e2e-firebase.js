@@ -2016,13 +2016,13 @@ function del(url) {
 
   await step('التنقل: شريط الموبايل + «المزيد» + القائمة الجانبية المجمّعة + البحث السريع Ctrl+K', async () => {
     await D(() => { const a = document.body._x_dataStack[0]; a.profile.show = false; a.goTab('home'); });
-    // الموبايل: المدير عنده 7 أقسام ← أهم 4 + «المزيد»
+    // الموبايل: المدير عنده 8 أقسام ← أهم 4 + «المزيد»
     const nb = await D(() => [...document.querySelectorAll('[data-bottom-nav] [data-nav-tab]')].map(e => e.dataset.navTab));
     assert(JSON.stringify(nb) === JSON.stringify(['home', 'attendance', 'timetable', 'students']), JSON.stringify(nb));
     await page.click('[data-more-btn]');
     await page.waitForSelector('[data-more-sheet]', { state: 'visible' });
     const more = await D(() => [...document.querySelectorAll('[data-more-sheet] [data-more-tab]')].map(e => e.dataset.moreTab));
-    assert(JSON.stringify(more) === JSON.stringify(['grades', 'finance', 'admin']), JSON.stringify(more));
+    assert(JSON.stringify(more) === JSON.stringify(['grades', 'finance', 'forms', 'admin']), JSON.stringify(more));
     await shot('n01-more-sheet');
     await page.click('[data-more-tab="finance"]');
     await page.waitForSelector('[data-more-sheet]', { state: 'hidden' });
@@ -2066,7 +2066,7 @@ function del(url) {
     // الكمبيوتر: مجموعات القائمة الجانبية والأقسام الفرعية للصفحة الحالية
     await page.setViewportSize({ width: 1366, height: 860 });
     const g = await D(() => [...document.querySelectorAll('[data-side-group]')].map(e => e.dataset.sideGroup + ':' + [...e.querySelectorAll('[data-side-tab]')].map(b => b.dataset.sideTab).join(',')));
-    assert(JSON.stringify(g) === JSON.stringify(['main:home', 'daily:attendance,timetable', 'academic:students,grades', 'manage:finance,admin']), JSON.stringify(g));
+    assert(JSON.stringify(g) === JSON.stringify(['main:home', 'daily:attendance,timetable', 'academic:students,grades', 'manage:finance,forms,admin']), JSON.stringify(g));
     await page.click('[data-side-tab="timetable"]');
     await page.click('[data-side-sub="timetable:duty"]');
     assert(await D(() => document.body._x_dataStack[0].ttView) === 'duty', 'side sub duty');
@@ -2400,6 +2400,15 @@ function del(url) {
       const ok = await D(v => { const a = document.body._x_dataStack[0]; if (!a.ctl) return false; a.currentTab = 'grades'; a.ctl.view = v; return true; }, v);
       if (ok) await check('ctl:' + v);
     }
+    // النماذج: المكتبة وسجل الصادر والوارد، والمحرر بملء الشاشة
+    for (const v of ['lib', 'out', 'in']) {
+      await D(v => { const a = document.body._x_dataStack[0]; a.currentTab = 'forms'; a.fm.view = v; window.scrollTo(0, 0); }, v);
+      await check('forms:' + v);
+    }
+    await D(() => document.body._x_dataStack[0].fmOpen('enroll'));
+    await page.waitForSelector('[data-fd]', { state: 'visible' });
+    await check('forms:editor');
+    await D(() => { const a = document.body._x_dataStack[0]; a.fdClose(true); a.fm.view = 'lib'; });
     await page.setViewportSize({ width: 390, height: 844 });
     assert(!bad.length, bad.join('\n'));
   });
@@ -2451,6 +2460,192 @@ function del(url) {
     s = await st();
     assert(!s.dark && s.saved === 'light' && s.bg === 'rgb(243, 245, 249)', 'settings → light ' + JSON.stringify(s));
     await page.setViewportSize({ width: 390, height: 844 });
+  });
+
+  await step('النماذج والمراسلات: مكتبة تُملأ تلقائياً، تعديل الورقة، نموذج المدرسة، طباعة/Word/PDF/واتساب، والصادر والوارد بأرقام مسلسلة (وبدون إنترنت)', async () => {
+    const A = (fn, arg) => page.evaluate(fn, arg);
+    const fd = () => A(() => { const d = document.body._x_dataStack[0].fdoc; return { show: d.show, key: d.key, nos: d.nos.slice(), dirty: d.dirty, changed: d.changed, rowId: d.rowId, targets: d.targets.length }; });
+    const download = async fn => { const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), fn()]); return fs.readFileSync(await dl.path()); };
+    await page.setViewportSize({ width: 390, height: 844 });
+    await A(() => { const a = document.body._x_dataStack[0]; a.profile.show = false; a.goTab('home'); a.fm.view = 'lib'; a.fm.cat = ''; a.fm.q = ''; });
+    await tab('النماذج');
+    await page.waitForSelector('[data-fm-lib] [data-fm]');
+    const lib = await A(() => ({ n: document.querySelectorAll('[data-fm-lib] [data-fm]').length, all: FORM_LIB.length, out0: document.body._x_dataStack[0].data.Letters.length }));
+    assert(lib.n === lib.all && lib.all >= 25 && lib.out0 === 0, JSON.stringify(lib));
+    await page.fill('[data-fm-search]', 'استدعا');
+    const q = await A(() => [...document.querySelectorAll('[data-fm-lib] [data-fm]')].map(e => e.dataset.fm));
+    assert(q.includes('summon') && q.length < lib.n, JSON.stringify(q));
+    await page.fill('[data-fm-search]', '');
+    await shot('fm01-library');
+
+    // من ملف الطالب: «نماذج ومراسلات» ← استدعاء ولي أمر ببيانات الطالب
+    const stu = await A(() => { const a = document.body._x_dataStack[0]; const s = a.activeStudents.find(x => x.Guardian_Phone && x.Class_ID) || a.activeStudents[0]; return { id: s.ID, name: s.Name, cls: s.Class_ID }; });
+    await A(id => { const a = document.body._x_dataStack[0]; a.openProfile(a.studentById(id)); }, stu.id);
+    await page.click('[data-stu-forms]');
+    await page.waitForSelector('[data-fm-pick="summon"]', { state: 'visible' });
+    await page.click('[data-fm-pick="summon"]');
+    await page.waitForSelector('[data-fd]', { state: 'visible' });
+    await page.waitForFunction(n => document.getElementById('fdBody').innerText.includes(n), stu.name);
+    await A(() => { document.body._x_dataStack[0].profile.show = false; });
+    // خانة من لوحة البيانات تظهر على الورقة فوراً
+    await page.click('[data-fd-pane="data"]');
+    await page.fill('[data-fd-in="reason"]', 'مناقشة مستوى الطالب الدراسي');
+    await page.click('[data-fd-pane="page"]');
+    await page.waitForFunction(() => document.getElementById('fdBody').innerText.includes('مناقشة مستوى الطالب الدراسي'));
+    // الكتابة على الورقة مباشرة ثم حفظها كنموذج للمدرسة (Ctrl+S): الحقول تُحفظ كرموز لا كأسماء
+    await A(() => { const el = document.getElementById('fdBody'), p = el.querySelector('p'), r = document.createRange(); r.selectNodeContents(p); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); el.focus(); });
+    await page.keyboard.type(' سطر مضاف للتجربة');
+    assert((await fd()).dirty, 'dirty after typing');
+    await shot('fm02-editor');
+    await page.keyboard.press('Control+s');
+    await page.waitForFunction(() => document.body._x_dataStack[0].data.Forms.some(f => f.Base === 'summon' && f.Body.includes('سطر مضاف للتجربة')), null, { timeout: 15000 });
+    const saved = await A(n => { const f = document.body._x_dataStack[0].data.Forms.find(x => x.Base === 'summon'); return { names: f.Body.includes(n), tokens: /\{\{\s*student\.name/.test(f.Body) }; }, stu.name);
+    assert(!saved.names && saved.tokens, JSON.stringify(saved));
+    const f1 = await fd();
+    assert(f1.changed && !f1.dirty, JSON.stringify(f1));
+
+    // طباعة (بدون رقم صادر لهذا النموذج)
+    const html = await printed(() => page.click('[data-fd-print]'), 'fm03-print');
+    assert(html.includes(stu.name) && html.includes('سطر مضاف للتجربة') && html.includes('مناقشة مستوى الطالب الدراسي') && /@page\{size:A4 portrait/.test(html), 'print content');
+    // Word قابل للتعديل: ملف ZIP فيه document.xml بالنص العربي
+    const docx = await download(() => A(() => document.body._x_dataStack[0].fdExport('word')));
+    assert(docx.slice(0, 2).toString() === 'PK' && docx.includes(Buffer.from('word/document.xml')) && docx.includes(Buffer.from(stu.name)) && docx.includes(Buffer.from('سطر مضاف للتجربة')), 'docx');
+    // PDF بمقاس الورقة
+    const pdf = await download(() => A(() => document.body._x_dataStack[0].fdExport('pdf')));
+    assert(pdf.slice(0, 5).toString() === '%PDF-' && pdf.length > 20000 && /\/Count 1\b/.test(pdf.toString('latin1')), 'pdf ' + pdf.length);
+    // واتساب لولي الأمر: النص بدون التوقيعات
+    const [wa] = await Promise.all([page.waitForEvent('popup'), A(() => document.body._x_dataStack[0].fdExport('whats'))]);
+    const waText = decodeURIComponent(wa.url());
+    await wa.close();
+    assert(/wa\.me/.test(waText) && waText.includes(stu.name) && waText.includes('مناقشة مستوى الطالب الدراسي') && !waText.includes('الأخصائي الاجتماعي\n'), waText.slice(0, 200));
+
+    // رقم صادر: يُسأل قبل الطباعة ← يُسجَّل برقم 1 ويُطبع في الترويسة
+    await A(() => document.body._x_dataStack[0].fdSetOpt('num', 1));
+    await page.click('[data-fd-print]');
+    await page.waitForSelector('[data-fd-ask]', { state: 'visible' });
+    await shot('fm04-ask-number');
+    const html2 = await printed(() => page.click('[data-fd-ask-yes]'));
+    const reg1 = await A(() => { const a = document.body._x_dataStack[0]; return { nos: a.fdoc.nos, rows: a.data.Letters.map(l => ({ k: l.Kind, no: +l.No, ref: l.Ref, form: l.Form_ID, subj: l.Subject })) }; });
+    assert(JSON.stringify(reg1.nos) === '[1]' && reg1.rows.length === 1 && reg1.rows[0].k === 'out' && reg1.rows[0].no === 1 && reg1.rows[0].ref === 'S:' + stu.id && reg1.rows[0].form === 'summon', JSON.stringify(reg1));
+    assert(/الرقم[^<]*<\/span>\s*<b>1<\/b>|الرقم:?\s*<[^>]+>\s*1\s*</.test(html2) || html2.includes('>1<'), 'number printed');
+    // مرة ثانية لنفس المستند: لا يُسأل ولا يُسجَّل مرتين
+    await printed(() => page.click('[data-fd-print]'));
+    assert((await A(() => document.body._x_dataStack[0].data.Letters.length)) === 1, 'no double register');
+    await A(() => document.body._x_dataStack[0].fdClose(true));
+
+    // فصل كامل: صفحة لكل طالب وأرقام مسلسلة لكل الصفحات
+    await A(c => { const a = document.body._x_dataStack[0]; a.fmOpen('absence', {}); a.fdoc.cls = c; a.fdPickClass(); a.fdPickOne('__all'); a.fdSetOpt('num', 1); }, stu.cls);
+    const cnt = await A(() => document.body._x_dataStack[0].fdoc.targets.length);
+    assert(cnt > 3, 'class size ' + cnt);
+    await A(() => document.body._x_dataStack[0].fdExport('word'));
+    await page.waitForSelector('[data-fd-ask]', { state: 'visible' });
+    const docx2 = await download(() => page.click('[data-fd-ask-yes]'));
+    const reg2 = await A(() => { const a = document.body._x_dataStack[0], st = a.fdoc.targets.map(id => a.studentById(id).Name); return { nos: a.fdoc.nos, first: st[0], last: st[st.length - 1], n: a.data.Letters.length }; });
+    assert(reg2.nos.length === cnt && reg2.nos[0] === 2 && reg2.nos[cnt - 1] === cnt + 1 && reg2.n === cnt + 1, JSON.stringify(reg2));
+    assert(docx2.includes(Buffer.from(reg2.first)) && docx2.includes(Buffer.from(reg2.last)) && (docx2.toString('utf8').match(/w:type w:val="nextPage"/g) || []).length === cnt - 1, 'class docx');
+    await A(() => document.body._x_dataStack[0].fdClose(true));
+
+    // سجل الصادر: القيود + إعادة الطباعة بنفس الرقم والنص
+    await page.click('[data-fm-tab="out"]');
+    await page.waitForSelector('[data-letter]');
+    assert((await page.locator('[data-letter]').count()) === cnt + 1, 'out rows');
+    await shot('fm05-register-out');
+    await A(() => { const a = document.body._x_dataStack[0], r = a.data.Letters.find(l => +l.No === 1 && l.Kind === 'out'); a.fmReprint(r); });
+    await page.waitForFunction(() => document.body._x_dataStack[0].fdoc.show && document.getElementById('fdBody').innerText.includes('سطر مضاف للتجربة'));
+    const rp = await fd();
+    assert(rp.key === 'summon' && JSON.stringify(rp.nos) === '[1]', JSON.stringify(rp));
+    await A(() => document.body._x_dataStack[0].fdClose(true));
+
+    // سجل الوارد: قيد يدوي برقم 1، والرقم المكرر مرفوض قبل الحفظ
+    await page.click('[data-fm-tab="in"]');
+    await page.click('[data-fm-add]');
+    await page.waitForSelector('[data-fm-regbox]', { state: 'visible' });
+    await page.fill('[data-fm-reg-subject]', 'تعليمات امتحانات نصف العام');
+    await shot('fm06-register-in-add');
+    await page.click('[data-fm-reg-ok]');
+    await page.waitForSelector('[data-fm-regbox]', { state: 'hidden' });
+    await page.waitForSelector('[data-letter]');
+    const in1 = await A(() => document.body._x_dataStack[0].data.Letters.filter(l => l.Kind === 'in').map(l => +l.No));
+    assert(JSON.stringify(in1) === '[1]', JSON.stringify(in1));
+    await page.click('[data-fm-add]');
+    await page.fill('[data-fm-reg-subject]', 'مكرر');
+    await page.fill('[data-fm-reg-no]', '1');
+    await page.click('[data-fm-reg-ok]');
+    const dup = await A(() => document.body._x_dataStack[0].fmReg);
+    assert(dup.show && /مستخدم/.test(dup.err), JSON.stringify(dup));
+    await A(() => { document.body._x_dataStack[0].fmReg.show = false; });
+
+    // البحث السريع يفتح النموذج مباشرة، و«استعادة الأصلي» يحذف تعديل المدرسة
+    await page.click('[data-fm-tab="lib"]');
+    await page.keyboard.press('Control+k');
+    await page.fill('[data-qs-input]', 'استدعاء ولي');
+    const qk = await A(() => document.body._x_dataStack[0].qsResults.map(r => r.key));
+    assert(qk.includes('f:summon'), JSON.stringify(qk));
+    await A(() => { const a = document.body._x_dataStack[0], i = a.qsResults.findIndex(r => r.key === 'f:summon'); a.qsResults[i].go(); a.qs.show = false; });
+    await page.waitForFunction(() => document.getElementById('fdBody').innerText.includes('سطر مضاف للتجربة'));
+    assert((await fd()).changed, 'school version opens');
+    await A(() => document.body._x_dataStack[0].fdRestore());
+    await page.click('button:has-text("تأكيد")');
+    await page.waitForFunction(() => !document.body._x_dataStack[0].data.Forms.some(f => f.Base === 'summon'), null, { timeout: 15000 });
+    await page.waitForFunction(() => document.body._x_dataStack[0].fdoc.show && !document.getElementById('fdBody').innerText.includes('سطر مضاف للتجربة'));
+    await A(() => document.body._x_dataStack[0].fdClose(true));
+
+    // نموذج جديد من الصفر ← «نماذج المدرسة» ثم حذفه
+    await page.click('[data-fm-new]');
+    await page.waitForSelector('[data-fd]', { state: 'visible' });
+    await page.fill('[data-fd-name]', 'شهادة حضور دورة');
+    await page.keyboard.press('Control+s');
+    await page.waitForSelector('[data-fd-saveas-box]', { state: 'visible' });
+    await page.fill('[data-fd-saveas-name]', 'شهادة حضور دورة');
+    await page.click('[data-fd-saveas-ok]');
+    await page.waitForFunction(() => document.body._x_dataStack[0].data.Forms.some(f => f.Name === 'شهادة حضور دورة' && !f.Base && f.Category === 'custom'), null, { timeout: 15000 });
+    await A(() => document.body._x_dataStack[0].fdClose(true));
+    await A(() => { document.body._x_dataStack[0].fm.cat = 'custom'; });
+    const custom = await A(() => [...document.querySelectorAll('[data-fm-lib] [data-fm]')].map(e => e.textContent.trim()));
+    assert(custom.length === 1 && custom[0].includes('شهادة حضور دورة'), JSON.stringify(custom));
+    await A(() => { const a = document.body._x_dataStack[0], f = a.data.Forms.find(x => x.Name === 'شهادة حضور دورة'); a.fmOpen(f.ID); });
+    await page.waitForSelector('[data-fd]', { state: 'visible' });
+    await A(() => document.body._x_dataStack[0].fdDeleteTpl());
+    await page.click('button:has-text("تأكيد")');
+    await page.waitForFunction(() => !document.body._x_dataStack[0].data.Forms.some(f => f.Name === 'شهادة حضور دورة') && !document.body._x_dataStack[0].fdoc.show, null, { timeout: 15000 });
+    await A(() => { document.body._x_dataStack[0].fm.cat = ''; });
+
+    // الترويسة: شكل وسطور وشعار (يُصغّر قبل الحفظ) ← تظهر في كل النماذج
+    await page.click('[data-fm-head]');
+    await page.waitForSelector('[data-fm-headbox]', { state: 'visible' });
+    const png = await page.screenshot({ clip: { x: 0, y: 0, width: 120, height: 120 } });
+    await page.setInputFiles('[data-fm-logo]', { name: 'logo.png', mimeType: 'image/png', buffer: png });
+    await page.waitForFunction(() => /^data:image\//.test(document.body._x_dataStack[0].fmHead.logo));
+    await page.fill('[data-fm-lines]', 'وزارة التربية والتعليم\nمدرسة الاختبار');
+    await shot('fm07-letterhead');
+    await page.click('[data-fm-head-ok]');
+    await page.waitForSelector('[data-fm-headbox]', { state: 'hidden' });
+    await page.waitForFunction(() => document.body._x_dataStack[0].setting('School_Logo', '').startsWith('data:image/'), null, { timeout: 15000 });
+    const head = await A(() => { const a = document.body._x_dataStack[0]; return { h: JSON.parse(a.setting('Form_Head', '{}')), logo: a.setting('School_Logo', '').length }; });
+    assert(JSON.stringify(head.h.lines) === JSON.stringify(['وزارة التربية والتعليم', 'مدرسة الاختبار']) && head.logo > 100 && head.logo <= 160000, JSON.stringify(head));
+    await A(() => document.body._x_dataStack[0].fmOpen('letter'));
+    await page.waitForSelector('[data-fd] .fh-logo');
+    assert(await A(() => document.querySelector('[data-fd] .fh').textContent.includes('مدرسة الاختبار')), 'head lines in editor');
+    await A(() => document.body._x_dataStack[0].fdClose(true));
+
+    // بدون إنترنت: التسجيل في الصادر برقم على الجهاز يُرسل كما هو عند عودة الاتصال
+    await sent();
+    await ctx.setOffline(true);
+    await A(() => window.dispatchEvent(new Event('offline')));
+    await A(() => { const a = document.body._x_dataStack[0]; a.fmOpen('letter'); a.fdInput('subject', 'خطاب بدون إنترنت'); });
+    await A(() => document.body._x_dataStack[0].fdExport('word'));
+    await page.waitForSelector('[data-fd-ask]', { state: 'visible' });
+    await download(() => page.click('[data-fd-ask-yes]'));
+    const off = await A(() => { const a = document.body._x_dataStack[0]; return { nos: a.fdoc.nos, n: a.outbox.length, row: a.data.Letters.some(l => l.Subject.includes('خطاب بدون إنترنت') && l._pending) }; });
+    assert(JSON.stringify(off.nos) === JSON.stringify([cnt + 2]) && off.n === 1 && off.row, JSON.stringify(off));
+    await A(() => document.body._x_dataStack[0].fdClose(true));
+    await ctx.setOffline(false);
+    await A(() => window.dispatchEvent(new Event('online')));
+    await sent();
+    await synced();
+    const on = await A(() => document.body._x_dataStack[0].data.Letters.filter(l => l.Subject.includes('خطاب بدون إنترنت')).map(l => +l.No + ':' + !!l._pending));
+    assert(JSON.stringify(on) === JSON.stringify([(cnt + 2) + ':false']), JSON.stringify(on));
+    await A(() => { const a = document.body._x_dataStack[0]; a.fm.view = 'lib'; a.goTab('home'); });
   });
 
   await step('المدارس المشتركة: المالك يضيف مدرسة من الإعدادات، والمدرسة تدخل بكودها ببيانات منفصلة، والاشتراك (انتهاء/تمديد/إيقاف) وكلمة المرور', async () => {

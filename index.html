@@ -22,6 +22,8 @@
 <script src="tools.js"></script>
 <script src="saas.js"></script>
 <script src="control.js"></script>
+<script src="docx.js"></script>
+<script src="forms.js"></script>
 <script src="printxlsx.js"></script>
 <script src="ux.js"></script>
 <script src="app.js"></script>
@@ -1945,6 +1947,97 @@
       </div></template>
     </div></template>
 
+    <!-- ===================== النماذج والمراسلات ===================== -->
+    <template x-if="currentTab === 'forms'"><div class="tab-pane space-y-4" data-forms>
+      <div class="seg seg-tabs">
+        <button :class="fm.view === 'lib' ? 'on' : ''" @click="fm.view = 'lib'" data-fm-tab="lib"><i class="fa-solid fa-layer-group"></i>النماذج</button>
+        <button :class="fm.view === 'out' ? 'on' : ''" @click="fm.view = 'out'" data-fm-tab="out"><i class="fa-solid fa-paper-plane"></i>الصادر</button>
+        <button :class="fm.view === 'in' ? 'on' : ''" @click="fm.view = 'in'" data-fm-tab="in"><i class="fa-solid fa-inbox"></i>الوارد</button>
+      </div>
+
+      <!-- المكتبة -->
+      <template x-if="fm.view === 'lib'"><div class="space-y-4">
+        <div class="flex gap-2">
+          <div class="relative flex-1">
+            <i class="fa-solid fa-search absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
+            <input type="search" x-model="fm.q" placeholder="ابحث: إفادة، استدعاء، إجازة، شهادة، محضر…" class="inp !pr-10" data-fm-search>
+          </div>
+          <button x-show="can('forms', 'e')" @click="fmNew()" class="btn btn-p" title="نموذج جديد من الصفر" data-fm-new><i class="fa-solid fa-plus"></i><span class="hidden sm:inline">نموذج جديد</span></button>
+          <button x-show="isAdmin" @click="fmOpenHead()" class="btn btn-o" title="الترويسة والشعار والتوقيعات" data-fm-head><i class="fa-solid fa-stamp text-indigo-600"></i><span class="hidden sm:inline">الترويسة</span></button>
+        </div>
+        <div class="flex gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1 pb-0.5" data-fm-cats>
+          <button @click="fm.cat = ''" class="chip whitespace-nowrap" :class="!fm.cat ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'">الكل <span class="opacity-70" x-text="fmCatCount('')"></span></button>
+          <template x-for="c in fmCats" :key="c.k">
+            <button @click="fm.cat = fm.cat === c.k ? '' : c.k" class="chip whitespace-nowrap" :class="fm.cat === c.k ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'"><i class="fa-solid" :class="c.icon"></i><span x-text="c.t"></span> <span class="opacity-70" x-text="fmCatCount(c.k)"></span></button>
+          </template>
+        </div>
+        <div x-show="fmRecent.length && !fm.q && !fm.cat" class="flex items-center gap-2 overflow-x-auto no-scrollbar" data-fm-recent>
+          <span class="text-xs font-black text-slate-500 shrink-0"><i class="fa-solid fa-clock-rotate-left ml-1"></i>مؤخراً:</span>
+          <template x-for="t in fmRecent" :key="'r' + t.key"><button @click="fmOpen(t.key)" class="chip bg-white border text-slate-700 whitespace-nowrap"><i class="fa-solid" :class="t.icon"></i><span x-text="t.t"></span></button></template>
+        </div>
+        <div class="grid sm:grid-cols-2 xl:grid-cols-3 gap-3" data-fm-lib>
+          <template x-for="t in fmLibList" :key="t.key">
+            <button @click="fmOpen(t.key)" class="card fm-card" :data-fm="t.key">
+              <span class="fm-ic" :class="fmCat(t.cat).tone"><i class="fa-solid" :class="t.icon"></i></span>
+              <span class="flex-1 min-w-0">
+                <span class="block font-black text-sm leading-snug" x-text="t.t"></span>
+                <span class="block text-xs font-medium text-slate-500 mt-1 leading-relaxed" x-text="t.d"></span>
+                <span class="flex flex-wrap gap-1 mt-2">
+                  <span class="fm-tag" x-text="FORM_TARGETS[t.o.target] || 'عام'"></span>
+                  <span x-show="t.o.size === 'A5'" class="fm-tag">نصف صفحة A5</span>
+                  <span x-show="t.o.orient === 'landscape'" class="fm-tag">أفقي</span>
+                  <span x-show="t.o.num" class="fm-tag">برقم صادر</span>
+                  <span x-show="t.changed" class="fm-tag !bg-violet-50 !text-violet-700">معدّل للمدرسة</span>
+                </span>
+              </span>
+            </button>
+          </template>
+        </div>
+        <div x-show="!fmLibList.length" class="empty" data-empty="forms"><i class="fa-solid fa-magnifying-glass"></i><p class="t">لا يوجد نموذج مطابق</p><p class="h">جرّب كلمة أخرى، أو أنشئ نموذجاً خاصاً بالمدرسة.</p><div class="a"><button @click="fm.q = ''; fm.cat = ''" class="btn btn-o text-xs"><i class="fa-solid fa-xmark ml-1"></i>مسح البحث</button><button x-show="can('forms', 'e')" @click="fmNew()" class="btn btn-p text-xs"><i class="fa-solid fa-plus ml-1"></i>نموذج جديد</button></div></div>
+        <p class="text-[11px] font-bold text-slate-500 leading-relaxed"><i class="fa-solid fa-circle-info ml-1 text-indigo-500"></i>كل نموذج يُملأ تلقائياً من بيانات الطالب أو المعلم والمدرسة، ويُعدَّل نصه مباشرة على الورقة، ثم يُطبع أو يُحفظ PDF أو Word. الحقول الفارغة تُطبع نقاطاً للكتابة باليد.</p>
+      </div></template>
+
+      <!-- سجل الصادر / الوارد -->
+      <template x-if="fm.view !== 'lib'"><div class="space-y-3" x-init="if (!fm.year) fm.year = fmYear(today())" data-fm-reg>
+        <div class="flex gap-2">
+          <div class="relative flex-1">
+            <i class="fa-solid fa-search absolute right-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
+            <input type="search" x-model="fm.rq" placeholder="بحث بالرقم أو الموضوع أو الجهة" class="inp !pr-10">
+          </div>
+          <select x-model="fm.year" class="inp inp-sm w-32 shrink-0" title="العام الدراسي">
+            <template x-for="y in fmYears" :key="y"><option :value="y" x-text="y" :selected="y === fmYearSel"></option></template>
+          </select>
+        </div>
+        <div class="flex gap-2 items-center justify-between flex-wrap">
+          <p class="text-xs font-black text-slate-500" x-text="fmLetters(fm.view).length + ' قيد في سجل ' + (fm.view === 'in' ? 'الوارد' : 'الصادر')"></p>
+          <div class="flex gap-1.5 flex-wrap">
+            <button x-show="can('forms', 'e')" @click="fmOpenReg(fm.view)" class="chip bg-indigo-600 text-white" data-fm-add><i class="fa-solid fa-plus"></i><span x-text="fm.view === 'in' ? 'تسجيل وارد' : 'قيد صادر يدوي'"></span></button>
+            <button @click="fmPrintReg(fm.view)" class="chip bg-white border text-slate-600"><i class="fa-solid fa-print"></i>طباعة السجل</button>
+            <button @click="toXlsx(() => fmPrintReg(fm.view))" class="chip bg-white border text-slate-600" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="fmPrintReg"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
+          </div>
+        </div>
+        <div class="space-y-2 lg-cards">
+          <template x-for="r in fmLetters(fm.view).slice(0, 300)" :key="r.ID">
+            <div class="card p-3 flex items-center gap-3" data-letter>
+              <span class="fm-no" :class="r.Kind === 'in' ? 'bg-sky-50 text-sky-700' : 'bg-indigo-50 text-indigo-700'"><b class="text-base tabular-nums" x-text="r.No"></b><small class="text-[9.5px] font-bold" x-text="r.Kind === 'in' ? 'وارد' : 'صادر'"></small></span>
+              <div class="flex-1 min-w-0">
+                <p class="font-black text-sm truncate" x-text="r.Subject"></p>
+                <p class="text-xs font-bold text-slate-500 truncate" x-text="[fmFmtDate(r.Date), r.Party, r.Ext_Ref ? 'رقم الجهة ' + r.Ext_Ref : '', r.Notes].filter(Boolean).join(' — ')"></p>
+              </div>
+              <button x-show="r.Form_ID && fmLetterTpl(r)" @click="fmReprint(r)" class="p-2 text-slate-400" title="فتح وإعادة الطباعة بنفس الرقم" data-reprint><i class="fa-solid fa-print"></i></button>
+              <button x-show="can('forms', 'e')" @click="fmOpenReg(r.Kind, r)" class="p-2 text-slate-400" title="تعديل"><i class="fa-solid fa-pen"></i></button>
+              <button x-show="can('forms', 'd')" @click="fmDelLetter(r)" class="p-2 text-rose-400" title="حذف"><i class="fa-solid fa-trash"></i></button>
+            </div>
+          </template>
+        </div>
+        <div x-show="!fmLetters(fm.view).length" class="empty" data-empty="letters"><i class="fa-solid" :class="fm.view === 'in' ? 'fa-inbox' : 'fa-paper-plane'"></i>
+          <p class="t" x-text="fm.rq ? 'لا يوجد قيد مطابق' : (fm.view === 'in' ? 'لا يوجد وارد مسجل في هذا العام' : 'لا يوجد صادر مسجل في هذا العام')"></p>
+          <p class="h" x-text="fm.view === 'in' ? 'سجّل الخطابات الواردة للمدرسة برقم مسلسل وتاريخ ورقم الجهة.' : 'أي نموذج برقم صادر يُسجَّل هنا تلقائياً عند طباعته، برقم مسلسل لكل عام دراسي.'"></p>
+          <div class="a"><button x-show="can('forms', 'e')" @click="fmOpenReg(fm.view)" class="btn btn-p text-xs"><i class="fa-solid fa-plus ml-1"></i><span x-text="fm.view === 'in' ? 'تسجيل وارد' : 'قيد صادر يدوي'"></span></button><button x-show="fm.view === 'out'" @click="fm.view = 'lib'" class="btn btn-o text-xs"><i class="fa-solid fa-layer-group ml-1"></i>مكتبة النماذج</button></div>
+        </div>
+      </div></template>
+    </div></template>
+
     <!-- ===================== الإدارة والإعدادات ===================== -->
     <template x-if="currentTab === 'admin'"><div class="tab-pane space-y-4">
       <div x-show="isAdmin || can('data')" class="grid grid-cols-3 gap-2 lg:flex lg:flex-wrap lg:gap-1.5" data-adm-nav>
@@ -2101,6 +2194,7 @@
             <div class="w-11 h-11 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-black" x-text="String(t.Name).charAt(0)"></div>
             <div class="flex-1 min-w-0"><p class="font-black text-sm" x-text="t.Name"></p><p class="text-xs text-slate-500 font-bold truncate" x-text="[t.Specialty, t.Phone, (t._unav || []).length ? 'غير متاح ' + t._unav.length + ' حصة' : ''].filter(Boolean).join(' — ')"></p><p class="text-[11px] text-indigo-600 font-bold truncate" x-text="teachingOf(t.ID).map(g => subjectName(g.Subject_ID) + ' ' + g.Periods + '×' + g.Classes.length).join(' • ')"></p></div>
             <span class="chip" :class="teacherQuota(t) && teacherLoad(t.ID) > teacherQuota(t) ? 'bg-rose-100 text-rose-700' : 'bg-indigo-50 text-indigo-700'" x-text="loadText(t) + ' حصة'"></span>
+            <button x-show="can('forms')" @click="fmPickFor('teacher', t.ID)" class="p-2 text-slate-400" title="نماذج ومراسلات للمعلم (إجازة، تكليف، إفادة، شكر…)" data-tch-forms><i class="fa-solid fa-file-lines"></i></button>
             <button x-show="can('data', 'e')" @click="openTeacherModal(t)" class="p-2 text-slate-400"><i class="fa-solid fa-pen"></i></button>
             <button x-show="can('data', 'd')" @click="deleteTeacher(t)" class="p-2 text-rose-400"><i class="fa-solid fa-trash"></i></button>
           </div>
@@ -2747,6 +2841,7 @@
           <button x-show="can('finance', 'e') && !isGovFees" @click="openPayModal(profileStudent)" class="btn btn-p text-xs"><i class="fa-solid fa-money-bill-wave ml-1"></i> تحصيل</button>
           <button @click="printIdCards([profileStudent])" class="btn btn-s text-xs"><i class="fa-solid fa-id-card ml-1"></i> بطاقة الطالب</button><button @click="toXlsx(() => printIdCards([profileStudent]))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printIdCards"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           <button x-show="can('students', 'e')" @click="openEnroll()" class="btn btn-s text-xs"><i class="fa-solid fa-file-signature ml-1"></i> إفادة قيد</button>
+          <button x-show="can('forms')" @click="fmPickFor('student', profileStudent.ID)" class="btn btn-s text-xs !text-indigo-700 !bg-indigo-50" data-stu-forms><i class="fa-solid fa-file-lines ml-1"></i> نماذج ومراسلات</button>
           <button x-show="can('students', 'e') && profileStudent.Status !== 'منقول'" @click="openTransfer()" class="btn btn-s text-xs"><i class="fa-solid fa-right-from-bracket ml-1"></i> نقل الطالب</button>
           <button x-show="can('students', 'e') && profileStudent.Status === 'منقول'" @click="undoTransfer()" class="btn btn-s text-xs"><i class="fa-solid fa-rotate-left ml-1"></i> إلغاء النقل</button>
           <button x-show="can('students', 'e')" @click="printTransferFile(profileStudent)" class="btn btn-s text-xs"><i class="fa-solid fa-folder-open ml-1"></i> بيان حالة طالب</button><button x-show="can('students', 'e')" class="btn btn-s text-xs" @click="toXlsx(() => printTransferFile(profileStudent))" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="printTransferFile"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
@@ -3629,6 +3724,336 @@
 </div>
 
 <!-- ===================== نافذة التأكيد ===================== -->
+<!-- ===================== محرر النماذج (صفحة كاملة) ===================== -->
+<div x-show="fdoc.show" x-cloak class="fixed inset-0 z-[800] flex flex-col fd-ov" data-fd>
+  <header class="fd-top">
+    <button @click="fdClose()" class="fd-ib" title="رجوع" data-fd-close><i class="fa-solid fa-arrow-right"></i></button>
+    <span class="fd-ic hidden sm:inline-flex" :class="fmCat(fdoc.cat).tone"><i class="fa-solid" :class="fdoc.icon"></i></span>
+    <div class="min-w-0 flex-1">
+      <template x-if="fdoc.custom && can('forms', 'e')"><input x-model="fdoc.name" @input="fdoc.dirty = true" class="fd-name" aria-label="اسم النموذج" data-fd-name></template>
+      <template x-if="!(fdoc.custom && can('forms', 'e'))"><p class="font-black text-[15px] truncate" x-text="fdoc.name"></p></template>
+      <p class="text-[11px] font-bold text-slate-500 truncate" x-text="fdSubline"></p>
+    </div>
+    <span x-show="fdUi.busy" class="chip bg-indigo-50 text-indigo-700 hidden sm:inline-flex"><i class="fa-solid fa-spinner fa-spin"></i><span x-text="fdUi.busy"></span></span>
+    <button x-show="can('forms', 'e') && fdoc.dirty" @click="fdSaveTpl()" class="btn btn-o hidden md:inline-flex" title="حفظ نص النموذج وشكله للمدرسة (Ctrl+S)" data-fd-save><i class="fa-solid fa-floppy-disk text-indigo-600"></i>حفظ النموذج</button>
+    <button @click="fdExport('print')" class="btn btn-p" title="طباعة (Ctrl+P)" data-fd-print><i class="fa-solid fa-print"></i><span class="hidden sm:inline">طباعة</span></button>
+    <button @click="fdExport('pdf')" class="btn btn-o hidden sm:inline-flex" title="تنزيل PDF" data-fd-pdf><i class="fa-solid fa-file-pdf text-rose-600"></i>PDF</button>
+    <button @click="fdExport('word')" class="btn btn-o hidden sm:inline-flex" title="تنزيل Word قابل للتعديل" data-fd-word><i class="fa-solid fa-file-word text-sky-600"></i>Word</button>
+    <div class="relative">
+      <button @click="fdUi.menu = fdUi.menu === 'more' ? '' : 'more'" class="fd-ib" title="المزيد" data-fd-more><i class="fa-solid fa-ellipsis-vertical"></i></button>
+      <div x-show="fdUi.menu === 'more'" x-cloak @click.outside="fdUi.menu = ''" class="fd-menu left-0" data-fd-menu>
+        <button class="sm:hidden" @click="fdExport('pdf')"><i class="fa-solid fa-file-pdf text-rose-600"></i>تنزيل PDF</button>
+        <button class="sm:hidden" @click="fdExport('word')"><i class="fa-solid fa-file-word text-sky-600"></i>تنزيل Word (قابل للتعديل)</button>
+        <button x-show="fdCanShare" @click="fdExport('share')"><i class="fa-solid fa-share-nodes text-indigo-600"></i>مشاركة PDF</button>
+        <button @click="fdExport('whats')" data-fd-whats><i class="fa-brands fa-whatsapp text-emerald-600"></i><span x-text="fdoc.target === 'student' ? 'إرسال النص لولي الأمر (واتساب)' : fdoc.target === 'teacher' ? 'إرسال النص للمعلم (واتساب)' : 'إرسال النص واتساب'"></span></button>
+        <template x-if="can('forms', 'e')"><div>
+          <hr>
+          <button @click="fdUi.menu = ''; fdSaveTpl()"><i class="fa-solid fa-floppy-disk text-indigo-600"></i><span x-text="fdoc.base ? 'حفظ التعديلات كنموذج للمدرسة' : 'حفظ النموذج'"></span></button>
+          <button @click="fdOpenSaveAs()" data-fd-saveas><i class="fa-solid fa-copy"></i>حفظ نسخة باسم جديد</button>
+          <button x-show="fdoc.base" @click="fdReloadOriginal()"><i class="fa-solid fa-rotate-left"></i>الرجوع للنص الأصلي (في المحرر)</button>
+          <button x-show="fdoc.base && fdoc.changed && can('forms', 'd')" @click="fdRestore()" class="!text-rose-600" data-fd-restore><i class="fa-solid fa-trash-arrow-up"></i>حذف تعديلات المدرسة على النموذج</button>
+          <button x-show="fdoc.custom && fdoc.rowId && can('forms', 'd')" @click="fdDeleteTpl()" class="!text-rose-600" data-fd-del><i class="fa-solid fa-trash"></i>حذف النموذج</button>
+        </div></template>
+        <template x-if="isAdmin"><div><hr><button @click="fdUi.menu = ''; fmOpenHead()"><i class="fa-solid fa-stamp"></i>الترويسة والشعار والتوقيعات</button></div></template>
+      </div>
+    </div>
+  </header>
+
+  <div class="flex-1 min-h-0 flex">
+    <!-- البيانات والشكل -->
+    <aside class="fd-side" :class="fdUi.pane !== 'data' && 'max-lg:hidden'" data-fd-side>
+      <section x-show="fdoc.target === 'student'" class="fd-sec" data-fd-who="student">
+        <h4><i class="fa-solid fa-user-graduate"></i>الطالب</h4>
+        <select x-model="fdoc.cls" @change="fdPickClass()" class="inp inp-sm" title="الفصل">
+          <template x-for="c in classes" :key="c.ID"><option :value="c.ID" x-text="'فصل ' + c.Name + (c.Grade ? ' — ' + c.Grade : '')" :selected="c.ID === fdoc.cls"></option></template>
+        </select>
+        <select @change="fdPickOne($event.target.value)" class="inp inp-sm" data-fd-one>
+          <option value="" :selected="!fdoc.one">بدون اسم — فارغ للكتابة باليد</option>
+          <option value="__all" :selected="fdoc.one === '__all'" x-text="'كل طلاب الفصل (' + fdClassStudents.length + ') — صفحة لكل طالب'"></option>
+          <template x-if="fdoc.one && fdoc.one !== '__all' && !fdClassStudents.some(s => s.ID === fdoc.one)"><option :value="fdoc.one" selected x-text="fdTargetName"></option></template>
+          <template x-for="s in fdClassStudents" :key="s.ID"><option :value="s.ID" x-text="s.Name" :selected="s.ID === fdoc.one"></option></template>
+        </select>
+      </section>
+      <section x-show="fdoc.target === 'teacher'" class="fd-sec" data-fd-who="teacher">
+        <h4><i class="fa-solid fa-chalkboard-user"></i>المعلم</h4>
+        <select @change="fdPickOne($event.target.value)" class="inp inp-sm" data-fd-one-t>
+          <option value="" :selected="!fdoc.one">بدون اسم — فارغ للكتابة باليد</option>
+          <option value="__all" :selected="fdoc.one === '__all'" x-text="'كل المعلمين (' + teachers.length + ') — صفحة لكل معلم'"></option>
+          <template x-for="t in teachers" :key="t.ID"><option :value="t.ID" x-text="t.Name + (t.Specialty ? ' — ' + t.Specialty : '')" :selected="t.ID === fdoc.one"></option></template>
+        </select>
+      </section>
+      <section x-show="fdoc.target !== 'none'" class="fd-sec !pt-0 lg:!-mt-3" x-cloak>
+        <div x-show="fdoc.targets.length > 1" class="fd-nav" data-fd-nav>
+          <button @click="fdNav(-1)" title="السابق"><i class="fa-solid fa-chevron-right"></i></button>
+          <span x-text="(fdoc.ti + 1) + ' من ' + fdoc.targets.length + ': ' + fdTargetName"></span>
+          <button @click="fdNav(1)" title="التالي"><i class="fa-solid fa-chevron-left"></i></button>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="text-xs font-bold text-slate-500 shrink-0">صيغة الكلام:</span>
+          <div class="seg flex-1 !p-0.5">
+            <button :class="fdGender(fdTid) === 'm' && 'on'" @click="fdSetGender('m')" data-fd-g="m">مذكر</button>
+            <button :class="fdGender(fdTid) === 'f' && 'on'" @click="fdSetGender('f')" data-fd-g="f">مؤنث</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="fd-sec" data-fd-fields>
+        <h4><i class="fa-solid fa-keyboard"></i>بيانات المستند</h4>
+        <template x-for="f in fdoc.fields" :key="f.k">
+          <div>
+            <label class="lbl flex items-center gap-1"><span class="flex-1" x-text="f.l"></span><button x-show="can('forms', 'e')" @click="fdDelField(f.k)" class="text-slate-400 hover:text-rose-600 px-1" title="حذف الخانة من النموذج"><i class="fa-solid fa-xmark text-[11px]"></i></button></label>
+            <template x-if="f.t === 'textarea'"><textarea :data-fd-in="f.k" x-model="fdoc.inputs[f.k]" @input="fdRefresh()" rows="3" class="inp inp-sm" placeholder="كل سطر فقرة/بند مستقل"></textarea></template>
+            <template x-if="f.t === 'select'"><select :data-fd-in="f.k" @change="fdInput(f.k, $event.target.value)" class="inp inp-sm"><template x-for="o in f.o" :key="o"><option :value="o" x-text="o" :selected="o === fdoc.inputs[f.k]"></option></template></select></template>
+            <template x-if="f.t !== 'textarea' && f.t !== 'select'"><input :type="f.t" :data-fd-in="f.k" x-model="fdoc.inputs[f.k]" @input="fdRefresh()" :placeholder="fdCalcHint(f.k) || (f.t === 'text' ? 'اتركه فارغاً لتُطبع نقاط' : '')" class="inp inp-sm"></template>
+          </div>
+        </template>
+        <p x-show="!fdoc.fields.length" class="text-xs font-bold text-slate-500">لا توجد خانات إدخال — كل البيانات تُملأ تلقائياً، ويمكن الكتابة مباشرة على الورقة.</p>
+        <button x-show="can('forms', 'e')" @click="fdOpenField()" class="btn btn-s text-xs w-full" data-fd-addfield><i class="fa-solid fa-plus"></i>خانة إدخال جديدة</button>
+        <div class="grid grid-cols-2 gap-2 pt-1">
+          <div><label class="lbl">تاريخ المستند</label><input type="date" x-model="fdoc.date" @input="fdRefresh()" class="inp inp-sm" data-fd-date></div>
+          <div><label class="lbl">رقم الصادر</label><p class="fd-no" x-text="fdNoText" data-fd-no></p></div>
+        </div>
+      </section>
+
+      <section class="fd-sec" data-fd-page-opts>
+        <h4><i class="fa-solid fa-file"></i>شكل الصفحة</h4>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="seg !p-0.5"><button :class="fdoc.opts.size === 'A4' && 'on'" @click="fdSetOpt('size', 'A4')">A4</button><button :class="fdoc.opts.size === 'A5' && 'on'" @click="fdSetOpt('size', 'A5')" data-fd-a5>A5</button></div>
+          <div class="seg !p-0.5"><button :class="fdoc.opts.orient !== 'landscape' && 'on'" @click="fdSetOpt('orient', 'portrait')">رأسي</button><button :class="fdoc.opts.orient === 'landscape' && 'on'" @click="fdSetOpt('orient', 'landscape')" data-fd-land>أفقي</button></div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="lbl">الخط</label><select @change="fdSetOpt('font', $event.target.value)" class="inp inp-sm" data-fd-font><template x-for="(v, k) in FORM_FONTS" :key="k"><option :value="k" x-text="v[0]" :selected="k === fdoc.opts.font"></option></template></select></div>
+          <div><label class="lbl">حجم الخط</label>
+            <div class="flex items-center gap-1"><button @click="fdFs(-1)" class="btn btn-s !min-h-[2.4rem] !px-3" title="تصغير"><i class="fa-solid fa-minus text-[10px]"></i></button><span class="flex-1 text-center text-sm font-black tabular-nums" x-text="fdoc.opts.fs" data-fd-fs></span><button @click="fdFs(1)" class="btn btn-s !min-h-[2.4rem] !px-3" title="تكبير"><i class="fa-solid fa-plus text-[10px]"></i></button></div>
+          </div>
+        </div>
+        <div><label class="lbl">إطار الصفحة</label>
+          <div class="seg !p-0.5"><template x-for="fr in [['none', 'بدون'], ['line', 'خط'], ['double', 'مزدوج'], ['cert', 'شهادة']]" :key="fr[0]"><button :class="fdoc.opts.frame === fr[0] && 'on'" @click="fdSetOpt('frame', fr[0])" x-text="fr[1]"></button></template></div>
+        </div>
+        <label class="fd-check"><input type="checkbox" :checked="!!fdoc.opts.head" @change="fdSetOpt('head', $event.target.checked ? 1 : 0)" data-fd-head> الترويسة (الجهة واسم المدرسة والشعار)</label>
+        <div x-show="fdoc.opts.head" class="seg !p-0.5"><template x-for="hs in [['auto', 'حسب الإعداد'], ['official', 'رسمية'], ['modern', 'في المنتصف']]" :key="hs[0]"><button :class="(fdoc.opts.hs || 'auto') === hs[0] && 'on'" @click="fdSetOpt('hs', hs[0])" x-text="hs[1]"></button></template></div>
+        <label class="fd-check"><input type="checkbox" :checked="!!fdoc.opts.num" @change="fdSetOpt('num', $event.target.checked ? 1 : 0)" data-fd-num> رقم صادر مسلسل (يُسجَّل في الصادر)</label>
+        <label class="fd-check"><input type="checkbox" :checked="fdoc.opts.foot !== 0" @change="fdSetOpt('foot', $event.target.checked ? 1 : 0)"> التذييل (العنوان والهاتف أسفل الصفحة)</label>
+        <template x-if="fdoc.custom"><div class="grid grid-cols-2 gap-2">
+          <div><label class="lbl">النموذج</label><select @change="fdSetOpt('target', $event.target.value)" class="inp inp-sm" data-fd-target><template x-for="(v, k) in FORM_TARGETS" :key="k"><option :value="k" x-text="k === 'none' ? 'عام' : 'لكل ' + (k === 'student' ? 'طالب' : 'معلم')" :selected="k === fdoc.target"></option></template></select></div>
+          <div><label class="lbl">القسم</label><select x-model="fdoc.cat" @change="fdoc.dirty = true" class="inp inp-sm"><template x-for="c in FORM_CATS" :key="c.k"><option :value="c.k" x-text="c.t" :selected="c.k === fdoc.cat"></option></template></select></div>
+        </div></template>
+      </section>
+    </aside>
+
+    <!-- الورقة -->
+    <main class="flex-1 min-w-0 flex flex-col" :class="fdUi.pane !== 'page' && 'max-lg:hidden'">
+      <div class="fd-tools" data-fd-tools>
+        <button @mousedown.prevent @click="fdCmd('undo')" title="تراجع"><i class="fa-solid fa-rotate-left"></i></button>
+        <button @mousedown.prevent @click="fdCmd('redo')" title="إعادة"><i class="fa-solid fa-rotate-right"></i></button>
+        <span class="fd-sep"></span>
+        <select @change="fdBlockStyle($event.target.value)" class="fd-sel" title="نمط الفقرة" data-fd-style>
+          <template x-for="s in FD_STYLE_OPTS" :key="s[0]"><option :value="s[0]" x-text="s[1]" :selected="s[0] === fdUi.blockCls"></option></template>
+        </select>
+        <button @mousedown.prevent @click="fdCmd('bold')" title="عريض"><i class="fa-solid fa-bold"></i></button>
+        <button @mousedown.prevent @click="fdCmd('italic')" title="مائل"><i class="fa-solid fa-italic"></i></button>
+        <button @mousedown.prevent @click="fdCmd('underline')" title="تحته خط"><i class="fa-solid fa-underline"></i></button>
+        <button @mousedown.prevent @click="fdCmd('fontSize', '5')" title="تكبير النص المحدد"><i class="fa-solid fa-text-height"></i><span class="text-[10px]">+</span></button>
+        <button @mousedown.prevent @click="fdCmd('fontSize', '2')" title="تصغير النص المحدد"><i class="fa-solid fa-text-height text-[10px]"></i><span class="text-[10px]">−</span></button>
+        <span class="fd-sep"></span>
+        <button @mousedown.prevent @click="fdCmd('justifyRight')" title="محاذاة لليمين"><i class="fa-solid fa-align-right"></i></button>
+        <button @mousedown.prevent @click="fdCmd('justifyCenter')" title="توسيط"><i class="fa-solid fa-align-center"></i></button>
+        <button @mousedown.prevent @click="fdCmd('justifyFull')" title="ضبط الجانبين"><i class="fa-solid fa-align-justify"></i></button>
+        <button @mousedown.prevent @click="fdCmd('insertOrderedList')" title="قائمة مرقمة"><i class="fa-solid fa-list-ol"></i></button>
+        <button @mousedown.prevent @click="fdCmd('insertUnorderedList')" title="قائمة نقطية"><i class="fa-solid fa-list-ul"></i></button>
+        <button @mousedown.prevent @click="fdCmd('removeFormat')" title="إزالة التنسيق"><i class="fa-solid fa-text-slash"></i></button>
+        <span class="fd-sep"></span>
+        <div class="relative shrink-0">
+          <button @mousedown.prevent @click="fdOpenIns($event)" class="fd-tb !text-indigo-700 !bg-indigo-50" title="إدراج اسم الطالب أو التاريخ أو أي بيان تلقائي" data-fd-insert><i class="fa-solid fa-wand-magic-sparkles"></i>إدراج حقل</button>
+        </div>
+        <button @mousedown.prevent @click="fdOpenTable()" title="إدراج جدول"><i class="fa-solid fa-table"></i></button>
+        <button @mousedown.prevent @click="fdOpenSign()" title="إدراج توقيعات"><i class="fa-solid fa-signature"></i></button>
+        <span class="flex-1"></span>
+        <button @mousedown.prevent @click="fdToggleLabels()" :class="fdUi.labels && 'on'" title="عرض أسماء الحقول بدل القيم" data-fd-labels><i class="fa-solid fa-tags"></i><span class="hidden xl:inline">أسماء الحقول</span></button>
+        <button @mousedown.prevent @click="fdUi.clean = !fdUi.clean" :class="fdUi.clean && 'on'" title="إخفاء تظليل الحقول (معاينة الطباعة)"><i class="fa-solid fa-eye"></i><span class="hidden xl:inline">معاينة</span></button>
+        <span class="fd-sep"></span>
+        <button @mousedown.prevent @click="fdZoom(-0.15)" title="تصغير الورقة" data-fd-zoom-out><i class="fa-solid fa-magnifying-glass-minus"></i></button>
+        <button @mousedown.prevent @click="fdZoom(0)" class="!min-w-[3.2rem] tabular-nums text-xs font-black" title="ملاءمة العرض" x-text="Math.round(fdUi.zoom * 100) + '%'"></button>
+        <button @mousedown.prevent @click="fdZoom(0.15)" title="تكبير الورقة" data-fd-zoom-in><i class="fa-solid fa-magnifying-glass-plus"></i></button>
+      </div>
+      <div x-show="fdUi.menu === 'ins'" x-cloak @click.outside="fdUi.menu = ''" class="fd-menu fd-ins" :style="'position:fixed;' + fdUi.insPos" data-fd-ins>
+        <template x-if="fdoc.fields.length"><div><p class="fd-mh">خانات هذا النموذج</p><template x-for="f in fdoc.fields" :key="f.k"><button @mousedown.prevent @click="fdInsertToken('in.' + f.k)"><i class="fa-solid fa-keyboard text-indigo-500"></i><span x-text="f.l"></span></button></template></div></template>
+        <template x-for="g in fdTokenGroups" :key="g[0]"><div><p class="fd-mh" x-text="g[0]"></p><template x-for="t in g[1]" :key="t[0]"><button @mousedown.prevent @click="fdInsertToken(t[0])" :data-tok="t[0]"><i class="fa-solid fa-circle text-[6px] text-indigo-400"></i><span x-text="t[1]"></span></button></template></div></template>
+        <div><p class="fd-mh">إدراج</p>
+          <button @click="fdOpenField()"><i class="fa-solid fa-keyboard"></i>خانة إدخال جديدة…</button>
+          <button @click="fdOpenGWord()"><i class="fa-solid fa-venus-mars"></i>كلمة حسب النوع (له/لها)…</button>
+        </div>
+      </div>
+      <div x-show="fdUi.overflow" x-cloak class="fd-warn" data-fd-overflow>
+        <i class="fa-solid fa-triangle-exclamation"></i><span>المحتوى أطول من صفحة واحدة — سيُطبع على أكثر من صفحة.</span>
+        <button @click="fdFs(-1)">تصغير الخط</button>
+      </div>
+      <div class="flex-1 overflow-auto fd-stage" data-fd-stage>
+        <div class="fd-doc" :class="fdUi.clean && 'fd-clean'" :style="'zoom:' + fdUi.zoom">
+          <style x-text="fdCss"></style>
+          <section class="fp-sheet" data-fd-page>
+            <div class="fp" :class="'fr-' + (fdoc.opts.frame || 'none')">
+              <span class="contents" x-html="fdOrn"></span>
+              <div class="contents" x-html="fdHead"></div>
+              <div id="fdBody" class="fb" contenteditable="true" spellcheck="false" x-ignore data-fd-body></div>
+              <div class="contents" x-html="fdFoot"></div>
+            </div>
+            <div x-show="fdUi.overflow" class="fd-end"><span>نهاية الصفحة الأولى</span></div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+  <nav class="fd-tabs lg:hidden">
+    <button :class="fdUi.pane === 'data' && 'on'" @click="fdUi.pane = 'data'" data-fd-pane="data"><i class="fa-solid fa-sliders"></i>البيانات والشكل</button>
+    <button :class="fdUi.pane === 'page' && 'on'" @click="fdUi.pane = 'page'; $nextTick(() => fdFit())" data-fd-pane="page"><i class="fa-solid fa-file-lines"></i>الورقة</button>
+  </nav>
+</div>
+
+<!-- اختيار نموذج لطالب أو معلم -->
+<div x-show="fmPick.show" x-cloak class="fixed inset-0 z-[600] modal-ov flex items-end sm:items-center justify-center sm:p-4" @click.self="fmPick.show = false" data-fm-pick>
+  <div class="modal-box bg-white w-full sm:max-w-lg rounded-t-[1.75rem] sm:rounded-[1.75rem] p-5 space-y-3 max-h-[88vh] overflow-y-auto">
+    <div class="flex items-center gap-2"><h3 class="font-black text-lg flex-1"><i class="fa-solid fa-file-lines ml-1 text-indigo-600"></i> نماذج ومراسلات</h3><button @click="fmPick.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button></div>
+    <p class="text-xs font-bold text-slate-500" x-text="'تُملأ تلقائياً ببيانات ' + (fmPick.kind === 'student' ? 'الطالب: ' + ((studentById(fmPick.id) || {}).Name || '') : 'المعلم: ' + ((teacherById(fmPick.id) || {}).Name || ''))"></p>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <template x-for="t in fmPickList" :key="t.key">
+        <button @click="fmOpen(t.key, { targets: [fmPick.id] })" class="flex items-center gap-2.5 p-2.5 rounded-2xl border border-slate-200 hover:bg-slate-50 text-right" :data-fm-pick="t.key">
+          <span class="fm-ic !w-9 !h-9 !text-sm !rounded-xl" :class="fmCat(t.cat).tone"><i class="fa-solid" :class="t.icon"></i></span>
+          <span class="text-sm font-black leading-snug" x-text="t.t"></span>
+        </button>
+      </template>
+    </div>
+  </div>
+</div>
+
+<!-- تسجيل في الصادر قبل الطباعة -->
+<div x-show="fdAsk.show" x-cloak class="fixed inset-0 z-[850] modal-ov flex items-center justify-center p-4" data-fd-ask>
+  <div class="modal-box bg-white w-full max-w-sm rounded-[1.75rem] p-6 space-y-3">
+    <h3 class="font-black text-lg"><i class="fa-solid fa-paper-plane ml-1 text-indigo-600"></i> رقم الصادر</h3>
+    <p class="text-sm font-bold text-slate-600 leading-relaxed" x-text="fdoc.targets.length > 1 ? 'تسجيل المستندات (' + fdoc.targets.length + ') في سجل الصادر بأرقام مسلسلة من ' + fmNextNo('out', fmYear(fdoc.date)) + ' إلى ' + (fmNextNo('out', fmYear(fdoc.date)) + fdoc.targets.length - 1) + '، وطباعة كل رقم على ورقته؟' : 'تسجيل المستند في سجل الصادر برقم ' + fmNextNo('out', fmYear(fdoc.date)) + ' وطباعة الرقم في الترويسة؟'"></p>
+    <button @click="fdAskAnswer(true)" class="w-full py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm" data-fd-ask-yes><i class="fa-solid fa-check ml-1"></i>تسجيل في الصادر ثم المتابعة</button>
+    <button @click="fdAskAnswer(false)" class="w-full py-3 bg-slate-100 rounded-2xl font-black text-sm" data-fd-ask-no>متابعة بدون رقم (يُكتب باليد)</button>
+    <button @click="fdAsk.show = false" class="w-full py-2 text-slate-500 font-bold text-sm">إلغاء</button>
+  </div>
+</div>
+
+<!-- تعديل قيمة حقل في هذا المستند -->
+<div x-show="fdChip.show" x-cloak class="fixed inset-0 z-[850] modal-ov flex items-center justify-center p-4" @click.self="fdChip.show = false" data-fd-chip>
+  <div class="modal-box bg-white w-full max-w-sm rounded-[1.75rem] p-6 space-y-3">
+    <template x-if="fdChip.kind === 'g'"><div class="space-y-3">
+      <h3 class="font-black text-lg">كلمة حسب النوع</h3>
+      <p class="text-sm font-bold text-slate-600 leading-relaxed">هذه الكلمة تتغير تلقائياً حسب نوع صاحب المستند (مذكر/مؤنث). غيّر النوع من «صيغة الكلام» في لوحة البيانات.</p>
+      <div class="seg"><button :class="fdGender(fdTid) === 'm' && 'on'" @click="fdSetGender('m')">مذكر</button><button :class="fdGender(fdTid) === 'f' && 'on'" @click="fdSetGender('f')">مؤنث</button></div>
+      <button @click="fdChip.show = false" class="w-full py-3 bg-slate-100 rounded-2xl font-black text-sm">تم</button>
+    </div></template>
+    <template x-if="fdChip.kind !== 'g'"><div class="space-y-3">
+      <h3 class="font-black text-lg" x-text="fdChip.label"></h3>
+      <p class="text-xs font-bold text-slate-500 leading-relaxed" x-text="fdChip.kind === 'school' ? 'من إعدادات المدرسة. التعديل هنا لهذا المستند فقط — للتعديل الدائم غيّره من الإعدادات.' : 'من بيانات ' + (fdChip.kind === 'student' ? 'الطالب' : 'المعلم') + '. التعديل هنا لهذا المستند فقط ولا يغيّر البيانات.'"></p>
+      <input x-model="fdChip.v" class="inp" @keydown.enter="fdChipSave()" data-fd-chip-input>
+      <div class="flex gap-2"><button @click="fdChip.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button><button @click="fdChipSave()" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm" data-fd-chip-ok>تطبيق</button></div>
+      <button x-show="fdChip.has" @click="fdChipSave(true)" class="w-full py-2 text-indigo-600 font-black text-sm"><i class="fa-solid fa-rotate-left ml-1"></i>الرجوع للقيمة الأصلية</button>
+    </div></template>
+  </div>
+</div>
+
+<!-- حفظ نسخة باسم جديد -->
+<div x-show="fdSaveAs.show" x-cloak class="fixed inset-0 z-[850] modal-ov flex items-center justify-center p-4" data-fd-saveas-box>
+  <div class="modal-box bg-white w-full max-w-sm rounded-[1.75rem] p-6 space-y-3">
+    <h3 class="font-black text-lg"><i class="fa-solid fa-copy ml-1 text-indigo-600"></i> حفظ في نماذج المدرسة</h3>
+    <div><label class="lbl">اسم النموذج</label><input x-model="fdSaveAs.name" class="inp" maxlength="120" @keydown.enter="fdDoSaveAs()" data-fd-saveas-name></div>
+    <div><label class="lbl">القسم</label><select x-model="fdSaveAs.cat" class="inp"><template x-for="c in FORM_CATS" :key="c.k"><option :value="c.k" x-text="c.t" :selected="c.k === fdSaveAs.cat"></option></template></select></div>
+    <div class="flex gap-2"><button @click="fdSaveAs.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button><button @click="fdDoSaveAs()" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm" data-fd-saveas-ok>حفظ</button></div>
+  </div>
+</div>
+
+<!-- خانة إدخال جديدة / كلمة حسب النوع -->
+<div x-show="fdField.show" x-cloak class="fixed inset-0 z-[850] modal-ov flex items-center justify-center p-4" data-fd-field>
+  <div class="modal-box bg-white w-full max-w-sm rounded-[1.75rem] p-6 space-y-3">
+    <template x-if="fdField.t !== 'gword'"><div class="space-y-3">
+      <h3 class="font-black text-lg"><i class="fa-solid fa-keyboard ml-1 text-indigo-600"></i> خانة إدخال جديدة</h3>
+      <p class="text-xs font-bold text-slate-500">تظهر في لوحة البيانات ويُكتب فيها قبل كل طباعة، وتوضع على الورقة مكان المؤشر.</p>
+      <div><label class="lbl">اسم الخانة</label><input x-model="fdField.l" class="inp" maxlength="60" placeholder="مثال: سبب الغياب" data-fd-field-l></div>
+      <div><label class="lbl">النوع</label><select x-model="fdField.t" class="inp"><template x-for="t in FORM_FIELD_TYPES" :key="t[0]"><option :value="t[0]" x-text="t[1]"></option></template></select></div>
+      <div x-show="fdField.t === 'select'"><label class="lbl">الاختيارات (مفصولة بفاصلة)</label><input x-model="fdField.o" class="inp" placeholder="مثال: عارضة، اعتيادية، مرضية"></div>
+      <div x-show="fdField.t !== 'select'"><label class="lbl">قيمة مبدئية (اختياري)</label><input x-model="fdField.d" class="inp"></div>
+      <div class="flex gap-2"><button @click="fdField.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button><button @click="fdAddField()" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm" data-fd-field-ok>إضافة</button></div>
+    </div></template>
+    <template x-if="fdField.t === 'gword'"><div class="space-y-3">
+      <h3 class="font-black text-lg"><i class="fa-solid fa-venus-mars ml-1 text-indigo-600"></i> كلمة حسب النوع</h3>
+      <p class="text-xs font-bold text-slate-500">تُكتب الصيغة المناسبة تلقائياً حسب نوع الطالب أو المعلم.</p>
+      <div class="grid grid-cols-2 gap-2"><div><label class="lbl">للمذكر</label><input x-model="fdField.l" class="inp" placeholder="له"></div><div><label class="lbl">للمؤنث</label><input x-model="fdField.o" class="inp" placeholder="لها"></div></div>
+      <div class="flex gap-2"><button @click="fdField.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button><button @click="fdAddGWord()" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm">إدراج</button></div>
+    </div></template>
+  </div>
+</div>
+
+<!-- إدراج توقيعات -->
+<div x-show="fdSign.show" x-cloak class="fixed inset-0 z-[850] modal-ov flex items-center justify-center p-4" data-fd-sign>
+  <div class="modal-box bg-white w-full max-w-sm rounded-[1.75rem] p-6 space-y-3">
+    <h3 class="font-black text-lg"><i class="fa-solid fa-signature ml-1 text-indigo-600"></i> إدراج توقيعات</h3>
+    <div class="grid grid-cols-2 gap-2"><template x-for="r in FD_SIGN_ROLES" :key="r[0]"><label class="fd-check p-2 rounded-xl border border-slate-200"><input type="checkbox" x-model="fdSign.roles[r[0]]"><span x-text="r[1]"></span></label></template></div>
+    <div class="flex gap-2"><button @click="fdSign.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button><button @click="fdInsertSigns()" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm">إدراج</button></div>
+  </div>
+</div>
+
+<!-- إدراج جدول -->
+<div x-show="fdTable.show" x-cloak class="fixed inset-0 z-[850] modal-ov flex items-center justify-center p-4" data-fd-table>
+  <div class="modal-box bg-white w-full max-w-sm rounded-[1.75rem] p-6 space-y-3">
+    <h3 class="font-black text-lg"><i class="fa-solid fa-table ml-1 text-indigo-600"></i> إدراج جدول</h3>
+    <div class="grid grid-cols-2 gap-2"><div><label class="lbl">عدد الصفوف</label><input type="number" min="1" max="40" x-model.number="fdTable.rows" class="inp"></div><div><label class="lbl">عدد الأعمدة</label><input type="number" min="1" max="10" x-model.number="fdTable.cols" class="inp"></div></div>
+    <label class="fd-check"><input type="checkbox" x-model="fdTable.head"> صف عناوين مظلل</label>
+    <div class="flex gap-2"><button @click="fdTable.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button><button @click="fdInsertTable()" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm">إدراج</button></div>
+  </div>
+</div>
+
+<!-- قيد في الصادر أو الوارد -->
+<div x-show="fmReg.show" x-cloak class="fixed inset-0 z-[600] modal-ov flex items-center justify-center p-4" data-fm-regbox>
+  <div class="modal-box bg-white w-full max-w-md rounded-[1.75rem] p-6 space-y-3 max-h-[92vh] overflow-y-auto">
+    <h3 class="font-black text-lg"><i class="fa-solid ml-1 text-indigo-600" :class="fmReg.kind === 'in' ? 'fa-inbox' : 'fa-paper-plane'"></i> <span x-text="(fmReg.id ? 'تعديل قيد ' : 'قيد جديد في ') + (fmReg.kind === 'in' ? 'الوارد' : 'الصادر')"></span></h3>
+    <div class="grid grid-cols-2 gap-2">
+      <div><label class="lbl" x-text="fmReg.kind === 'in' ? 'رقم الوارد' : 'رقم الصادر'"></label><input type="number" min="1" x-model="fmReg.No" class="inp" data-fm-reg-no></div>
+      <div><label class="lbl">التاريخ</label><input type="date" x-model="fmReg.Date" class="inp"></div>
+    </div>
+    <div><label class="lbl">الموضوع</label><input x-model="fmReg.Subject" class="inp" maxlength="200" data-fm-reg-subject></div>
+    <div><label class="lbl" x-text="fmReg.kind === 'in' ? 'الجهة الوارد منها' : 'الجهة المرسل إليها'"></label><input x-model="fmReg.Party" class="inp" maxlength="150" :placeholder="fmReg.kind === 'in' ? 'مثال: الإدارة التعليمية' : ''"></div>
+    <div x-show="fmReg.kind === 'in'"><label class="lbl">رقم الخطاب لدى الجهة</label><input x-model="fmReg.Ext_Ref" class="inp" maxlength="60"></div>
+    <div><label class="lbl">ملاحظات (الإجراء المتخذ، الحفظ في ملف…)</label><textarea x-model="fmReg.Notes" rows="2" class="inp" maxlength="500"></textarea></div>
+    <p x-show="fmReg.err" class="text-xs font-black text-rose-600 bg-rose-50 rounded-xl p-2.5" x-text="fmReg.err"></p>
+    <div class="flex gap-2 modal-act"><button @click="fmReg.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button><button @click="fmSaveReg()" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm" data-fm-reg-ok>حفظ</button></div>
+  </div>
+</div>
+
+<!-- الترويسة والشعار والتوقيعات (المدير) -->
+<div x-show="fmHead.show" x-cloak class="fixed inset-0 z-[850] modal-ov flex items-end sm:items-center justify-center sm:p-4" data-fm-headbox>
+  <div class="modal-box bg-white w-full sm:max-w-xl rounded-t-[1.75rem] sm:rounded-[1.75rem] p-5 sm:p-6 space-y-3 max-h-[92vh] overflow-y-auto">
+    <div class="flex items-center gap-2"><h3 class="font-black text-lg flex-1"><i class="fa-solid fa-stamp ml-1 text-indigo-600"></i> الترويسة والشعار والتوقيعات</h3><button @click="fmHead.show = false" class="text-slate-400 text-xl"><i class="fa-solid fa-xmark"></i></button></div>
+    <div class="fm-head-pv" x-html="fmHeadPreview" data-fm-head-pv></div>
+    <div><label class="lbl">شكل الترويسة</label>
+      <div class="seg !p-0.5"><template x-for="s in FORM_HEAD_STYLES" :key="s[0]"><button :class="fmHead.style === s[0] && 'on'" @click="fmHead.style = s[0]" :title="s[1]" x-text="{ official: 'رسمية', modern: 'في المنتصف', plain: 'ورق مطبوع' }[s[0]]"></button></template></div>
+      <p class="text-[11px] font-bold text-slate-500 mt-1" x-text="(FORM_HEAD_STYLES.find(s => s[0] === fmHead.style) || [])[1]"></p>
+    </div>
+    <div class="flex items-center gap-3">
+      <span class="lbl !mb-0">اللون:</span>
+      <template x-for="c in FORM_HEAD_COLORS" :key="c[0]"><button @click="fmHead.color = c[0]" class="fm-sw" :class="fmHead.color === c[0] && 'on'" :style="'background:' + c[0]" :title="c[1]"></button></template>
+    </div>
+    <div class="flex items-center gap-3">
+      <div class="w-16 h-16 rounded-2xl border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0"><img x-show="fmHead.logo" :src="fmHead.logo" class="max-w-full max-h-full object-contain" alt=""><i x-show="!fmHead.logo" class="fa-solid fa-image text-slate-300 text-xl"></i></div>
+      <div class="flex-1 space-y-1.5">
+        <p class="text-xs font-bold text-slate-500">شعار المدرسة أو الوزارة (يُصغّر تلقائياً)</p>
+        <div class="flex gap-2"><label class="btn btn-s text-xs cursor-pointer"><i class="fa-solid fa-upload"></i><span x-text="fmHead.busy ? 'جاري التجهيز…' : 'اختيار صورة'"></span><input type="file" accept="image/*" class="hidden" @change="fmLogoFile($event)" data-fm-logo></label><button x-show="fmHead.logo" @click="fmHead.logo = ''" class="btn btn-s text-xs text-rose-600"><i class="fa-solid fa-trash"></i>حذف</button></div>
+      </div>
+    </div>
+    <div><label class="lbl">سطور الجهة (سطر لكل جهة — اتركها فارغة للتلقائي)</label><textarea x-model="fmHead.lines" rows="3" class="inp" :placeholder="fmAutoLines.join('\n') || 'مديرية التربية والتعليم ب…\nإدارة … التعليمية\nمدرسة …'" data-fm-lines></textarea></div>
+    <div class="grid sm:grid-cols-2 gap-2">
+      <div><label class="lbl">اسم وكيل المدرسة</label><input x-model="fmHead.vice" class="inp" maxlength="100"></div>
+      <div><label class="lbl">عنوان المدرسة</label><input x-model="fmHead.address" class="inp" maxlength="200"></div>
+    </div>
+    <div><label class="lbl">تذييل الصفحة (اختياري — بدلاً من العنوان والهاتف)</label><input x-model="fmHead.foot" class="inp" maxlength="200" placeholder="مثال: البريد الإلكتروني — صفحة المدرسة"></div>
+    <p class="text-[11px] font-bold text-slate-500">اسم المدرسة والمدير والمحافظة والإدارة والهاتف تُؤخذ من الإعدادات العامة.</p>
+    <div class="flex gap-2 modal-act"><button @click="fmHead.show = false" class="flex-1 py-3 bg-slate-100 rounded-2xl font-black text-sm">إلغاء</button><button @click="fmSaveHead()" :disabled="fmHead.busy" class="flex-1 py-3 bg-indigo-600 text-white rounded-2xl font-black text-sm" data-fm-head-ok>حفظ</button></div>
+  </div>
+</div>
+
 <div x-show="confirmBox.show" x-cloak class="fixed inset-0 z-[3500] modal-ov flex items-center justify-center p-4">
   <div class="modal-box bg-white w-full max-w-sm rounded-[1.75rem] p-6 text-center">
     <div class="w-16 h-16 rounded-full mx-auto flex items-center justify-center text-2xl mb-3" :class="confirmBox.ok ? 'bg-indigo-100 text-indigo-600' : 'bg-rose-100 text-rose-600'"><i class="fa-solid" :class="confirmBox.icon || (confirmBox.ok ? 'fa-print' : 'fa-triangle-exclamation')"></i></div>

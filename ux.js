@@ -4,10 +4,10 @@
  *  - البحث السريع (Ctrl+K): طالب / معلم / فصل / صفحة، ويفتح المكان المناسب مباشرة.
  */
 /** ترتيب الأقسام في القائمة الجانبية وشريط الموبايل (الأهم أولاً؛ ما بعد الرابع يذهب لـ«المزيد» في الموبايل) */
-const UX_ORDER = ['home', 'attendance', 'timetable', 'students', 'grades', 'finance', 'admin'];
+const UX_ORDER = ['home', 'attendance', 'timetable', 'students', 'grades', 'finance', 'forms', 'admin'];
 const UX_BOTTOM_MAX = 5;
 /** مجموعات القائمة الجانبية */
-const UX_GROUPS = [['main', '', ['home']], ['daily', 'اليومي', ['attendance', 'timetable']], ['academic', 'الأكاديمي', ['students', 'grades']], ['manage', 'الإدارة', ['finance', 'admin']]];
+const UX_GROUPS = [['main', '', ['home']], ['daily', 'اليومي', ['attendance', 'timetable']], ['academic', 'الأكاديمي', ['students', 'grades']], ['manage', 'الإدارة', ['finance', 'forms', 'admin']]];
 const UX_QS_MAX = 6;
 /** حالة غير تفاعلية (مؤقتات وأعلام) خارج بيانات Alpine */
 const UX_STATE = { init: false, flashT: 0, del: null, delT: 0, fe: '', autoT: 0, autoBusy: false, autoAgain: false };
@@ -368,6 +368,9 @@ function uxTools() {
         if (this.isGovFees) return [];
         cur = this.finView;
         l = [['collect', 'التحصيل', 'fa-money-bill-wave'], ['expenses', 'المصروفات', 'fa-receipt'], this.can('finance', 'e') && ['plans', 'بنود الرسوم', 'fa-list-ul']];
+      } else if (id === 'forms') {
+        cur = this.fm.view;
+        l = [['lib', 'مكتبة النماذج', 'fa-layer-group'], ['out', 'سجل الصادر', 'fa-paper-plane'], ['in', 'سجل الوارد', 'fa-inbox']];
       } else if (id === 'admin') {
         if (!(this.isAdmin || this.can('data'))) return [];
         cur = this.admView === 'settings' && this.setSec === 'platform' ? 'platform' : this.admView;
@@ -382,6 +385,7 @@ function uxTools() {
       else if (id === 'timetable') { this.ttView = k; if (k === 'duty') this.loadDuty(); }
       else if (id === 'grades') this.ctlGo(k);
       else if (id === 'finance') this.finView = k;
+      else if (id === 'forms') this.fm.view = k;
       else if (id === 'admin') { if (k === 'yearEnd') this.openPromotion(); else if (k === 'platform') this.openPlatform(); else this.admView = k; }
     },
 
@@ -444,6 +448,12 @@ function uxTools() {
         const main = this.can('students') ? () => { this.goTab('students'); this.stuSearch = ''; this.stuStatus = 'نشط'; this.stuClass = String(c.ID); } : acts.length ? acts[0].go : null;
         if (main) out.push({ key: 'c:' + c.ID, kind: 'class', name: 'فصل ' + c.Name, hint: (c.Grade ? c.Grade + ' • ' : '') + n + ' طالب', icon: 'fa-solid fa-door-open', go: main, acts: this.can('students') ? acts : acts.slice(1) });
       });
+      // النماذج: تفتح في المحرر مباشرة
+      if (this.can('forms') && this.fmTemplates) {
+        this.fmTemplates.filter(t => match(nameKey(t.t + ' ' + t.d))).slice(0, UX_QS_MAX).forEach(t => out.push({
+          key: 'f:' + t.key, kind: 'form', name: t.t, hint: this.fmCat(t.cat).t, icon: 'fa-solid ' + t.icon, go: () => this.fmOpen(t.key)
+        }));
+      }
       pages.filter(p => match(nameKey(p.name + ' ' + (p.kind === 'page' ? p.hint : '')))).slice(0, 8).forEach(p => out.push(p));
       return out;
     },
@@ -455,7 +465,7 @@ function uxTools() {
       const fn = act ? act.go : r.go;
       if (fn) fn();
     },
-    qsKindName(k) { return { student: 'طالب', teacher: 'معلم', class: 'فصل', page: 'صفحة', cmd: 'أمر' }[k] || ''; },
+    qsKindName(k) { return { student: 'طالب', teacher: 'معلم', class: 'فصل', page: 'صفحة', cmd: 'أمر', form: 'نموذج' }[k] || ''; },
 
     /* ================= الرئيسية: «مطلوب اليوم» ================= */
     /** ألوان موحدة في كل التطبيق: أحمر = تعارض/خطأ، برتقالي = تنبيه، أخضر = تمام، رمادي = غير نشط، نيلي = خطوة إعداد */

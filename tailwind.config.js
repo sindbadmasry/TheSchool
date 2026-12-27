@@ -7,7 +7,7 @@ const pal = p => Object.fromEntries(FAMS.map(f => [f, Object.fromEntries(SHADES.
 const surface = 'rgb(var(--bg-white) / <alpha-value>)';
 
 module.exports = {
-  content: ['./index.html', './app.js', './tools.js', './control.js', './ux.js'],
+  content: ['./index.html', './app.js', './tools.js', './control.js', './ux.js', './forms.js', './saas.js'],
   theme: {
     extend: {
       colors: pal('fg'),

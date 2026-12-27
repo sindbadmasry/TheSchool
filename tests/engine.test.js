@@ -976,4 +976,95 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   assert(!db.Settings.some(r => r.Key === 'Default_Plan'), 'old ministry plan setting removed');
   fail(A('applyPlanTemplate', { Rows: '[]' }), /غير معروف/);
 }
+// النماذج والمراسلات: نماذج المدرسة وسجل الصادر والوارد
+{
+  const set = k => (db.Settings.find(r => r.Key === k) || {}).Value || '';
+  const TEACHER = { username: 't9', role: 'teacher', teacherId: db.Teachers[0].ID };
+  // نموذج جديد: الخانات والخيارات تُنظَّف (مفتاح dk للواجهة فقط، والقيم غير المسموحة تُهمل)
+  const f1 = ok(S('saveForm', { Name: 'نموذج اختبار', Category: 'xx', Body: '<p class="f-title">عنوان</p><p>{{student.name}} {{in.f1}}</p>',
+    Fields: [{ k: 'f1', l: 'السبب', t: 'text', dk: 'student.name' }, { k: 'f2', l: 'النوع', t: 'select', o: ['أ', '', 'ب'] }], Options: { orient: 'landscape', fs: 30, font: 'bad', num: true, hs: 'modern' } }));
+  let fr = db.Forms.find(r => r.ID === f1.id);
+  assert(/^FRM-/.test(fr.ID) && fr.Category === 'custom' && fr.User === 's1', JSON.stringify(fr));
+  assert.deepStrictEqual(JSON.parse(fr.Fields), [{ k: 'f1', l: 'السبب', t: 'text' }, { k: 'f2', l: 'النوع', t: 'select', o: ['أ', 'ب'] }]);
+  assert.deepStrictEqual(JSON.parse(fr.Options), { orient: 'landscape', hs: 'modern', num: 1 });
+  ok(S('saveForm', { ID: f1.id, Name: 'نموذج معدل', Body: '<p>x</p>' }));
+  fr = db.Forms.find(r => r.ID === f1.id);
+  assert(fr.Name === 'نموذج معدل' && fr.Fields === '' && fr.Options === '' && db.Forms.length === 1);
+  // تعديلات المدرسة على نموذج جاهز: نسخة واحدة لكل نموذج (Base)
+  const o1 = ok(S('saveForm', { Base: 'enroll', Name: 'إفادة قيد', Category: 'students', Body: '<p>1</p>' }));
+  const o2 = ok(S('saveForm', { Base: 'enroll', Name: 'إفادة قيد', Category: 'students', Body: '<p>2</p>' }));
+  assert.strictEqual(o1.id, o2.id);
+  assert.deepStrictEqual(db.Forms.filter(r => r.Base === 'enroll').map(r => r.Body), ['<p>2</p>']);
+  // حماية النص المنسق
+  [['<p onclick="alert(1)">x</p>'], ['<script>alert(1)</script>'], ['<p style="background:url(http://x)">x</p>'], ['<a href="javascript:alert(1)">x</a>'], ['<img src=x>'], ['<svg></svg>']]
+    .forEach(([b]) => fail(S('saveForm', { Name: 'x', Body: b }), /غير مسموحة/));
+  fail(S('saveForm', { Name: 'x', Body: '<p>x</p>', Fields: [{ k: '1bad', l: 'x' }] }), /خانات/);
+  fail(S('saveForm', { Name: 'x', Body: '<p>x</p>', Fields: [{ k: 'a', l: 'x' }, { k: 'a', l: 'y' }] }), /خانات/);
+  fail(S('saveForm', { Name: 'x', Body: '<p>x</p>', Fields: [{ k: 'a', l: '' }] }), /اسم كل خانة/);
+  fail(S('saveForm', { Name: 'x', Body: '<p>x</p>', Base: 'bad base' }), /غير صحيح/);
+  fail(S('saveForm', { Name: '', Body: '<p>x</p>' }), /اسم النموذج/);
+  fail(S('saveForm', { Name: 'x', Body: '' }), /فارغ/);
+  fail(S('saveForm', { Name: 'x', Body: '<p>' + 'ا'.repeat(60001) + '</p>' }), /طويل/);
+  fail(S('saveForm', { ID: 'FRM-none', Name: 'x', Body: '<p>x</p>' }), /غير موجود/);
+  // الصلاحيات: المعلم بلا صلاحية النماذج، والموظف يضيف ويعدّل ولا يحذف
+  fail(run(TEACHER, 'saveForm', { Name: 'x', Body: '<p>x</p>' }), /صلاحية/);
+  fail(run(TEACHER, 'saveLetter', { Kind: 'out', Subject: 'x' }), /صلاحية/);
+  fail(S('deleteForm', { id: f1.id }), /صلاحية/);
+  ok(A('deleteForm', { id: f1.id }));
+  assert(!db.Forms.some(r => r.ID === f1.id));
+  // المعلم بصلاحية مخصصة للنماذج (إضافة وتعديل) يحفظ
+  ok(run(Object.assign({}, TEACHER, { perms: { forms: 've' } }), 'saveLetter', { Kind: 'in', Subject: 'وارد من معلم' }));
+
+  // سجل الصادر: رقم مسلسل لكل (نوع × عام دراسي)
+  ok(A('saveSettings', { values: { Academic_Year: '2026/2027' } }));
+  db.Letters = [];
+  const l1 = ok(S('saveLetter', { Kind: 'out', Date: '2026-12-01', Subject: 'خطاب 1', Party: 'الإدارة التعليمية', Form_ID: 'letter' }));
+  assert(l1.no === 1 && l1.year === '2026/2027' && /^OUT-/.test(l1.id), JSON.stringify(l1));
+  const l2 = ok(S('saveLetter', { Kind: 'out', Date: '2026-12-02', items: [{ Subject: 'أ', Ref: 'S:' + st.ID, Data: { inputs: { reason: 'غياب' } } }, { Subject: 'ب' }, { Subject: 'ج' }] }));
+  assert.deepStrictEqual(l2.nos, [2, 3, 4]);
+  assert.strictEqual(l2.ids.length, 3);
+  assert.deepStrictEqual(JSON.parse(db.Letters.find(r => r.ID === l2.ids[0]).Data), { inputs: { reason: 'غياب' } });
+  const in1 = ok(S('saveLetter', { Kind: 'in', Subject: 'تعليمات الامتحانات', Ext_Ref: '55/ت' }));
+  assert.strictEqual(in1.no, 1, 'incoming numbering is separate');
+  // الرقم المطبوع من الجهاز (بدون إنترنت) يُستخدم لو متاح، وإلا يأخذ أول رقم متاح برسالة
+  assert.strictEqual(ok(S('saveLetter', { Kind: 'out', items: [{ Subject: 'د', No: 10 }] })).no, 10);
+  const l4 = ok(S('saveLetter', { Kind: 'out', items: [{ Subject: 'هـ', No: 10 }, { Subject: 'و', No: 11 }] }));
+  assert.deepStrictEqual(l4.nos, [5, 11]);
+  assert(/رقم الصادر 10 كان مستخدماً، فسُجّل «هـ» برقم 5/.test(l4.renumbered), l4.renumbered);
+  fail(S('saveLetter', { Kind: 'out', strict: true, items: [{ Subject: 'ز', No: 11 }] }), /الرقم 11 مستخدم في سجل الصادر/);
+  // التعديل برقم مكرر مرفوض، وبرقم جديد مسموح
+  fail(S('saveLetter', { ID: l1.id, No: 2 }), /مستخدم/);
+  ok(S('saveLetter', { ID: l1.id, No: 20, Notes: 'حُفظ في ملف 3', Subject: 'خطاب 1 معدل' }));
+  const r1 = db.Letters.find(r => r.ID === l1.id);
+  assert(r1.No === 20 && r1.Notes === 'حُفظ في ملف 3' && r1.Subject === 'خطاب 1 معدل' && r1.Party === 'الإدارة التعليمية', JSON.stringify(r1));
+  fail(S('saveLetter', { ID: 'OUT-none', Subject: 'x' }), /غير موجود/);
+  fail(S('saveLetter', { Kind: 'x', Subject: 'a' }), /نوع القيد/);
+  fail(S('saveLetter', { Kind: 'out', Subject: '' }), /موضوع/);
+  fail(S('saveLetter', { Kind: 'out', Subject: 'a', No: '0' }), /رقم القيد/);
+  fail(S('saveLetter', { Kind: 'out', Subject: 'a', Ref: 'bad ref' }), /مرجع/);
+  fail(S('saveLetter', { Kind: 'out', Subject: 'a', Data: { b: '<img src=x onerror=alert(1)>' } }), /غير مسموحة/);
+  fail(S('saveLetter', { Kind: 'out', Subject: 'a', Data: { b: 'ا'.repeat(40001) } }), /كبير/);
+  fail(S('saveLetter', { Kind: 'out', items: [] }), /من 1 إلى 300/);
+  // بدون عام دراسي في الإعدادات: العام من تاريخ المستند (يبدأ في أغسطس) والترقيم يبدأ من 1 لكل عام
+  ok(A('saveSettings', { values: { Academic_Year: '' } }));
+  assert.strictEqual(ok(S('saveLetter', { Kind: 'out', Date: '2027-03-01', Subject: 'x' })).year, '2026/2027');
+  const ny = ok(S('saveLetter', { Kind: 'out', Date: '2027-09-01', Subject: 'y' }));
+  assert(ny.year === '2027/2028' && ny.no === 1, JSON.stringify(ny));
+  fail(S('deleteLetter', { id: l1.id }), /صلاحية/);
+  ok(A('deleteLetter', { id: l1.id }));
+  assert(!db.Letters.some(r => r.ID === l1.id));
+
+  // الترويسة والشعار (المدير فقط)
+  ok(A('saveSettings', { values: { Form_Head: JSON.stringify({ style: 'modern', lines: ['أ', '', 'ب'], color: '#123456', foot: 'تذييل' }), School_Logo: 'data:image/png;base64,iVBORw0KGgo=', Vice_Principal: 'محمود' } }));
+  assert.deepStrictEqual(JSON.parse(set('Form_Head')), { style: 'modern', lines: ['أ', 'ب'], foot: 'تذييل' });
+  assert(set('School_Logo').startsWith('data:image/png') && set('Vice_Principal') === 'محمود');
+  ok(A('saveSettings', { values: { Form_Head: { style: 'x', color: '#1e3a8a' } } }));
+  assert.deepStrictEqual(JSON.parse(set('Form_Head')), { color: '#1e3a8a' });
+  fail(A('saveSettings', { values: { School_Logo: 'https://x/logo.png' } }));
+  fail(A('saveSettings', { values: { School_Logo: 'data:image/svg+xml;base64,PHN2Zz4=' } }));
+  fail(A('saveSettings', { values: { School_Logo: 'data:image/png;base64,' + 'A'.repeat(160001) } }), /كبير/);
+  ok(A('saveSettings', { values: { School_Logo: '' } }));
+  assert.strictEqual(set('School_Logo'), '');
+  fail(S('saveSettings', { values: { Form_Head: '{}' } }), /صلاحية/);
+}
 console.log('all engine tests passed');

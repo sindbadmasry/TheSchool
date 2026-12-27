@@ -40,6 +40,16 @@ const SHEETS = {
    * الدرجات نفسها في Exams (صف لكل مادة × فصل، ID = CTX_عام_امتحان_مادة_فصل).
    */
   Control:     ['ID', 'Year', 'Session', 'Grade', 'Subjects', 'Seats', 'Committees', 'Combine', 'Locked', 'User', 'Updated_At'],
+  /**
+   * النماذج والمراسلات — نماذج المدرسة: نموذج جديد، أو نسخة المدرسة من نموذج جاهز (Base = مفتاحه في forms.js).
+   * Body = نص النموذج (HTML بحقول {{...}})، Fields = خانات الإدخال [{k, l, t, o, d}]، Options = شكل الصفحة {orient, size, font, target, frame, hs, head, num, foot, fs}
+   */
+  Forms:       ['ID', 'Name', 'Category', 'Base', 'Body', 'Fields', 'Options', 'User', 'Created_At', 'Updated_At'],
+  /**
+   * سجل الصادر والوارد: Kind = out / in، No رقم مسلسل لكل (نوع × عام دراسي)، Party الجهة، Ext_Ref رقم الخطاب لدى الجهة،
+   * Ref = S:طالب أو T:معلم، Form_ID + Data = النموذج وبياناته لإعادة طباعة المستند كما صدر.
+   */
+  Letters:     ['ID', 'Kind', 'No', 'Year', 'Date', 'Subject', 'Party', 'Ext_Ref', 'Ref', 'Form_ID', 'Data', 'Notes', 'User', 'Created_At'],
   Settings:    ['Key', 'Value']
 };
 
@@ -51,7 +61,7 @@ const SUBJECT_COLORS_ = ['#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', 
 /** العمليات المسموحة لغير المدير (المدير مسموح له بكل شيء) */
 const PERMS = {
   staff:   ['saveStudent', 'importStudents', 'bulkImport', 'saveAttendance', 'saveExam', 'saveFeePayment', 'saveExpense', 'setFeeStatus', 'changePassword',
-    'saveSubstitutes', 'issueWarnings', 'saveDuties', 'transferStudent', 'saveControl', 'saveControlScores'],
+    'saveSubstitutes', 'issueWarnings', 'saveDuties', 'transferStudent', 'saveControl', 'saveControlScores', 'saveForm', 'saveLetter'],
   teacher: ['saveAttendance', 'saveExam', 'bulkImport', 'changePassword']
 };
 
@@ -71,12 +81,13 @@ const PAGES = [
   { id: 'exams', name: 'الدرجات والتقييمات', lv: 'ved' },
   { id: 'control', name: 'الكنترول', lv: 've' },
   { id: 'finance', name: 'المالية والمصروفات', lv: 'ved' },
-  { id: 'data', name: 'الفصول والمواد والمعلمين', lv: 'ved' }
+  { id: 'data', name: 'الفصول والمواد والمعلمين', lv: 'ved' },
+  { id: 'forms', name: 'النماذج والمراسلات (الصادر والوارد)', lv: 'ved' }
 ];
 const LEVEL_NAMES = { v: 'عرض', e: 'إضافة وتعديل', d: 'حذف' };
 /** القيم المبدئية في شاشة المستخدم = ما كان مسموحاً لكل دور */
 const ROLE_PERMS = {
-  staff: { students: 've', attendance: 've', tattendance: 've', subs: 've', warn: 've', timetable: 'v', plan: 'v', duties: 've', exams: 've', control: 've', finance: 've', data: 'v' },
+  staff: { students: 've', attendance: 've', tattendance: 've', subs: 've', warn: 've', timetable: 'v', plan: 'v', duties: 've', exams: 've', control: 've', finance: 've', data: 'v', forms: 've' },
   teacher: { attendance: 've', timetable: 'v', duties: 'v', exams: 've', control: 'v' }
 };
 /** تنظيف الصلاحيات: صفحات وحروف معروفة فقط، والتعديل أو الحذف يتضمن العرض */
@@ -114,6 +125,7 @@ const ACTION_PERM_ = {
   deleteFeePlan: ['finance', 'd'], deleteFeePayment: ['finance', 'd'], deleteExpense: ['finance', 'd'],
   saveSubstitutes: ['subs', 'e'], issueWarnings: ['warn', 'e'], saveDuties: ['duties', 'e'],
   saveControl: ['control', 'e'], saveControlScores: ['control', 'e'],
+  saveForm: ['forms', 'e'], deleteForm: ['forms', 'd'], saveLetter: ['forms', 'e'], deleteLetter: ['forms', 'd'],
   changePassword: ['', ''], bulkImport: ['', '']
 };
 /** أقسام الاستيراد الجماعي ← الصفحة المطلوب لها صلاحية التعديل */
@@ -122,7 +134,8 @@ const IMPORT_PAGE_ = { students: 'students', exams: 'exams', attendance: 'attend
 const PAGE_SHEETS_ = {
   students: ['Students'], attendance: ['Attendance'], tattendance: ['AttendanceT'], subs: ['Substitutes'], warn: ['Warnings'], duties: ['Duties'],
   timetable: ['Timetable'], plan: ['Assignments', 'Timetable', 'Teachers', 'Subjects'], exams: ['Exams'], control: ['Control', 'Exams'],
-  finance: ['FeePlans', 'FeePayments', 'Expenses', 'Students'], data: ['Classes', 'Subjects', 'Teachers', 'Assignments', 'Timetable', 'Students']
+  finance: ['FeePlans', 'FeePayments', 'Expenses', 'Students'], data: ['Classes', 'Subjects', 'Teachers', 'Assignments', 'Timetable', 'Students'],
+  forms: ['Forms', 'Letters']
 };
 function permSheets_(perms) {
   const out = {};
@@ -143,7 +156,8 @@ function allowed_(action, data, user) {
 const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه': 'هروب', 'إ': 'خروج بإذن' };
 const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name',
   'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section', 'Quota_Priority',
-  'Class_Periods', 'Custom_Home', 'Priority_First', 'Priority_Subjects', 'Day_Rules', 'Day_Auto', 'Priority_Balance'];
+  'Class_Periods', 'Custom_Home', 'Priority_First', 'Priority_Subjects', 'Day_Rules', 'Day_Auto', 'Priority_Balance',
+  'School_Logo', 'School_Address', 'Vice_Principal', 'Form_Head'];
 /**
  * الوضع المخصص: نفس العمليات (الخطة، الجدول، النصاب، عدد الحصص) تعمل على نسخة منفصلة عند إرسال _mode = 'custom' (للمدير فقط).
  * الجداول البديلة، وحقل النصاب البديل، ومفاتيح الإعدادات البديلة (Periods_Per_Day_X ...).
@@ -185,7 +199,7 @@ let TOUCH_ = {};
 const KEY_COLS = { Users: 'Username', Settings: 'Key' };
 const FULL_SHEETS = { Timetable: 1, Timetable_X: 1, Users: 1, Duties: 1 };
 /** جداول بتاريخ: الجهاز يحمّل منها العام الحالي فقط (من تاريخ since)، والأقدم عند الطلب */
-const DATED_SHEETS = { Attendance: 1, Exams: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1 };
+const DATED_SHEETS = { Attendance: 1, Exams: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1, Letters: 1 };
 
 function touch_(name, ids, deleted) {
   const t = TOUCH_[name] = TOUCH_[name] || { ids: {}, deleted: {}, full: !!FULL_SHEETS[name] };
@@ -279,6 +293,8 @@ const FB_ACTIONS_ = {
   transferStudent: d => transferStudent_(d), promoteStudents: d => promoteStudents_(d),
   distributeStudents: d => distributeStudents_(d),
   saveControl: (d, u) => saveControl_(d, u), saveControlScores: (d, u) => saveControlScores_(d, u),
+  saveForm: (d, u) => saveForm_(d, u), deleteForm: d => deleteById_('Forms', d.id),
+  saveLetter: (d, u) => saveLetter_(d, u), deleteLetter: d => deleteById_('Letters', d.id),
   saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_(), customMode: d => customMode_(d), customToDefault: d => customToDefault_(d)
 };
 /** opts.seed (رقم الطلب) + opts.at (وقت العملية): أرقام سجلات ثابتة — انظر newId_ */
@@ -1930,6 +1946,15 @@ function saveSettings_(data) {
       v = Object.keys(out).length ? JSON.stringify(out) : '';
     }
     if (k === 'Custom_Home') v = v === true || v === '1' || v === 1 ? '1' : '';
+    // شعار المدرسة للترويسة: صورة مصغّرة (PNG/JPEG/WebP) داخل الإعدادات
+    if (k === 'School_Logo') {
+      v = clean_(v);
+      if (v && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) throw new Error('الشعار يجب أن يكون صورة PNG أو JPG');
+      if (v.length > LOGO_MAX_) throw new Error('الشعار كبير جداً — اختر صورة أصغر');
+    }
+    if (k === 'School_Address') v = clean_(v).slice(0, 200);
+    if (k === 'Vice_Principal') v = clean_(v).slice(0, 100);
+    if (k === 'Form_Head') v = formHead_(v);
     if (k === 'Periods_Per_Day') {
       const n = Math.floor(num_(v));
       if (n < 1 || n > 12) throw new Error('عدد الحصص اليومية يجب أن يكون من 1 إلى 12');
@@ -2166,6 +2191,180 @@ function promoteStudents_(data) {
 }
 
 
+/* ====================== النماذج والمراسلات ====================== */
+/** أقسام النماذج (الأسماء والأيقونات في forms.js) وأنواع خانات الإدخال */
+const FORM_CATS_ = { students: 1, parents: 1, staff: 1, admin: 1, certs: 1, custom: 1 };
+const FORM_FIELD_TYPES_ = { text: 1, textarea: 1, date: 1, time: 1, number: 1, select: 1 };
+/** خيارات شكل الصفحة: القيم المسموحة لكل خيار (fs = حجم الخط من/إلى) */
+const FORM_OPTS_ = {
+  orient: ['portrait', 'landscape'], size: ['A4', 'A5'], font: ['amiri', 'cairo', 'readex'], target: ['none', 'student', 'teacher'],
+  frame: ['none', 'line', 'double', 'cert'], hs: ['auto', 'official', 'modern'], head: [0, 1], num: [0, 1], foot: [0, 1], fs: [11, 22]
+};
+const FORM_BODY_MAX_ = 60000, LETTER_DATA_MAX_ = 40000, LOGO_MAX_ = 160000;
+const LETTER_KINDS_ = { out: 'الصادر', 'in': 'الوارد' };
+/**
+ * حماية إضافية للنصوص المنسقة (الواجهة تنظفها قبل الحفظ وعند كل عرض):
+ * لا سكربتات ولا عناصر إدخال أو تضمين، ولا أحداث أو روابط سكربت داخل الوسوم.
+ */
+function safeHtml_(html, what) {
+  const s = String(html || '');
+  if (/<\s*\/?\s*(script|iframe|frame|frameset|object|embed|applet|style|link|meta|base|form|input|button|textarea|select|option|svg|math|template|audio|video|source|img|picture|canvas)\b/i.test(s)
+    || /<[^>]*\son[a-z]+\s*=/i.test(s) || /<[^>]*(javascript|vbscript|data)\s*:/i.test(s) || /<[^>]*(expression\s*\(|url\s*\(|@import)/i.test(s)) {
+    throw new Error((what || 'النص') + ' يحتوي على عناصر غير مسموحة');
+  }
+  return s;
+}
+/** خانات الإدخال في نموذج المدرسة: [{k مفتاح، l الاسم، t النوع، o اختيارات القائمة، d القيمة المبدئية}] */
+function formFields_(v) {
+  const arr = Array.isArray(v) ? v : parseJson_(v, []);
+  if (!Array.isArray(arr) || arr.length > 40) throw new Error('خانات النموذج غير صحيحة');
+  const seen = {};
+  return arr.map(f => {
+    const k = clean_(f && f.k);
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,23}$/.test(k) || seen[k]) throw new Error('خانات النموذج غير صحيحة');
+    seen[k] = 1;
+    const t = FORM_FIELD_TYPES_[clean_(f.t)] ? clean_(f.t) : 'text';
+    const o = { k: k, l: requireField_(f.l, 'اكتب اسم كل خانة إدخال').slice(0, 60), t: t };
+    if (t === 'select') o.o = (Array.isArray(f.o) ? f.o : []).map(x => clean_(x).slice(0, 60)).filter(Boolean).slice(0, 20);
+    if (clean_(f.d)) o.d = clean_(f.d).slice(0, 300);
+    return o;
+  });
+}
+function formOptions_(v) {
+  const m = v && typeof v === 'object' ? v : parseJson_(v, {}), out = {};
+  Object.keys(FORM_OPTS_).forEach(k => {
+    if (!m || m[k] === undefined || m[k] === '' || m[k] === null) return;
+    const allowed = FORM_OPTS_[k];
+    if (k === 'fs') { const n = Math.round(num_(m[k])); if (n >= allowed[0] && n <= allowed[1]) out[k] = n; return; }
+    const val = typeof allowed[0] === 'number' ? (m[k] === true || m[k] === 1 || m[k] === '1' ? 1 : 0) : clean_(m[k]);
+    if (allowed.indexOf(val) >= 0) out[k] = val;
+  });
+  return out;
+}
+/** نسخة المدرسة من نموذج جاهز (Base) أو نموذج جديد. لكل نموذج جاهز نسخة واحدة فقط. */
+function saveForm_(data, user) {
+  const name = requireField_(data.Name, 'اكتب اسم النموذج').slice(0, 120);
+  const body = safeHtml_(requireField_(data.Body, 'النموذج فارغ'), 'نص النموذج');
+  if (body.length > FORM_BODY_MAX_) throw new Error('النموذج طويل جداً (الحد ' + Math.round(FORM_BODY_MAX_ / 1000) + ' ألف حرف)');
+  const base = clean_(data.Base);
+  if (base && !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(base)) throw new Error('نموذج غير صحيح');
+  const fields = formFields_(data.Fields), opts = formOptions_(data.Options);
+  const obj = {
+    Name: name, Category: FORM_CATS_[clean_(data.Category)] ? clean_(data.Category) : 'custom', Base: base, Body: body,
+    Fields: fields.length ? JSON.stringify(fields) : '', Options: Object.keys(opts).length ? JSON.stringify(opts) : '',
+    User: user.username, Updated_At: new Date()
+  };
+  const rows = readSheet_('Forms'), id = clean_(data.ID);
+  let row = id ? rows.find(r => String(r.ID) === id) : null;
+  if (id && !row) throw new Error('النموذج غير موجود');
+  if (!row && base) row = rows.find(r => String(r.Base) === base);
+  if (row) { updateRow_('Forms', row._row, obj); return { success: true, id: row.ID }; }
+  if (rows.length >= 300) throw new Error('الحد الأقصى 300 نموذج محفوظ');
+  const nid = newId_('FRM');
+  appendObj_('Forms', Object.assign({ ID: nid, Created_At: new Date() }, obj));
+  return { success: true, id: nid };
+}
+/** العام الدراسي للترقيم: من الإعدادات، وإلا من تاريخ المستند (العام يبدأ في أغسطس) */
+function letterYear_(date) {
+  const y = clean_(setting_('Academic_Year'));
+  if (y) return y.slice(0, 20);
+  const d = new Date(dateKey_(date) + 'T12:00:00Z'), yr = d.getUTCFullYear();
+  return d.getUTCMonth() >= 7 ? yr + '/' + (yr + 1) : (yr - 1) + '/' + yr;
+}
+function letterNo_(v) {
+  const n = Number(clean_(v));
+  if (!(Number.isInteger(n) && n >= 1 && n <= 999999)) throw new Error('رقم القيد يجب أن يكون رقماً صحيحاً موجباً');
+  return n;
+}
+/** بيانات المستند لإعادة طباعته: {inputs, body?, ...} */
+function letterData_(v) {
+  if (v === undefined || v === null || v === '') return '';
+  const o = typeof v === 'object' ? v : parseJson_(v, null);
+  if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error('بيانات المستند غير صحيحة');
+  const s = JSON.stringify(o);
+  if (s.length > LETTER_DATA_MAX_) throw new Error('المستند كبير جداً للحفظ في السجل — قلّل النص المضاف');
+  safeHtml_(s, 'المستند');
+  return s;
+}
+/** حقول القيد القابلة للتعديل (الموضوع إلزامي عند الإنشاء) */
+function letterFields_(it, create) {
+  const o = {};
+  if (create || it.Subject !== undefined) o.Subject = requireField_(it.Subject, 'اكتب موضوع المستند').slice(0, 200);
+  if (it.Party !== undefined) o.Party = clean_(it.Party).slice(0, 150);
+  if (it.Ext_Ref !== undefined) o.Ext_Ref = clean_(it.Ext_Ref).slice(0, 60);
+  if (it.Ref !== undefined) { const r = clean_(it.Ref); if (r && !/^[ST]:[A-Za-z0-9_-]{1,60}$/.test(r)) throw new Error('مرجع غير صحيح'); o.Ref = r; }
+  if (it.Form_ID !== undefined) { const f = clean_(it.Form_ID); if (f && !/^[A-Za-z][A-Za-z0-9_-]{0,59}$/.test(f)) throw new Error('نموذج غير صحيح'); o.Form_ID = f; }
+  if (it.Data !== undefined) o.Data = letterData_(it.Data);
+  if (it.Notes !== undefined) o.Notes = clean_(it.Notes).slice(0, 500);
+  return o;
+}
+/**
+ * قيد في سجل الصادر أو الوارد (أو عدة مستندات مرة واحدة: items).
+ * الرقم مسلسل لكل (نوع × عام دراسي). No في كل عنصر = الرقم المقترح من الجهاز (المطبوع على الورقة):
+ * يُستخدم لو كان متاحاً، وإلا يأخذ المستند أول رقم متاح ويرجع renumbered برسالة للمستخدم.
+ * strict = الرقم مكتوب يدوياً: لو مستخدم نرفض بدلاً من تغييره. وبـ ID = تعديل قيد موجود.
+ */
+function saveLetter_(data, user) {
+  const rows = readSheet_('Letters');
+  if (clean_(data.ID)) {
+    const row = rows.find(r => String(r.ID) === clean_(data.ID));
+    if (!row) throw new Error('القيد غير موجود');
+    const o = letterFields_(data, false);
+    if (data.Date !== undefined && clean_(data.Date)) o.Date = dateKey_(data.Date);
+    if (data.No !== undefined && clean_(data.No) !== '') {
+      const no = letterNo_(data.No);
+      if (no !== num_(row.No) && rows.some(r => r.ID !== row.ID && r.Kind === row.Kind && String(r.Year) === String(row.Year) && num_(r.No) === no)) {
+        throw new Error('الرقم ' + no + ' مستخدم في سجل ' + LETTER_KINDS_[row.Kind] + ' لهذا العام');
+      }
+      o.No = no;
+    }
+    updateRow_('Letters', row._row, o);
+    return { success: true, id: row.ID, no: o.No || num_(row.No) };
+  }
+  const kind = clean_(data.Kind);
+  if (!LETTER_KINDS_[kind]) throw new Error('نوع القيد غير صحيح');
+  const items = Array.isArray(data.items) ? data.items : [data];
+  if (!items.length || items.length > 300) throw new Error('عدد المستندات في المرة الواحدة من 1 إلى 300');
+  const date = dateKey_(data.Date || new Date()), year = letterYear_(date);
+  const used = {};
+  rows.forEach(r => { if (r.Kind === kind && String(r.Year) === year) used[num_(r.No)] = 1; });
+  let next = 1;
+  const free = () => { while (used[next]) next++; return next; };
+  const moved = [];
+  const out = items.map(it => {
+    const fields = letterFields_(it, true);
+    let no = it.No !== undefined && clean_(it.No) !== '' ? letterNo_(it.No) : 0;
+    if (no && used[no]) {
+      if (data.strict) throw new Error('الرقم ' + no + ' مستخدم في سجل ' + LETTER_KINDS_[kind] + ' لهذا العام');
+      moved.push([no, free(), fields.Subject]);
+      no = 0;
+    }
+    if (!no) no = free();
+    used[no] = 1;
+    return Object.assign({ ID: newId_(kind === 'out' ? 'OUT' : 'INC'), Kind: kind, No: no, Year: year, Date: date, Subject: '', Party: '', Ext_Ref: '', Ref: '', Form_ID: '', Data: '', Notes: '', User: user.username, Created_At: new Date() }, fields);
+  });
+  appendRows_('Letters', out);
+  const res = { success: true, ids: out.map(r => r.ID), nos: out.map(r => r.No), id: out[0].ID, no: out[0].No, year: year };
+  if (moved.length) {
+    res.renumbered = moved.slice(0, 5).map(m => 'رقم ' + LETTER_KINDS_[kind] + ' ' + m[0] + ' كان مستخدماً، فسُجّل «' + m[2] + '» برقم ' + m[1]).join('، ') +
+      (moved.length > 5 ? ' و' + (moved.length - 5) + ' غيرها' : '') + ' — صحّح الرقم على الورقة المطبوعة.';
+  }
+  return res;
+}
+/** الترويسة: {style: official|modern|plain, lines: سطور بدل السطور التلقائية، foot: تذييل الصفحة، color: لون} */
+const FORM_HEAD_COLORS_ = ['#0f172a', '#1e3a8a', '#312e81', '#065f46', '#7f1d1d', '#713f12'];
+function formHead_(v) {
+  const m = v && typeof v === 'object' ? v : parseJson_(v, {}), out = {};
+  if (!m || typeof m !== 'object') return '';
+  if (['official', 'modern', 'plain'].indexOf(clean_(m.style)) >= 0) out.style = clean_(m.style);
+  const lines = (Array.isArray(m.lines) ? m.lines : String(m.lines || '').split('\n')).map(x => clean_(x).slice(0, 100)).filter(Boolean).slice(0, 5);
+  if (lines.length) out.lines = lines;
+  if (clean_(m.foot)) out.foot = clean_(m.foot).slice(0, 200);
+  if (FORM_HEAD_COLORS_.indexOf(clean_(m.color)) >= 0) out.color = clean_(m.color);
+  return Object.keys(out).length ? JSON.stringify(out) : '';
+}
+
+
 /* ====================== الكنترول: امتحانات نصف العام وآخر العام والدور الثاني ====================== */
 const CTL_SESSIONS_ = { mid: 'امتحان نصف العام', final: 'امتحان آخر العام', second: 'امتحان الدور الثاني' };
 const ctlYear_ = y => clean_(y) || clean_(setting_('Academic_Year')) || String(new Date().getFullYear());
@@ -2362,7 +2561,7 @@ function loadDemoData_() {
   return { success: true };
 }
 
-const api = { ACTIONS: Object.keys(FB_ACTIONS_), dayPlan: dayPlan_, PAGES, LEVEL_NAMES, ROLE_PERMS, cleanPerms: cleanPerms_, can: can_, userPerms: userPerms_, permSheets: permSheets_, IMPORT_PAGE: IMPORT_PAGE_, CTL_SESSIONS: CTL_SESSIONS_, EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_, gradeName: gradeName_, gradeNo: gradeNo_, nidInfo: nidInfo_ };
+const api = { ACTIONS: Object.keys(FB_ACTIONS_), dayPlan: dayPlan_, PAGES, LEVEL_NAMES, ROLE_PERMS, cleanPerms: cleanPerms_, can: can_, userPerms: userPerms_, permSheets: permSheets_, IMPORT_PAGE: IMPORT_PAGE_, CTL_SESSIONS: CTL_SESSIONS_, EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, FORM_OPTS: FORM_OPTS_, FORM_HEAD_COLORS: FORM_HEAD_COLORS_, LOGO_MAX: LOGO_MAX_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_, gradeName: gradeName_, gradeNo: gradeNo_, nidInfo: nidInfo_ };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else root.SchoolEngine = api;
 })(typeof self !== 'undefined' ? self : this);

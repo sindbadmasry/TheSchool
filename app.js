@@ -205,7 +205,7 @@ function openPrint(title, head, body) {
   fontsReady().then(() => setTimeout(() => window.print(), 80));
   return true;
 }
-const EMPTY_DATA = () => ({ Classes: [], Subjects: [], Teachers: [], Students: [], Assignments: [], Timetable: [], Assignments_X: [], Timetable_X: [], Attendance: [], Exams: [], FeePlans: [], FeePayments: [], Expenses: [], Users: [], Settings: [], Substitutes: [], Warnings: [], Duties: [], Control: [] });
+const EMPTY_DATA = () => ({ Classes: [], Subjects: [], Teachers: [], Students: [], Assignments: [], Timetable: [], Assignments_X: [], Timetable_X: [], Attendance: [], Exams: [], FeePlans: [], FeePayments: [], Expenses: [], Users: [], Settings: [], Substitutes: [], Warnings: [], Duties: [], Control: [], Forms: [], Letters: [] });
 /** حالات الطالب غير النشط */
 const INACTIVE = { 'منقول': 1, 'متخرج': 1 };
 /**
@@ -268,7 +268,7 @@ const idb = {
 const KEY_COLS = { Users: 'Username', Settings: 'Key' };
 /** عمليات تُحفظ فوراً على الجهاز وتُرسل في الخلفية (تنتظر في طابور لو النت مقطوع) */
 const QUEUED = { saveAttendance: 'Attendance', saveExam: 'Exams', saveFeePayment: 'FeePayments', saveExpense: 'Expenses' };
-const DATED_SHEETS = ['Attendance', 'Exams', 'FeePayments', 'Expenses'];
+const DATED_SHEETS = ['Attendance', 'Exams', 'FeePayments', 'Expenses', 'Letters'];
 /* ---- العمل بدون إنترنت ----
  * كل عملية بيانات تُنفَّذ على الجهاز بنفس محرك الخادم (engine.js) ونفس أرقام السجلات (رقم الطلب)، وتُحفظ في طابور
  * وتُرسل بالترتيب عند عودة الاتصال. العرض = نسخة الخادم + ما لم يُرسل بعد.
@@ -750,6 +750,8 @@ function schoolApp() {
           this.saveOutbox();
           let replay = false;
           if (res.success) {
+            // رقم صادر/وارد طُبع بدون نت ثم وُجد مستخدماً على جهاز آخر: سُجّل برقم آخر
+            if (res.renumbered) this.notify(res.renumbered, 'error');
             if (res.changes && Object.keys(res.changes).length) this.applyChanges(res);
             // وصلت من قبل (انقطع الرد) أو بلا رد بالتغييرات: نجلب نسخة الخادم الصحيحة لجداولها
             else (item.sheets || []).forEach(n => refetch.add(n));
@@ -872,13 +874,14 @@ function schoolApp() {
         { id: 'grades', name: 'الكنترول', icon: 'fa-solid fa-building-columns', on: this.can('exams') || this.can('control') }
       ].filter(x => x.on !== false);
       if (this.can('finance')) t.push({ id: 'finance', name: this.isGovFees ? 'المصروفات' : 'المالية', icon: 'fa-solid fa-wallet' });
+      if (this.can('forms')) t.push({ id: 'forms', name: 'النماذج', icon: 'fa-solid fa-file-lines' });
       t.push({ id: 'admin', name: this.isAdmin ? 'الإدارة' : 'الإعدادات', icon: 'fa-solid fa-gear' });
       return t;
     },
     // عنوان الصفحة الحالية ووصف قصير لمحتواها (الرئيسية والكنترول لهما رأس خاص)
     get pageHead() {
       const HINTS = { students: 'بيانات الطلاب والبحث والإضافة', attendance: 'تسجيل الحضور والتقارير والاحتياط والإنذارات', timetable: 'الجدول وخطة الحصص والإشراف والنصاب',
-        finance: this.isGovFees ? 'حالة سداد المصروفات لكل طالب' : 'التحصيل والمصروفات وبنود الرسوم', admin: this.isAdmin || this.can('data') ? 'الفصول والمواد والمعلمين والمستخدمين والإعدادات' : 'كلمة المرور والاتصال' };
+        finance: this.isGovFees ? 'حالة سداد المصروفات لكل طالب' : 'التحصيل والمصروفات وبنود الرسوم', forms: 'نماذج إدارية جاهزة وقابلة للتعديل، وسجل الصادر والوارد', admin: this.isAdmin || this.can('data') ? 'الفصول والمواد والمعلمين والمستخدمين والإعدادات' : 'كلمة المرور والاتصال' };
       if (!HINTS[this.currentTab]) return null;
       const t = this.tabs.find(x => x.id === this.currentTab);
       return t && { name: t.name, icon: t.icon, hint: HINTS[this.currentTab] };

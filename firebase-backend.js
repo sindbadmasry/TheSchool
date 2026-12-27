@@ -21,7 +21,7 @@
   const MAX_DOCS = 450;
   const FINANCE = { FeePlans: 1, FeePayments: 1, Expenses: 1 };
   /** الجداول التي يمكن للمدير تفريغها (الإعدادات والمستخدمون مستبعدون دائماً) */
-  const WIPEABLE = { Classes: 1, Subjects: 1, Teachers: 1, Students: 1, Assignments: 1, Timetable: 1, Assignments_X: 1, Timetable_X: 1, Attendance: 1, Exams: 1, FeePlans: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1, Duties: 1, Control: 1 };
+  const WIPEABLE = { Classes: 1, Subjects: 1, Teachers: 1, Students: 1, Assignments: 1, Timetable: 1, Assignments_X: 1, Timetable_X: 1, Attendance: 1, Exams: 1, FeePlans: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1, Duties: 1, Control: 1, Forms: 1, Letters: 1 };
   const NETWORK_CODES = { unavailable: 1, 'deadline-exceeded': 1, 'auth/network-request-failed': 1 };
   const AUTH_ERRORS = { 'auth/wrong-password': 1, 'auth/invalid-credential': 1, 'auth/user-not-found': 1, 'auth/invalid-login-credentials': 1, 'auth/invalid-email': 1 };
   /** كود المدرسة: حروف إنجليزية صغيرة وأرقام و - (يظهر في رابط الدخول) */
@@ -68,7 +68,7 @@
       case 'Attendance': return safeId((monthOf(row.Date) || 'nodate') + '_' + (row.Kind === 'معلمين' ? 'T' : row.Class_ID));
       // الكنترول: مستند لكل (عام × امتحان × صف) لأن أرقام الجلوس قد تكون كبيرة
       case 'Control': return safeId(row.ID);
-      case 'Exams': case 'FeePayments': case 'Expenses': case 'Substitutes': case 'Warnings': return monthOf(row.Date) || 'nodate';
+      case 'Exams': case 'FeePayments': case 'Expenses': case 'Substitutes': case 'Warnings': case 'Letters': return monthOf(row.Date) || 'nodate';
       default: return 'all';
     }
   }
@@ -265,6 +265,7 @@
           return;
         }
         if (FINANCE[n] && !core.can(user, 'finance', 'v')) { data[n] = []; return; }
+        if (n === 'Letters' && !core.can(user, 'forms', 'v')) { data[n] = []; return; }
         const prev = cache && cache[n];
         const full = force || !known || known[n] === undefined || !Array.isArray(prev);
         let rows;
@@ -431,10 +432,10 @@
     const userRow = d => ({ Username: d.id, Role: d.data().Role, Teacher_ID: String(d.data().Teacher_ID || ''), Perms: d.data().Perms || '' });
     /** حسابات المدارس الأخرى: مستند الدخول يحمل كود مدرستها (تقرؤه قواعد الأمان) */
     const schoolField = () => (T.sid ? { school: T.sid } : {});
-    /** حقول الصلاحيات في مستند الدخول (تقرؤها قواعد الأمان): perms + w الجداول المسموح الكتابة فيها + rf قراءة المالية */
+    /** حقول الصلاحيات في مستند الدخول (تقرؤها قواعد الأمان): perms + w الجداول المسموح الكتابة فيها + rf قراءة المالية + rl قراءة سجل الصادر والوارد */
     function loginPerms(role, perms) {
       if (role === 'admin' || !perms) return {};
-      return { perms, w: core.permSheets(perms), rf: core.can({ role, perms }, 'finance', 'v') };
+      return { perms, w: core.permSheets(perms), rf: core.can({ role, perms }, 'finance', 'v'), rl: core.can({ role, perms }, 'forms', 'v') };
     }
     function parsePerms(v) {
       if (v === null || v === undefined || v === '') return null;
@@ -457,7 +458,7 @@
         ls.forEach((l, i) => {
           if (!l.exists) return;
           const doc = Object.assign({}, l.data());
-          delete doc.perms; delete doc.w; delete doc.rf;
+          delete doc.perms; delete doc.w; delete doc.rf; delete doc.rl;
           tx.set(logins(uids[i]), Object.assign(doc, loginPerms(u.Role, perms)));
         });
         tx.update(ref, { Perms: perms ? JSON.stringify(perms) : '' });

@@ -277,6 +277,30 @@ async function main() {
     fail(await staff.call('saveClass', { Name: 'x' }), /صلاحية/);
     fail(await staff.call('addUser', { username: 'z', password: 'pass123' }), /صلاحية/);
     await denied(staff.app.firestore().collection('data').doc('Classes').collection('buckets').doc('all').set({ v: 1, rows: {} }));
+    // النماذج والمراسلات: الموظف (السكرتير) يحفظ نماذج المدرسة ويسجل الصادر والوارد بأرقام مسلسلة، والمعلم لا.
+    // PREV_RULES=1: على القواعد المنشورة قبل قسم النماذج — المدير يعمل والموظف يُرفض حتى تُنشر القواعد الجديدة
+    if (process.env.PREV_RULES) {
+      fail(await staff.call('saveLetter', { Kind: 'out', Subject: 'من الموظف' }));
+      ok(await A.run('saveForm', { Base: 'enroll', Name: 'إفادة قيد', Category: 'students', Body: '<p>نص المدير</p>' }));
+      assert.strictEqual(ok(await A.run('saveLetter', { Kind: 'out', Subject: 'من المدير' })).no, 1);
+    } else {
+      const fm = ok(await staff.run('saveForm', { Base: 'enroll', Name: 'إفادة قيد', Category: 'students', Body: '<p>نص المدرسة</p>', Options: { num: 1 } }));
+      const out = ok(await staff.run('saveLetter', { Kind: 'out', Date: '2026-12-06', items: [{ Subject: 'استدعاء ولي أمر', Ref: 'S:' + st.ID, Form_ID: 'summon' }, { Subject: 'إخطار بالغياب' }] }));
+      assert.deepStrictEqual(out.nos, [1, 2]);
+      assert.strictEqual(ok(await staff.run('saveLetter', { Kind: 'in', Date: '2026-12-06', Subject: 'تعليمات', Ext_Ref: '12/أ' })).no, 1);
+      fail(await staff.call('deleteLetter', { id: out.id }), /صلاحية/);
+      fail(await teacher.call('saveLetter', { Kind: 'out', Subject: 'x' }), /صلاحية/);
+      fail(await teacher.call('saveForm', { Name: 'x', Body: '<p>x</p>' }), /صلاحية/);
+      await denied(tdb.collection('data').doc('Letters').collection('buckets').doc('2026-12').set({ v: 1, rows: {} }));
+      await denied(tdb.collection('data').doc('Forms').collection('buckets').doc('all').set({ v: 1, rows: {} }));
+      await staff.sync();
+      assert(staff.data.Forms.some(f => f.ID === fm.id && f.Body === '<p>نص المدرسة</p>'), 'staff sees saved form');
+      assert.deepStrictEqual(staff.data.Letters.filter(l => l.Kind === 'out').map(l => +l.No).sort(), [1, 2]);
+      // المعلم لا يقرأ سجل الصادر والوارد (فيه لفت نظر وإنذارات): التطبيق لا يجلبه وقواعد الأمان تمنعه
+      await teacher.sync(true);
+      assert.strictEqual((teacher.data.Letters || []).length, 0);
+      await denied(tdb.collection('data').doc('Letters').collection('buckets').get());
+    }
     // مستخدم غريب سجّل حساباً بنفسه لا يرى أي شيء
     const stranger = newApp();
     await stranger.auth().createUserWithEmailAndPassword('hacker@example.com', 'pass123');
@@ -298,6 +322,18 @@ async function main() {
     ok(await U.run('saveAttendance', { Date: '2026-12-07', Kind: 'طلاب', Class_ID: cls, Records: {} }));
     fail(await U.call('saveAttendance', { Date: '2026-12-07', Kind: 'معلمين', Records: {} }), /صلاحية/);
     fail(await U.call('saveStudent', { Name: 'x', Class_ID: cls }), /صلاحية/);
+    // سجل الصادر والوارد: لمن له صلاحية صفحة النماذج فقط
+    if (!process.env.PREV_RULES) {
+      assert.strictEqual(U.data.Letters.length, 0);
+      await denied(udb.collection('data').doc('Letters').collection('buckets').get());
+      ok(await A.run('addUser', { username: 'frm', password: 'pass123', role: 'staff', perms: { forms: 've' } }));
+      const FU = client(); ok(await FU.call('login', { username: 'frm', password: 'pass123' })); await FU.sync();
+      assert(FU.data.Letters.length >= 3, 'forms user reads the register: ' + FU.data.Letters.length);
+      assert.strictEqual(ok(await FU.run('saveLetter', { Kind: 'in', Date: '2026-12-07', Subject: 'وارد بصلاحية مخصصة' })).no, 2);
+      fail(await FU.call('saveStudent', { Name: 'x', Class_ID: cls }), /صلاحية/);
+      await denied(FU.app.firestore().collection('data').doc('FeePayments').collection('buckets').get());
+      ok(await A.run('deleteUser', { username: 'frm' }));
+    }
     fail(await U.call('saveFeePayment', { Date: '2026-12-06', Student_ID: st.ID, Amount: 5 }), /صلاحية/);
     await denied(udb.collection('data').doc('Students').collection('buckets').doc('h0').set({ v: 1, rows: {} }));
     await denied(udb.collection('data').doc('Attendance').collection('buckets').doc('2026-12_T').set({ v: 1, rows: {} }));

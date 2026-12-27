@@ -16,6 +16,8 @@ service cloud.firestore {
     function isAdminIn(sid) { return activeIn(sid) && role() == 'admin'; }
     function isStaffIn(sid) { return activeIn(sid) && role() in ['admin', 'staff']; }
     function isFinance(sheet) { return sheet in ['FeePlans', 'FeePayments', 'Expenses']; }
+    // سجل الصادر والوارد (فيه إنذارات ولفت نظر وخطابات خاصة): المدير والإداري ومن له صلاحية صفحة النماذج فقط
+    function isRegister(sheet) { return sheet == 'Letters'; }
     // إنشاء حساب المدير الأول للمدرسة الأساسية: مسموح مرة واحدة فقط قبل تهيئة قاعدة البيانات
     function setupBatch() {
       return signedIn()
@@ -33,12 +35,16 @@ service cloud.firestore {
     function canWriteIn(sid, sheet, bucket) {
       return isAdminIn(sid)
         || (activeIn(sid) && role() != 'admin' && custom() && customWrite(sheet, bucket))
-        || (activeIn(sid) && !custom() && role() == 'staff' && sheet in ['Students', 'Attendance', 'Exams', 'FeePayments', 'Expenses', 'Substitutes', 'Warnings', 'Duties', 'Control'])
+        // الإداري (السكرتير): ومنها النماذج وسجل الصادر والوارد
+        || (activeIn(sid) && !custom() && role() == 'staff' && sheet in ['Students', 'Attendance', 'Exams', 'FeePayments', 'Expenses', 'Substitutes', 'Warnings', 'Duties', 'Control', 'Forms', 'Letters'])
         // المعلم: الحضور (بدون حضور المعلمين) والدرجات فقط
         || (activeIn(sid) && !custom() && role() == 'teacher' && ((sheet == 'Attendance' && !isTeacherAtt(sheet, bucket)) || sheet == 'Exams'));
     }
     function canReadFinanceIn(sid) {
       return isAdminIn(sid) || (activeIn(sid) && custom() && login().rf == true) || (activeIn(sid) && !custom() && isStaffIn(sid));
+    }
+    function canReadRegisterIn(sid) {
+      return isAdminIn(sid) || (activeIn(sid) && custom() && login().get('rl', false) == true) || (activeIn(sid) && !custom() && isStaffIn(sid));
     }
 
     // ================= المنصة =================
@@ -91,7 +97,7 @@ service cloud.firestore {
       allow get, create: if activeIn('') && id.matches(request.auth.uid + '_.+');
     }
     match /data/{sheet}/buckets/{bucket} {
-      allow read: if activeIn('') && (!isFinance(sheet) || canReadFinanceIn(''));
+      allow read: if activeIn('') && (!isFinance(sheet) || canReadFinanceIn('')) && (!isRegister(sheet) || canReadRegisterIn(''));
       allow write: if canWriteIn('', sheet, bucket) || (sheet == 'Settings' && setupBatch());
     }
 
@@ -152,7 +158,7 @@ service cloud.firestore {
       }
       // بيانات المدرسة: أعضاؤها فقط (المالك لا يقرؤها)
       match /data/{sheet}/buckets/{bucket} {
-        allow read: if activeIn(sid) && subRead(sid) && (!isFinance(sheet) || canReadFinanceIn(sid));
+        allow read: if activeIn(sid) && subRead(sid) && (!isFinance(sheet) || canReadFinanceIn(sid)) && (!isRegister(sheet) || canReadRegisterIn(sid));
         allow write: if (canWriteIn(sid, sheet, bucket) && subWrite(sid)) || (sheet == 'Settings' && ownerSetup(sid));
       }
     }

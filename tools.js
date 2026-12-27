@@ -14,12 +14,13 @@ const ORDINALS = ['الأول', 'الثاني', 'الثالث', 'الرابع', 
 /** أسماء الجداول لشاشة حجم البيانات */
 const SHEET_AR = { Settings: 'الإعدادات', Classes: 'الفصول', Subjects: 'المواد', Teachers: 'المعلمين', Students: 'الطلاب', Assignments: 'خطة الحصص', Timetable: 'الجدول',
   Assignments_X: 'خطة الحصص (المخصص)', Timetable_X: 'الجدول (المخصص)', Attendance: 'الحضور', Exams: 'الدرجات', FeePlans: 'بنود الرسوم', FeePayments: 'المدفوعات',
-  Expenses: 'المصروفات', Substitutes: 'الاحتياط', Warnings: 'الإنذارات', Duties: 'الإشراف', Control: 'الكنترول' };
+  Expenses: 'المصروفات', Substitutes: 'الاحتياط', Warnings: 'الإنذارات', Duties: 'الإشراف', Control: 'الكنترول', Forms: 'النماذج المحفوظة', Letters: 'الصادر والوارد' };
 /** تحذير الحجم: سجل واحد (لا يمكن تقسيمه) فوق نصف حد الجزء، أو مساحة الخطة المجانية (1 جيجا) فوق 70% */
 const SIZE_ROW_WARN = 0.5, SIZE_TOTAL_WARN = 0.7, FREE_STORAGE = 1024 * 1024 * 1024;
 const WIPE_GROUPS = [
   { k: 'att', label: 'الحضور والغياب والإنذارات والاحتياط', sheets: ['Attendance', 'Warnings', 'Substitutes'] },
   { k: 'exams', label: 'الامتحانات والدرجات والكنترول (اللجان وأرقام الجلوس)', sheets: ['Exams', 'Control'] },
+  { k: 'forms', label: 'سجل الصادر والوارد ونماذج المدرسة المحفوظة', sheets: ['Letters', 'Forms'] },
   { k: 'fin', label: 'المالية: المدفوعات والمصروفات وبنود الرسوم', sheets: ['FeePayments', 'Expenses', 'FeePlans'] },
   { k: 'students', label: 'الطلاب', sheets: ['Students'], needs: ['att', 'exams', 'fin'] },
   { k: 'tt', label: 'الجدول وخطة الحصص والإشراف', sheets: ['Timetable', 'Assignments', 'Duties'] },
@@ -1467,5 +1468,6 @@ function withTools(base) {
   if (typeof controlTools === 'function') Object.defineProperties(base, Object.getOwnPropertyDescriptors(controlTools()));
   if (typeof uxTools === 'function') Object.defineProperties(base, Object.getOwnPropertyDescriptors(uxTools()));
   if (typeof saasTools === 'function') Object.defineProperties(base, Object.getOwnPropertyDescriptors(saasTools()));
+  if (typeof formsTools === 'function') Object.defineProperties(base, Object.getOwnPropertyDescriptors(formsTools()));
   return base;
 }

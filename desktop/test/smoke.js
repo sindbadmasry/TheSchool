@@ -204,6 +204,29 @@ function siteServer(dir) {
       for (let i = 0; i < 100 && !(fs.existsSync(x) && fs.statSync(x).size > 1000); i++) await page.waitForTimeout(150);
       assert(fs.existsSync(x) && fs.readFileSync(x).slice(0, 2).toString() === 'PK', 'xlsx missing');
     });
+
+    await step('النماذج: الخط مضمّن في البرنامج + PDF وWord يُحفظان + نافذة الطباعة', async () => {
+      const css = await A(() => formFontCss_('amiri'));
+      assert(/@font-face/.test(css) && /url\(data:/.test(css) && !/https?:\/\//.test(css), css.slice(0, 160));
+      await A(() => { const a = document.body._x_dataStack[0]; a.goTab('forms'); a.fmOpen('enroll', { targets: [a.activeStudents[0].ID] }); });
+      await page.waitForFunction(() => { const a = document.body._x_dataStack[0], b = document.getElementById('fdBody'); return a.fdoc.show && b && b.innerText.includes(a.activeStudents[0].Name); }, null, { timeout: 15000 });
+      await A(() => { document.body._x_dataStack[0].fdoc.opts.num = 0; });
+      for (const [kind, file, magic, min] of [['pdf', 'form.pdf', '%PDF-', 20000], ['word', 'form.docx', 'PK', 3000]]) {
+        const f = path.join(OUT, file);
+        await app.evaluate(({ session }, f) => { session.defaultSession.once('will-download', (_e, item) => item.setSavePath(f)); }, f);
+        await S(page, k => document.body._x_dataStack[0].fdExport(k), kind);
+        for (let i = 0; i < 200 && !(fs.existsSync(f) && fs.statSync(f).size > min); i++) await page.waitForTimeout(150);
+        assert(fs.existsSync(f) && fs.readFileSync(f).slice(0, magic.length).toString() === magic && fs.statSync(f).size > min, kind + ' missing');
+      }
+      const [pop] = await Promise.all([page.waitForEvent('popup'), A(() => document.body._x_dataStack[0].fdExport('print'))]);
+      await pop.waitForLoadState();
+      await pop.waitForFunction(() => window.__printed === 1, null, { timeout: 15000 });
+      const t = await pop.evaluate(() => ({ amiri: document.fonts.check('16px Amiri', 'إفادة'), sheets: document.querySelectorAll('.fp-sheet').length }));
+      assert(t.amiri && t.sheets === 1, JSON.stringify(t));
+      await pop.screenshot({ path: path.join(OUT, '05-form-print.png') });
+      await pop.close();
+      await A(() => document.body._x_dataStack[0].fdClose(true));
+    });
   }
 
   await step('لا طلبات لمواقع خارجية ولا أخطاء في الصفحة', async () => {
