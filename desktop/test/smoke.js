@@ -5,7 +5,7 @@
  *   npm test                                  ← نسخة التطوير (electron .)
  *   node test/smoke.js --exe dist/win-unpacked/TheSchool.exe   ← البرنامج المبني (ويندوز)
  * على لينكس يحتاج شاشة وهمية: xvfb-run -a npm test
- * لو FIRESTORE_EMULATOR_HOST مضبوط (محاكي Firebase) يختبر أيضاً: الدخول، البيانات التجريبية، توليد الجدول، الطباعة وExcel.
+ * لو FIRESTORE_EMULATOR_HOST مضبوط (محاكي Firebase) يختبر أيضاً: الدخول، البيانات التجريبية، توليد الجدول، الطباعة وExcel، والنماذج (PDF وWord والطباعة بالخطوط المضمّنة).
  */
 'use strict';
 const fs = require('fs');
