@@ -1067,4 +1067,136 @@ assert(!db.Attendance.find(r => r.ID === 'ATT-2026-11-28-' + cls));
   assert.strictEqual(set('School_Logo'), '');
   fail(S('saveSettings', { values: { Form_Head: '{}' } }), /صلاحية/);
 }
+
+// ===== حضور المعلمين بالتطبيق: الموقع ووقت الخادم والتسجيل اليدوي واعتماد الكشف =====
+{
+  const set = k => (db.Settings.find(r => r.Key === k) || {}).Value;
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const msAt = (date, hm) => { // لحظة بتوقيت الجهاز
+    const [h, m] = hm.split(':').map(Number), d = new Date(date + 'T00:00:00'); d.setHours(h, m, 0, 0); return d.getTime();
+  };
+  const T = db.Teachers.map(t => t.ID), D = '2026-12-06';
+  const TEACH = { username: 'mona', role: 'teacher', teacherId: T[0] }, TEACH2 = { username: 'hoda', role: 'teacher', teacherId: T[1] };
+  // الإعدادات: الافتراضي من أول حصة في المواعيد، والتحقق من القيم
+  let R = E.ciRules('', '8:00 - 8:45, 8:45 - 9:30');
+  assert.deepStrictEqual(R, { on: true, lat: null, lng: null, r: 200, far: true, start: '08:00', grace: 15, end: '', rest: false });
+  assert.strictEqual(E.ciRules('{"start":"07:15","grace":"5","r":"10"}', '').r, 30, 'radius clamps to 30m');
+  fail(A('saveSettings', { values: { Check_Rules: { lat: 30.1, lng: '' } } }), /معاً/);
+  fail(A('saveSettings', { values: { Check_Rules: { lat: 95, lng: 31 } } }), /غير صحيح/);
+  fail(A('saveSettings', { values: { Check_Rules: { r: 10 } } }), /30 إلى 5000/);
+  fail(A('saveSettings', { values: { Check_Rules: { grace: 500 } } }), /مهلة/);
+  fail(A('saveSettings', { values: { Check_Rules: { start: '7:3' } } }), /بداية الدوام/);
+  fail(S('saveSettings', { values: { Check_Rules: {} } }), /صلاحية/);
+  ok(A('saveSettings', { values: { Check_Rules: { lat: '30.0444196', lng: '31.2357116', r: '150', start: '07:30', grace: '15', end: '13:30', far: true } } }));
+  assert.deepStrictEqual(JSON.parse(set('Check_Rules')), { on: 1, lat: 30.04442, lng: 31.235712, r: 150, far: 1, start: '07:30', grace: 15, end: '13:30', rest: 0 });
+  R = E.ciRules(set('Check_Rules'), '');
+  // المسافة والنطاق (مع سماح بخطأ GPS حتى 100 متر) والتأخير والانصراف المبكر
+  assert(Math.abs(E.geoDist(30.0444, 31.2357, 30.0444, 31.2367) - 96) < 2, 'haversine ~96m');
+  assert(E.ciInside(R, 140, 5) && E.ciInside(R, 240, 500) && !E.ciInside(R, 260, 500) && !E.ciInside(R, '', 0));
+  assert.strictEqual(E.ciLateMin(R, '07:45'), 0); assert.strictEqual(E.ciLateMin(R, '07:46'), 16); assert.strictEqual(E.ciLateMin(R, '06:50'), 0);
+  assert.strictEqual(E.ciEarlyMin(R, '12:30'), 60); assert.strictEqual(E.ciEarlyMin(R, '13:40'), 0);
+  // المعلم: لنفسه فقط، داخل النطاق، أو من خارجه بسبب
+  fail(S('checkIn', { kind: 'in', at: Date.now() }), /مربوط/);
+  fail(run({ username: 'x', role: 'teacher', teacherId: 'nope' }, 'checkIn', { kind: 'in', at: Date.now() }), /غير موجودة/);
+  fail(run(TEACH, 'checkIn', { kind: 'in' }), /الوقت/);
+  fail(run(TEACH, 'checkIn', { kind: 'in', at: msAt(D, '07:40'), lat: 30.06, lng: 31.25, acc: 8 }), /خارج نطاق المدرسة \(على بعد 2\.\d كم\) — اكتب السبب/);
+  fail(run(TEACH, 'checkIn', { kind: 'in', at: msAt(D, '07:40') }), /تعذّر تحديد موقعك — اكتب السبب/);
+  const c1 = ok(run(TEACH, 'checkIn', { kind: 'in', at: msAt(D, '07:40'), lat: 30.0445, lng: 31.2358, acc: 12.4 }));
+  assert.strictEqual(c1.id, 'CI-' + D + '-' + T[0]); assert.strictEqual(c1.time, '07:40'); assert.strictEqual(c1.late, 0);
+  let row = db.CheckIns.find(r => r.ID === c1.id);
+  assert.strictEqual(row.In_Ms, msAt(D, '07:40')); assert.strictEqual(row.In_Acc, 12); assert(row.In_Dist < 30 && row.In_Far === '' && row.In_By === '');
+  assert(!('lat' in row) && !JSON.stringify(row).includes('31.2358'), 'no raw coordinates stored');
+  fail(run(TEACH, 'checkIn', { kind: 'in', at: msAt(D, '07:50'), lat: 30.0445, lng: 31.2358 }), /سجّلت حضورك اليوم الساعة 07:40/);
+  const o1 = ok(run(TEACH, 'checkIn', { kind: 'out', at: msAt(D, '12:30'), lat: 30.0445, lng: 31.2358, acc: 5 }));
+  assert.strictEqual(o1.early, 60);
+  fail(run(TEACH, 'checkIn', { kind: 'out', at: msAt(D, '13:00'), lat: 30.0445, lng: 31.2358 }), /انصرافك/);
+  fail(run(TEACH2, 'checkIn', { kind: 'out', at: msAt(D, '13:00') }), /حضورك أولاً/);
+  const c2 = ok(run(TEACH2, 'checkIn', { kind: 'in', at: msAt(D, '08:02'), lat: 30.06, lng: 31.25, acc: 9, why: 'مأمورية' }));
+  assert(c2.far && c2.late === 32, JSON.stringify(c2));
+  row = db.CheckIns.find(r => r.ID === c2.id);
+  assert.strictEqual(row.In_Far, '1'); assert.strictEqual(row.In_Why, 'مأمورية');
+  // المدير أوقف التسجيل من خارج النطاق / أوقف الميزة كلها
+  ok(A('saveSettings', { values: { Check_Rules: Object.assign(JSON.parse(set('Check_Rules')), { far: 0 }) } }));
+  fail(run(TEACH2, 'checkIn', { kind: 'out', at: msAt(D, '13:40'), lat: 30.06, lng: 31.25, why: 'سبب' }), /خارج نطاق المدرسة \(على بعد [\d.]+ كم\) — سجّل من داخل المدرسة/);
+  ok(A('saveSettings', { values: { Check_Rules: Object.assign(JSON.parse(set('Check_Rules')), { on: 0 }) } }));
+  fail(run(TEACH2, 'checkIn', { kind: 'out', at: msAt(D, '13:40'), lat: 30.0445, lng: 31.2358 }), /متوقف/);
+  ok(A('saveSettings', { values: { Check_Rules: Object.assign(JSON.parse(set('Check_Rules')), { on: 1, far: 1 }) } }));
+  // المعلم لا يسجّل يدوياً ولا يعتمد
+  fail(run(TEACH, 'saveTeacherDay', { date: D, teacherId: T[0], in: '07:00' }), /صلاحية/);
+  fail(run(TEACH, 'approveTeacherDay', { date: D }), /صلاحية/);
+  // الإدارة: حضور يدوي (متأخر حسب الوقت)، إجازة بنوعها، خروج بإذن، وتعديل لا يمس تسجيل المعلم بموقعه
+  ok(S('saveTeacherDay', { date: D, teacherId: T[2], in: '08:10', status: 'p', note: 'بدون موبايل' }));
+  row = db.CheckIns.find(r => r.ID === 'CI-' + D + '-' + T[2]);
+  assert(row.In === '08:10' && row.In_By === 's1' && row.In_Ms === '' && row.Note === 'بدون موبايل' && row.By === 's1');
+  let tAtt = db.Attendance.find(r => r.ID === 'ATT-' + D + '-TEACHERS');
+  assert.strictEqual(tAtt.Live, '1'); assert.deepStrictEqual(JSON.parse(tAtt.Records), { [T[2]]: 'ت' });
+  ok(S('saveTeacherDay', { date: D, teacherId: T[3], status: 'ع', leave: 'مرضية' }));
+  fail(S('saveTeacherDay', { date: D, teacherId: T[3], status: 'ع', leave: 'سفر' }), /نوع الإجازة/);
+  fail(S('saveTeacherDay', { date: D, teacherId: T[4], status: 'p' }), /وقت الحضور/);
+  fail(S('saveTeacherDay', { date: D, teacherId: T[4], status: 'إ', in: '07:30' }), /وقت الخروج/);
+  fail(S('saveTeacherDay', { date: D, teacherId: T[4], in: '9:5' }), /غير صحيح/);
+  fail(S('saveTeacherDay', { date: D, teacherId: T[4], out: '12:00' }), /قبل الانصراف/);
+  fail(S('saveTeacherDay', { date: D, teacherId: T[4], in: '10:00', out: '09:00' }), /قبل وقت الحضور/);
+  fail(S('saveTeacherDay', { date: D, teacherId: T[4], status: 'x' }), /الحالة/);
+  fail(S('saveTeacherDay', { date: D, teacherId: 'nope', status: 'غ' }), /غير موجود/);
+  ok(S('saveTeacherDay', { date: D, teacherId: T[4], in: '07:25', out: '10:00', status: 'إ' }));
+  ok(S('saveTeacherDay', { date: D, teacherId: T[0], in: '07:40', note: 'تمام' }));
+  row = db.CheckIns.find(r => r.ID === c1.id);
+  assert(row.In_Ms === msAt(D, '07:40') && row.In_By === '' && row.In_Dist !== '' && row.Note === 'تمام', 'self check-in kept');
+  ok(S('saveTeacherDay', { date: D, teacherId: T[0], in: '07:35' }));
+  row = db.CheckIns.find(r => r.ID === c1.id);
+  assert(row.In === '07:35' && row.In_Ms === '' && row.In_By === 's1' && row.In_Dist === '' && row.Out_Ms === msAt(D, '12:30'), 'manual correction replaces only the in-time');
+  tAtt = db.Attendance.find(r => r.ID === 'ATT-' + D + '-TEACHERS');
+  assert.deepStrictEqual(JSON.parse(tAtt.Records), { [T[2]]: 'ت', [T[3]]: 'ع', [T[4]]: 'إ' });
+  // الاعتماد: الإجازة والإذن يبقيان، من سجّل حاضر أو متأخر حسب وقته، والباقي غياب. الكشف يصبح كاملاً
+  const n = db.Teachers.length;
+  const ap = ok(S('approveTeacherDay', { date: D }));
+  assert.deepStrictEqual([ap.absent, ap.late, ap.excused, ap.present], [n - 5, 2, 1, 4]);
+  tAtt = db.Attendance.find(r => r.ID === 'ATT-' + D + '-TEACHERS');
+  const rec = JSON.parse(tAtt.Records);
+  assert.strictEqual(tAtt.Live, ''); assert.strictEqual(tAtt.Absent, n - 5); assert.strictEqual(tAtt.Present, 4);
+  assert(!rec[T[0]] && rec[T[1]] === 'ت' && rec[T[2]] === 'ت' && rec[T[3]] === 'ع' && rec[T[4]] === 'إ' && rec[T[5]] === 'غ');
+  // متأخر جاء بعد الاعتماد: الاعتماد مرة أخرى يحدّث حالته من الغياب للتأخير
+  ok(S('saveTeacherDay', { date: D, teacherId: T[5], in: '09:00' }));
+  assert.strictEqual(JSON.parse(db.Attendance.find(r => r.ID === 'ATT-' + D + '-TEACHERS').Records)[T[5]], 'غ', 'time alone does not change the approved code');
+  ok(S('approveTeacherDay', { date: D }));
+  assert.strictEqual(JSON.parse(db.Attendance.find(r => r.ID === 'ATT-' + D + '-TEACHERS').Records)[T[5]], 'ت');
+  // الاحتياط يرى الغائبين والإجازات من نفس الكشف
+  // يوم الراحة: المعلم بلا حصص في هذا اليوم لا يُحسب غائباً لو فعّله المدير
+  const day = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'].indexOf(['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'][new Date('2026-12-07T12:00:00').getDay()]);
+  {
+    assert.strictEqual(day, 1);
+    // جدول صغير: 3 معلمين لهم حصص يوم الاثنين، والباقي يوم راحتهم
+    // (حفظ الإعدادات يطابق الجدول مع الخطة، فنضع الجدول بعده)
+    ok(A('saveSettings', { values: { Check_Rules: Object.assign(JSON.parse(set('Check_Rules')), { rest: 1 }) } }));
+    const savedTT = db.Timetable;
+    db.Timetable = [T[0], T[1], T[2]].map((t, i) => E.norm('Timetable', { ID: 'TT' + i, Class_ID: db.Classes[i].ID, Day: day, Period: 0, Subject_ID: db.Subjects[0].ID, Teacher_ID: t }));
+    const free = T.filter(id => ![T[0], T[1], T[2]].includes(id));
+    const ap2 = ok(S('approveTeacherDay', { date: '2026-12-07' }));
+    assert.strictEqual(ap2.absent, n - free.length);
+    assert.strictEqual(ap2.absent, 3);
+    db.Timetable = savedTT;
+    ok(A('saveSettings', { values: { Check_Rules: Object.assign(JSON.parse(set('Check_Rules')), { rest: 0 }) } }));
+    assert.strictEqual(ok(S('approveTeacherDay', { date: '2026-12-07' })).absent, n);
+  }
+  fail(S('approveTeacherDay', { date: '2099-01-01' }), /لم يأتِ/);
+  // شاشة الحضور القديمة تحفظ كشفاً كاملاً (Live فارغ) كما كانت
+  ok(A('saveAttendance', { Date: '2026-12-08', Kind: 'معلمين', Records: { [T[0]]: 'غ' } }));
+  assert.strictEqual(db.Attendance.find(r => r.ID === 'ATT-2026-12-08-TEACHERS').Live, '');
+  // تسجيل غياب لمعلم سجّل حضوره: يُمسح وقته حتى لا يُحسب حاضراً عند الاعتماد
+  ok(S('saveTeacherDay', { date: D, teacherId: T[5], status: 'غ', note: 'غادر بدون إذن' }));
+  row = db.CheckIns.find(r => r.ID === 'CI-' + D + '-' + T[5]);
+  assert(row && row.In === '' && row.In_Ms === '' && row.Out === '' && row.Note === 'غادر بدون إذن', 'absent clears times');
+  assert.strictEqual(JSON.parse(db.Attendance.find(r => r.ID === 'ATT-' + D + '-TEACHERS').Records)[T[5]], 'غ');
+  ok(S('approveTeacherDay', { date: D }));
+  assert.strictEqual(JSON.parse(db.Attendance.find(r => r.ID === 'ATT-' + D + '-TEACHERS').Records)[T[5]], 'غ', 'absent stays absent after approval');
+  // مسح تسجيل اليوم لمعلم: يحذف تسجيله ورمزه
+  ok(S('saveTeacherDay', { date: D, teacherId: T[4], clear: true }));
+  assert(!db.CheckIns.some(r => r.ID === 'CI-' + D + '-' + T[4]));
+  assert(!JSON.parse(db.Attendance.find(r => r.ID === 'ATT-' + D + '-TEACHERS').Records)[T[4]]);
+  // المعاينة على الشاشة = نفس حساب الاعتماد
+  assert.deepStrictEqual(E.ciApproveCodes(['a', 'b', 'c', 'd', 'e'], { a: 'ع', b: 'غ', e: 'ت' }, { b: '07:50', c: '07:31' }, R, {}), { a: 'ع', b: 'ت', c: '', d: 'غ', e: 'ت' });
+  assert.strictEqual(E.ciTime({ In: '06:00', In_Ms: msAt(D, '07:40') }, 'In'), '07:40', 'displayed time comes from server ms');
+  assert.ok(tz);
+}
 console.log('all engine tests passed');

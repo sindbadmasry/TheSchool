@@ -278,8 +278,8 @@ async function main() {
     fail(await staff.call('addUser', { username: 'z', password: 'pass123' }), /صلاحية/);
     await denied(staff.app.firestore().collection('data').doc('Classes').collection('buckets').doc('all').set({ v: 1, rows: {} }));
     // النماذج والمراسلات: الموظف (السكرتير) يحفظ نماذج المدرسة ويسجل الصادر والوارد بأرقام مسلسلة، والمعلم لا.
-    // PREV_RULES=1: على القواعد المنشورة قبل قسم النماذج — المدير يعمل والموظف يُرفض حتى تُنشر القواعد الجديدة
-    if (process.env.PREV_RULES) {
+    // PREV_RULES=pre-forms: على القواعد المنشورة قبل قسم النماذج — المدير يعمل والموظف يُرفض حتى تُنشر القواعد الجديدة
+    if (process.env.PREV_RULES === 'pre-forms') {
       fail(await staff.call('saveLetter', { Kind: 'out', Subject: 'من الموظف' }));
       ok(await A.run('saveForm', { Base: 'enroll', Name: 'إفادة قيد', Category: 'students', Body: '<p>نص المدير</p>' }));
       assert.strictEqual(ok(await A.run('saveLetter', { Kind: 'out', Subject: 'من المدير' })).no, 1);
@@ -323,7 +323,7 @@ async function main() {
     fail(await U.call('saveAttendance', { Date: '2026-12-07', Kind: 'معلمين', Records: {} }), /صلاحية/);
     fail(await U.call('saveStudent', { Name: 'x', Class_ID: cls }), /صلاحية/);
     // سجل الصادر والوارد: لمن له صلاحية صفحة النماذج فقط
-    if (!process.env.PREV_RULES) {
+    if (process.env.PREV_RULES !== 'pre-forms') {
       assert.strictEqual(U.data.Letters.length, 0);
       await denied(udb.collection('data').doc('Letters').collection('buckets').get());
       ok(await A.run('addUser', { username: 'frm', password: 'pass123', role: 'staff', perms: { forms: 've' } }));
@@ -352,6 +352,110 @@ async function main() {
     await U.sync();
     ok(await U.run('saveFeePayment', { Date: '2026-12-06', Student_ID: st.ID, Amount: 5 }));
     ok(await A.run('deleteUser', { username: 'att' }));
+  });
+
+  await step('تسجيل حضور المعلمين بالتطبيق: لنفسه فقط، اليوم فقط، مرة واحدة، وبوقت الخادم', async () => {
+    const E = require('../engine.js');
+    const ymd = d => new Intl.DateTimeFormat('en-CA', { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }).format(d);
+    const today = ymd(new Date()), yest = ymd(new Date(Date.now() - 864e5)), mon = today.slice(0, 7);
+    const tdb = teacher.app.firestore(), ciCol = db => db.collection('data').doc('CheckIns').collection('buckets');
+    const key = (t, d) => 'CI-' + d + '-' + t;
+    const raw = (t, d, extra) => ({ v: 1, m: d.slice(0, 7), rows: { [key(t, d)]: Object.assign(E.norm('CheckIns', { ID: key(t, d), Date: d, Teacher_ID: t, In: '07:10', In_Ms: Date.now() }), extra || {}) } });
+    const other = A.data.Teachers.find(t => t.ID !== tch).ID;
+    // فرق الساعة من رمز الدخول (المحاكي على نفس الجهاز: قريب من الصفر)
+    const off = await teacher.b.serverOffset();
+    assert(off !== null && Math.abs(off) < 5000, 'server offset ' + off);
+    // مباشرة على Firestore: لا يكتب لمعلم آخر، ولا بوقت قديم، ولا ليوم سابق، ولا حقول الإدارة
+    await denied(ciCol(tdb).doc(mon + '_' + other).set(raw(other, today)));
+    await denied(ciCol(tdb).doc(mon + '_' + tch).set(raw(tch, today, { In_Ms: Date.now() - 10 * 60000 })));
+    await denied(ciCol(tdb).doc(yest.slice(0, 7) + '_' + tch).set(raw(tch, yest)));
+    await denied(ciCol(tdb).doc(mon + '_' + tch).set(raw(tch, today, { Note: 'إجازة', Leave: 'عارضة' })));
+    await denied(ciCol(tdb).doc(mon + '_' + tch).set(raw(tch, today, { In_By: 'admin' })));
+    // التطبيق: المعلم يسجّل حضوره بوقت الخادم (لم تُحدد الإدارة موقع المدرسة بعد: الوقت فقط)
+    // PREV_RULES: على القواعد المنشورة قبل هذه الميزة — المعلم يُرفض برسالة واضحة والمدير يسجّل يدوياً
+    if (process.env.PREV_RULES) {
+      fail(await teacher.call('checkIn', { kind: 'in', at: Date.now() + off }), /صلاحية|قواعد/);
+      const m = ok(await A.run('saveTeacherDay', { date: today, teacherId: tch, in: '07:20', status: 'p' }));
+      assert(m.id);
+      return;
+    }
+    fail(await staff.call('checkIn', { kind: 'in', at: Date.now() }), /مربوط/);
+    fail(await teacher.call('checkIn', { kind: 'out', at: Date.now() }), /حضورك أولاً/);
+    const r1 = ok(await teacher.run('checkIn', { kind: 'in', at: Date.now() + off, lat: 30.05, lng: 31.23, acc: 12 }));
+    assert.strictEqual(r1.id, key(tch, today));
+    const mine = teacher.data.CheckIns.find(r => r.ID === r1.id);
+    assert(mine && mine.In_Ms > 0 && mine.In_By === '' && mine.In_Dist === '', JSON.stringify(mine));
+    fail(await teacher.call('checkIn', { kind: 'in', at: Date.now() }), /سجّلت حضورك/);
+    // بعد التسجيل: لا يغيّر وقته ولا يضيف ملاحظة
+    const snap = await ciCol(tdb).doc(mon + '_' + tch).get();
+    const row = snap.data().rows[r1.id];
+    await denied(ciCol(tdb).doc(mon + '_' + tch).set({ v: 99, m: mon, rows: { [r1.id]: Object.assign({}, row, { In_Ms: row.In_Ms - 3600000, In: '06:00' }) } }));
+    await denied(ciCol(tdb).doc(mon + '_' + tch).set({ v: 99, m: mon, rows: { [r1.id]: Object.assign({}, row, { Note: 'x' }) } }));
+    await denied(ciCol(tdb).doc(mon + '_' + tch).delete());
+    // الانصراف مرة واحدة وبوقت الخادم
+    await denied(ciCol(tdb).doc(mon + '_' + tch).set({ v: 99, m: mon, rows: { [r1.id]: Object.assign({}, row, { Out: '23:00', Out_Ms: Date.now() + 3600000 }) } }));
+    ok(await teacher.run('checkIn', { kind: 'out', at: Date.now() + off }));
+    fail(await teacher.call('checkIn', { kind: 'out', at: Date.now() }), /انصرافك/);
+    // المعلم يقرأ مستنده فقط، ولا يقرأ تسجيلات زملائه
+    await teacher.sync(true);
+    assert.deepStrictEqual(teacher.data.CheckIns.map(r => r.Teacher_ID), [tch]);
+    await denied(ciCol(tdb).get());
+    await denied(ciCol(tdb).doc(mon + '_' + other).get());
+    // الموقع: المدير يحدد المدرسة ونطاقها؛ من خارج النطاق يحتاج سبباً يظهر للمدير، أو يُمنع لو أوقف المدير ذلك
+    ok(await A.run('saveSettings', { values: { Check_Rules: { lat: 30.0444, lng: 31.2357, r: 150, start: '07:30', grace: 15, end: '13:30' } } }));
+    fail(await A.call('saveSettings', { values: { Check_Rules: { lat: 30.0444, lng: '', r: 150 } } }), /معاً/);
+    fail(await A.call('saveSettings', { values: { Check_Rules: { start: '13:00', end: '08:00' } } }), /بعد بدايته/);
+    ok(await A.run('addUser', { username: 'hoda', password: 'pass123', role: 'teacher', teacherId: other }));
+    const H = client(); ok(await H.call('login', { username: 'hoda', password: 'pass123' })); await H.sync();
+    fail(await H.call('checkIn', { kind: 'in', at: Date.now(), lat: 30.06, lng: 31.25, acc: 10 }), /خارج نطاق المدرسة.*السبب/);
+    const r2 = ok(await H.run('checkIn', { kind: 'in', at: Date.now(), lat: 30.06, lng: 31.25, acc: 10, why: 'مأمورية بالإدارة' }));
+    assert(r2.far && r2.dist > 1500, JSON.stringify(r2));
+    const hr = H.data.CheckIns.find(r => r.ID === r2.id);
+    assert.strictEqual(hr.In_Far, '1'); assert.strictEqual(hr.In_Why, 'مأمورية بالإدارة');
+    ok(await A.run('saveSettings', { values: { Check_Rules: { lat: 30.0444, lng: 31.2357, r: 150, far: 0, start: '07:30', grace: 15 } } }));
+    await H.sync();
+    fail(await H.call('checkIn', { kind: 'out', at: Date.now(), lat: 30.06, lng: 31.25, acc: 10, why: 'x' }), /خارج نطاق المدرسة/);
+    ok(await H.run('checkIn', { kind: 'out', at: Date.now(), lat: 30.0446, lng: 31.2359, acc: 20 }));
+    // الإدارة (الموظف) ترى الكل وتسجّل يدوياً: حضور بوقت، إجازة، ثم اعتماد الكشف (الباقي غياب)
+    await staff.sync();
+    assert.strictEqual(staff.data.CheckIns.filter(r => r.Date === today).length, 2);
+    const third = A.data.Teachers.find(t => t.ID !== tch && t.ID !== other).ID, fourth = A.data.Teachers.find(t => ![tch, other, third].includes(t.ID)).ID;
+    ok(await staff.run('saveTeacherDay', { date: today, teacherId: third, in: '08:05', status: 'p', note: 'نسي الموبايل' }));
+    ok(await staff.run('saveTeacherDay', { date: today, teacherId: fourth, status: 'ع', leave: 'مرضية' }));
+    let att = staff.data.Attendance.find(r => r.ID === 'ATT-' + today + '-TEACHERS');
+    assert.strictEqual(att.Live, '1');
+    assert.deepStrictEqual(JSON.parse(att.Records), { [third]: 'ت', [fourth]: 'ع' });
+    fail(await staff.call('saveTeacherDay', { date: today, teacherId: third, out: '07:00' }), /قبل وقت الحضور/);
+    // تعديل يدوي لا يمس تسجيل المعلم بموقعه لو الوقت كما هو
+    ok(await staff.run('saveTeacherDay', { date: today, teacherId: tch, in: E.ciTime(staff.data.CheckIns.find(r => r.ID === r1.id), 'In'), note: 'ملاحظة' }));
+    const kept = staff.data.CheckIns.find(r => r.ID === r1.id);
+    assert(kept.In_Ms > 0 && kept.In_By === '' && kept.Note === 'ملاحظة' && kept.By === 'sara', JSON.stringify(kept));
+    // المعلم لا يسجّل لغيره ولا يعتمد
+    fail(await teacher.call('saveTeacherDay', { date: today, teacherId: tch, in: '07:00' }), /صلاحية/);
+    fail(await teacher.call('approveTeacherDay', { date: today }), /صلاحية/);
+    // بعد ملاحظة الإدارة: المعلم ما زال لا يكتب في صفه إلا ما يخصه (الحقول محمية)
+    const ap = ok(await staff.run('approveTeacherDay', { date: today }));
+    att = staff.data.Attendance.find(r => r.ID === 'ATT-' + today + '-TEACHERS');
+    const rec = JSON.parse(att.Records);
+    assert.strictEqual(att.Live, '');
+    assert.strictEqual(rec[fourth], 'ع'); assert.strictEqual(rec[third], 'ت');
+    assert(!rec[tch] || rec[tch] === 'ت', 'mona present or late: ' + rec[tch]);
+    assert.strictEqual(ap.absent, A.data.Teachers.length - 4);
+    assert.strictEqual(att.Absent, ap.absent);
+    // الاحتياط يرى الغائبين من الكشف المعتمد
+    fail(await staff.call('approveTeacherDay', { date: ymd(new Date(Date.now() + 2 * 864e5)) }), /لم يأتِ/);
+    // مستخدم بصلاحية عرض حضور المعلمين فقط: يقرأ الكل ولا يسجّل يدوياً
+    ok(await A.run('addUser', { username: 'tv', password: 'pass123', role: 'staff', perms: { tattendance: 'v' } }));
+    const V = client(); ok(await V.call('login', { username: 'tv', password: 'pass123' })); await V.sync();
+    assert(V.data.CheckIns.length >= 3, 'viewer reads check-ins: ' + V.data.CheckIns.length);
+    fail(await V.call('saveTeacherDay', { date: today, teacherId: tch, in: '07:00' }), /صلاحية/);
+    await denied(ciCol(V.app.firestore()).doc(mon + '_' + tch).set({ v: 1, m: mon, rows: {} }));
+    ok(await A.run('deleteUser', { username: 'tv' }));
+    ok(await A.run('deleteUser', { username: 'hoda' }));
+    // مسح تسجيل يوم معلم (الإدارة)
+    ok(await staff.run('saveTeacherDay', { date: today, teacherId: third, clear: true }));
+    assert(!staff.data.CheckIns.some(r => r.ID === key(third, today)));
+    assert(!JSON.parse(staff.data.Attendance.find(r => r.ID === 'ATT-' + today + '-TEACHERS').Records)[third]);
   });
 
   await step('تغيير كلمات المرور وحذف المستخدم', async () => {

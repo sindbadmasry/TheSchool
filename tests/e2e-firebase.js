@@ -295,7 +295,7 @@ function del(url) {
     assert(JSON.stringify(r) === '[[1,1,1,1]]', JSON.stringify(r));
     await shot('f03-attendance');
     // حضور المعلمين: لا يوجد زر هروب
-    await page.locator('.seg:visible button', { hasText: 'المعلمين' }).click();
+    await page.locator('.seg:visible button', { hasText: /^\s*المعلمين\s*$/ }).click();
     assert(!(await page.locator('button:has-text("هروب"):visible').count()), 'no escape for teachers');
     await page.locator('.seg:visible button', { hasText: 'الطلاب' }).click();
   });
@@ -1013,8 +1013,9 @@ function del(url) {
   });
 
   await step('رسائل أولياء الأمور (واتساب) ونسخة احتياطية', async () => {
-    await tab('الرئيسية');
-    await page.click('button:has-text("رسائل أولياء الأمور")');
+    await tab('الحضور');
+    await page.click('.seg button:text-is("التقارير")');
+    await page.click('[data-att-msg]');
     const t = await D(() => { const a = document.body._x_dataStack[0]; return { n: a.msgTargets.length, absent: a.todayAtt.absent, txt: (a.msgTargets[0] || {}).text || '' }; });
     assert(t.n === t.absent && t.n > 0 && !/{الطالب}/.test(t.txt) && t.txt.includes('نحيطكم'), JSON.stringify(t));
     const [wa] = await Promise.all([page.waitForEvent('popup'), page.click('button:has-text("إرسال التالي")')]);
@@ -1026,6 +1027,7 @@ function del(url) {
     assert(cl[0] === cl[1], JSON.stringify(cl));
     await shot('f21-messages');
     await D(() => { document.body._x_dataStack[0].msg.show = false; });
+    await tab('الرئيسية');
     // النسخة الاحتياطية الأسبوعية
     assert(await page.isVisible('text=حان وقت النسخة الاحتياطية'), 'backup banner');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("تنزيل") >> visible=true')]);
@@ -1304,7 +1306,7 @@ function del(url) {
     await page.check('input[data-wipe="students"]');
     // اختيار الطلاب يفرض حذف سجلاتهم (حضور، درجات، مالية) ولا يمس الفصول
     const forced = await app(() => { const a = document.body._x_dataStack[0]; return { sheets: a.wipeSheets.slice().sort().join(), forced: ['att', 'exams', 'fin'].every(k => a.wipeForced(k)), base: a.wipeOn('base') }; });
-    assert(forced.forced && !forced.base && forced.sheets === 'Attendance,Control,Exams,Expenses,FeePayments,FeePlans,Students,Substitutes,Warnings', JSON.stringify(forced));
+    assert(forced.forced && !forced.base && forced.sheets === 'Attendance,CheckIns,Control,Exams,Expenses,FeePayments,FeePlans,Students,Substitutes,Warnings', JSON.stringify(forced));
     assert(await page.isDisabled('button:has-text("حذف نهائي")'), 'disabled before backup');
     assert(!(await page.isVisible('[data-wipe-code]')), 'no code before backup');
     const downloads = [];
@@ -2378,7 +2380,8 @@ function del(url) {
   await step('عرض الموبايل: لا توجد صفحة تتحرك يميناً أو يساراً (لا تجاوز أفقي)', async () => {
     await page.setViewportSize({ width: 360, height: 780 });
     const states = [['home'], ['students'], ['students', { stuOut: true }], ['admin', { admView: 'users', userAddOpen: true }], ['admin', { admView: 'settings', setSec: 'size' }], ['admin', { admView: 'classes', distOpen: true }], ['admin', { admView: 'teachers' }], ['attendance', { attView: 'take' }], ['attendance', { attView: 'report' }], ['attendance', { attView: 'report', repPart: 'names' }], ['attendance', { attView: 'report', repPart: 'day' }], ['timetable', { ttView: 'grid' }], ['timetable', { ttView: 'plan' }], ['timetable', { ttView: 'plan', modeOpen: true }],
-      ['finance', { finView: 'collect' }], ['finance', { finView: 'plans' }], ['finance', { finView: 'expenses' }], ['grades'], ['admin'], ['admin', { admView: 'settings', setSec: 'school' }], ['admin', { admView: 'settings', setSec: 'sync' }]];
+      ['finance', { finView: 'collect' }], ['finance', { finView: 'plans' }], ['finance', { finView: 'expenses' }], ['grades'], ['admin'], ['admin', { admView: 'settings', setSec: 'school' }], ['admin', { admView: 'settings', setSec: 'sync' }],
+      ['attendance', { attView: 'tci' }], ['attendance', { attView: 'tci', ciB: { mode: 'month', date: '', f: '', q: '', month: '' } }], ['admin', { admView: 'settings', setSec: 'checkin' }]];
     const ctlViews = ['dash', 'exams', 'seats', 'entry', 'result', 'fail', 'certs', 'reports', 'analysis', 'cards'];
     const bad = [];
     const check = async label => {
@@ -2648,6 +2651,204 @@ function del(url) {
     await A(() => { const a = document.body._x_dataStack[0]; a.fm.view = 'lib'; a.goTab('home'); });
   });
 
+  await step('حضور المعلمين بالتطبيق: الإعداد بالموقع، المعلم يسجّل حضوره وانصرافه بالموقع ووقت الخادم، وكشف المدير (يدوي، اعتماد، طباعة، Excel، شهري)', async () => {
+    const A = (fn, arg) => page.evaluate(fn, arg);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await A(() => document.body._x_dataStack[0].goTab('home'));
+    // الرئيسية: زر «حضور المعلمين» مكان «رسائل أولياء الأمور» (الرسائل من صفحة الحضور والبحث السريع)
+    await page.waitForSelector('[data-home-ci]', { state: 'visible' });
+    const home = await A(() => { const a = document.body._x_dataStack[0]; return { ci: document.querySelector('[data-home-ci]').textContent.trim(), msg: [...document.querySelectorAll('[data-quick] button')].some(b => b.offsetParent && /رسائل أولياء الأمور/.test(b.textContent)), qs: ['c:msg', 'c:ciBoard'].every(k => a.qsPages.some(p => p.key === k)), sub: a.subLinks('attendance').some(l => l.k === 'tci') }; });
+    assert(/حضور المعلمين/.test(home.ci) && !home.msg && home.qs && home.sub, JSON.stringify(home));
+    // اليوم يبدأ بلا كشف معلمين (خطوات سابقة قد تكون سجلته من الشاشة القديمة)
+    await A(() => { const a = document.body._x_dataStack[0], r = a.data.Attendance.find(r => r.ID === 'ATT-' + a.today() + '-TEACHERS'); return r ? a.run('deleteAttendance', { id: r.ID }) : null; });
+    await sent();
+
+    // الإعدادات: موقع المدرسة من رابط خرائط جوجل + مواعيد الدوام
+    const SCHOOL = { lat: 30.0444, lng: 31.2357 };
+    await page.click('[data-home-ci]');
+    await page.waitForSelector('[data-ci-setup]', { state: 'visible' });
+    await page.click('[data-ci-setup-go]');
+    await page.waitForSelector('[data-ci-settings]', { state: 'visible' });
+    await page.fill('[data-ci-link]', 'https://maps.app.goo.gl/abc123');
+    await page.click('[data-ci-link-go]');
+    assert(/المختصر/.test(await page.textContent('[data-ci-msg]')), 'short link message');
+    await page.fill('[data-ci-link]', 'https://www.google.com/maps/place/School/@' + SCHOOL.lat + ',' + SCHOOL.lng + ',17z/data=!3m1');
+    await page.click('[data-ci-link-go]');
+    assert(await page.inputValue('[data-ci-lat]') === String(SCHOOL.lat) && await page.inputValue('[data-ci-lng]') === String(SCHOOL.lng), 'lat/lng from link');
+    await page.fill('[data-ci-r]', '150');
+    await page.fill('[data-ci-start]', '07:30');
+    await page.fill('[data-ci-grace]', '15');
+    await page.fill('[data-ci-end]', '07:00');
+    await page.click('[data-ci-set-save]');
+    await idle();
+    assert(/بعد بدايته/.test(await A(() => document.body._x_dataStack[0].toast.message)), 'end before start');
+    await page.fill('[data-ci-end]', '13:30');
+    await page.click('[data-ci-set-save]');
+    await idle();
+    await sent();
+    const R = await A(() => document.body._x_dataStack[0].ciR);
+    assert(R.on && R.lat === SCHOOL.lat && R.lng === SCHOOL.lng && R.r === 150 && R.start === '07:30' && R.grace === 15 && R.end === '13:30' && R.far && !R.rest, JSON.stringify(R));
+    await shot('f70-ci-settings');
+
+    // حساب معلم مربوط باسمه في قائمة المعلمين
+    const T = await A(() => document.body._x_dataStack[0].teachers.map(t => ({ id: t.ID, name: t.Name })));
+    assert(T.length >= 4, 'teachers ' + T.length);
+    await A(() => document.body._x_dataStack[0].goSub('admin', 'users'));
+    await A(() => { document.body._x_dataStack[0].userAddOpen = true; });
+    await page.fill('input[placeholder="اسم المستخدم"] >> visible=true', 'citeach');
+    await page.locator('input[placeholder^="كلمة المرور (6"]').fill('ci1234');
+    await page.selectOption('[data-user-role]', 'teacher');
+    await page.selectOption('select[data-fe="usr.teacher"]', T[1].id);
+    await page.click('[data-user-add]');
+    await idle();
+    await page.waitForFunction(() => document.body._x_dataStack[0].data.Users.some(u => u.Username === 'citeach'), null, { timeout: 15000 });
+
+    // المعلم: من داخل المدرسة (حوالي 40 متر من النقطة)
+    await ctx.grantPermissions(['geolocation'], { origin: new URL(base).origin });
+    await ctx.setGeolocation({ latitude: SCHOOL.lat + 0.0003, longitude: SCHOOL.lng + 0.0002, accuracy: 12 });
+    await page.click('header button[title="خروج"]');
+    await page.waitForSelector('input[placeholder="اسم المستخدم"]');
+    await login('citeach', 'ci1234');
+    await page.waitForSelector('header', { timeout: 20000 });
+    await page.addStyleTag({ content: '.firebase-emulator-warning{display:none!important}' });
+    await synced();
+    await page.waitForSelector('[data-ci-me]', { state: 'visible' });
+    await shot('f70b-ci-home');
+    const me0 = await A(() => { const a = document.body._x_dataStack[0]; return { st: a.ciMe.st, can: a.ciCanSelf, board: a.ciCanBoard, tile: document.querySelector('[data-home-ci]').textContent.trim(), qs: a.qsPages.some(p => p.key === 'c:ciMe'), first: document.querySelector('[data-ci-me]').compareDocumentPosition(document.getElementById('myDay')) & 4 }; });
+    assert(me0.can && !me0.board && /تسجيل حضوري/.test(me0.tile) && me0.qs && me0.first && ['waiting', 'missing'].includes(me0.st), JSON.stringify(me0));
+    await page.click('[data-ci-go]');
+    await page.waitForSelector('[data-ci-sheet] [data-ci-clock]', { state: 'visible' });
+    await page.waitForSelector('[data-ci-loc][data-lvl="ok"]', { timeout: 25000 });
+    await page.waitForFunction(() => document.body._x_dataStack[0].ci.offOk === true, null, { timeout: 15000 });
+    const clk = await A(() => { const a = document.body._x_dataStack[0]; return { text: document.querySelector('[data-ci-clock]').textContent.trim(), off: a.ci.off, time: document.querySelector('[data-ci-time]').textContent }; });
+    assert(/^\d\d:\d\d:\d\d$/.test(clk.text) && Math.abs(clk.off) < 60000 && /وقت الخادم/.test(clk.time), JSON.stringify(clk));
+    await page.waitForTimeout(400);
+    await shot('f71-ci-sheet');
+    await page.click('[data-ci-submit]');
+    await page.waitForSelector('[data-ci-done]', { state: 'visible', timeout: 15000 });
+    const in1 = await A(() => { const a = document.body._x_dataStack[0], r = a.data.CheckIns.find(r => r.Teacher_ID === a.user.teacherId); return { n: a.data.CheckIns.length, r: r && { In: r.In, dist: r.In_Dist, acc: r.In_Acc, far: r.In_Far, date: String(r.Date).slice(0, 10), lat: 'lat' in r }, today: a.today(), skew: r ? Math.abs(+r.In_Ms - Date.now()) : -1, done: document.querySelector('[data-ci-done]').textContent }; });
+    assert(in1.n === 1 && in1.r && /^\d\d:\d\d$/.test(in1.r.In) && in1.r.dist > 0 && in1.r.dist < 150 && in1.r.acc === 12 && in1.r.far === '' && !in1.r.lat && in1.r.date === in1.today && in1.skew < 60000 && in1.done.includes(in1.r.In), JSON.stringify(in1));
+    await page.click('[data-ci-done] button');
+    await page.waitForSelector('[data-ci-go]', { state: 'visible' });
+    assert(/الانصراف/.test(await page.textContent('[data-ci-go]')) && /سجّلت حضورك الساعة/.test(await page.textContent('[data-ci-me-text]')), 'checkout button');
+
+    // الانصراف من خارج المدرسة: يُطلب سبب يظهر للإدارة
+    await ctx.setGeolocation({ latitude: 31.2001, longitude: 29.9187, accuracy: 15 });
+    await page.click('[data-ci-go]');
+    await page.waitForSelector('[data-ci-loc][data-lvl="warn"]', { timeout: 25000 });
+    assert(/خارج نطاق المدرسة/.test(await page.textContent('[data-ci-loc-text]')) && await page.isDisabled('[data-ci-submit]'), 'needs a reason');
+    await page.fill('[data-ci-why]', 'مأمورية في الإدارة التعليمية');
+    await page.click('[data-ci-submit]');
+    await page.waitForSelector('[data-ci-done]', { state: 'visible', timeout: 15000 });
+    const out1 = await A(() => { const a = document.body._x_dataStack[0], r = a.data.CheckIns.find(r => r.Teacher_ID === a.user.teacherId); return { In: r.In, Out: r.Out, far: r.Out_Far, why: r.Out_Why, dist: +r.Out_Dist, me: a.ciMe.outT }; });
+    assert(out1.Out && out1.far === '1' && out1.why === 'مأمورية في الإدارة التعليمية' && out1.dist > 100000 && out1.me === out1.Out, JSON.stringify(out1));
+    // مرة واحدة فقط: لا زر بعد الانصراف، والخادم يرفض التكرار
+    const again = await A(() => document.body._x_dataStack[0].write('checkIn', { kind: 'out', at: Date.now() }));
+    assert(!again.success && /سجّلت انصرافك/.test(again.error), JSON.stringify(again));
+    // سجلي الشهري
+    await page.click('[data-ci-view="log"]');
+    await page.waitForSelector('[data-ci-mylog] [data-ci-my-day]');
+    const log = await A(() => { const a = document.body._x_dataStack[0], l = a.ciMyLog; return { first: l.list[0] && l.list[0].date, st: l.list[0] && l.list[0].st, today: a.today(), present: l.present, shown: document.querySelectorAll('[data-ci-my-day]').length, others: a.data.CheckIns.filter(r => r.Teacher_ID !== a.user.teacherId).length }; });
+    assert(log.first === log.today && ['present', 'late'].includes(log.st) && log.present >= 1 && log.shown >= 1 && log.others === 0, JSON.stringify(log));
+    await shot('f72-ci-log');
+    const myPr = await printed(() => page.click('[data-ci-mylog] button[title="طباعة سجلي"]'));
+    assert(myPr.includes('سجل حضور المعلم') && myPr.includes(T[1].name) && myPr.includes(out1.Out), 'my log print');
+    await A(() => document.body._x_dataStack[0].ciClose());
+    await page.waitForSelector('[data-ci-me]', { state: 'visible' });
+    assert(!(await page.isVisible('[data-ci-go]')) && /انصرفت/.test(await page.textContent('[data-ci-me-st]')), 'finished for today');
+
+    // المدير: كشف اليوم من زر الرئيسية
+    await page.click('header button[title="خروج"]');
+    await page.waitForSelector('input[placeholder="اسم المستخدم"]');
+    await login('admin', 'secret1');
+    await page.waitForSelector('header', { timeout: 20000 });
+    await page.addStyleTag({ content: '.firebase-emulator-warning{display:none!important}' });
+    await synced();
+    await page.waitForSelector('[data-home-ci-n]', { state: 'visible' });
+    assert(await page.textContent('[data-home-ci-n]') === '1/' + T.length, 'home badge ' + await page.textContent('[data-home-ci-n]'));
+    await page.click('[data-home-ci]');
+    await page.waitForSelector('[data-ci-board] [data-ci-list] [data-ci-row]', { state: 'visible' });
+    const b1 = await A(tid => { const a = document.body._x_dataStack[0], x = a.ciBoard.find(x => x.id === tid); return { tab: a.currentTab, view: a.attView, st: x.st, inT: x.inT, outT: x.outT, far: x.far, src: a.ciSrcText(x, 'In'), out: a.ciSrcText(x, 'Out'), c: a.ciCounts, live: a.ciLive, setup: !!document.querySelector('[data-ci-setup]').offsetParent }; }, T[1].id);
+    assert(b1.tab === 'attendance' && b1.view === 'tci' && ['present', 'late'].includes(b1.st) && b1.inT && b1.outT && b1.far && /بالموقع/.test(b1.src) && /خارج المدرسة.*مأمورية/.test(b1.out)
+      && b1.c.in === 1 && b1.c.all === T.length && b1.c.no === T.length - 1 && b1.c.out === 1 && b1.c.far === 1 && b1.live === 'none' && !b1.setup, JSON.stringify(b1));
+    // الفلاتر والبحث
+    await page.click('[data-ci-f="far"]');
+    assert(await page.locator('[data-ci-list] [data-ci-row]').count() === 1, 'far filter');
+    await page.click('[data-ci-f="all"]');
+    await page.fill('[data-ci-q]', T[2].name);
+    assert(await page.locator('[data-ci-list] [data-ci-row]').count() >= 1 && await page.locator('[data-ci-row="' + T[2].id + '"]').count() === 1, 'search');
+    await page.fill('[data-ci-q]', '');
+    await shot('f73-ci-board');
+
+    // تسجيل يدوي: حضر متأخراً بدون موبايل، وإجازة مرضية
+    const edit = async (tid, fn) => {
+      await page.click('[data-ci-row="' + tid + '"] [data-ci-edit]');
+      await page.waitForSelector('[data-ci-edit-modal]', { state: 'visible' });
+      await fn();
+      await page.click('[data-ci-save]');
+      await idle();
+      await page.waitForSelector('[data-ci-edit-modal]', { state: 'hidden' });
+    };
+    await edit(T[2].id, async () => { await page.click('[data-ci-st="p"]'); await page.fill('[data-ci-in]', '07:52'); await page.fill('[data-ci-note]', 'نسي الموبايل'); assert(/متأخراً 22 دقيقة/.test(await page.textContent('[data-ci-edit-modal]')), 'late preview'); });
+    await edit(T[3].id, async () => { await page.click('[data-ci-st="ع"]'); await page.selectOption('[data-ci-leave]', 'مرضية'); });
+    await sent();
+    const b2 = await A(([a2, a3]) => { const a = document.body._x_dataStack[0], f = id => a.ciBoard.find(x => x.id === id); return { s2: f(a2).st, late: f(a2).late, by: f(a2).inBy, note: f(a2).note, manual: f(a2).manual, s3: a.ciStName(f(a3)), live: a.ciLive, c: a.ciCounts }; }, [T[2].id, T[3].id]);
+    assert(b2.s2 === 'late' && b2.late === 22 && b2.by === 'admin' && b2.note === 'نسي الموبايل' && b2.manual && b2.s3 === 'إجازة مرضية' && b2.live === 'live' && b2.c.in === 2 && b2.c.leave === 1 && b2.c.manual === 1, JSON.stringify(b2));
+
+    // الاعتماد: معاينة بالأسماء ثم كشف رسمي كامل (يستخدمه الاحتياط والتقارير)
+    await page.click('[data-ci-approve]');
+    const cm = await A(() => document.body._x_dataStack[0].confirmBox.message);
+    assert(cm.includes('غياب (' + (T.length - 3) + ')') && cm.includes('تأخير'), cm);
+    await page.click('.modal-box button:has-text("نعم") >> visible=true');
+    await idle();
+    await sent();
+    const ap = await A(([t1, t2, t3]) => { const a = document.body._x_dataStack[0], r = a.data.Attendance.find(r => r.ID === 'ATT-' + a.today() + '-TEACHERS'), rec = JSON.parse(r.Records); return { live: r.Live, ciLive: a.ciLive, abs: +r.Absent, c1: rec[t1] || '', c2: rec[t2], c3: rec[t3], n: a.teachers.length, subsAbs: a.teacherAbsentOn(a.today()).length, stale: a.ciStale }; }, [T[1].id, T[2].id, T[3].id]);
+    assert(ap.live === '' && ap.ciLive === 'final' && ap.abs === ap.n - 3 && ['', 'ت'].includes(ap.c1) && ap.c2 === 'ت' && ap.c3 === 'ع' && ap.subsAbs >= ap.n - 3 && ap.stale === 0, JSON.stringify(ap));
+
+    // الطباعة وExcel بنفس الشكل
+    const dayPr = await printed(() => page.click('[data-ci-state] button:has-text("طباعة")'), 'f74-ci-print');
+    assert(dayPr.includes('كشف حضور وانصراف المعلمين') && dayPr.includes(T[1].name) && dayPr.includes('نسي الموبايل') && dayPr.includes('الكشف معتمد') && dayPr.includes('إجازة مرضية'), 'day print');
+    const ExcelJS = require(path.join(LIBS || '', 'node_modules/exceljs'));
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.click('[data-xlsx="printCiDay"]')]);
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(await dl.path());
+    const cells = []; wb.worksheets[0].eachRow(r => r.eachCell(c => cells.push(String(c.value && c.value.richText ? c.value.richText.map(t => t.text).join('') : c.value))));
+    assert(cells.some(v => v.includes(T[1].name)) && cells.some(v => v.includes('كشف حضور وانصراف المعلمين')) && cells.some(v => v.includes('إجازة مرضية')), 'xlsx ' + cells.slice(0, 12).join('|'));
+
+    // مسح تسجيل معلم بعد الاعتماد: الكشف ينبّه أن المعتمد تغيّر
+    await page.click('[data-ci-row="' + T[2].id + '"] [data-ci-edit]');
+    await page.waitForSelector('[data-ci-edit-modal]', { state: 'visible' });
+    await page.click('[data-ci-clear]');
+    await page.click('.modal-box button:has-text("تأكيد") >> visible=true');
+    await idle();
+    await page.waitForSelector('[data-ci-edit-modal]', { state: 'hidden' });
+    await page.waitForSelector('[data-ci-stale]', { state: 'visible' });
+    assert(await A(t => !document.body._x_dataStack[0].data.CheckIns.some(r => r.Teacher_ID === t && String(r.Date).slice(0, 10) === document.body._x_dataStack[0].today()), T[2].id), 'cleared');
+    await page.click('[data-ci-approve]');
+    await page.click('.modal-box button:has-text("نعم") >> visible=true');
+    await idle();
+    await sent();
+    assert(await A(t => { const a = document.body._x_dataStack[0]; return a.ciStale === 0 && JSON.parse(a.data.Attendance.find(r => r.ID === 'ATT-' + a.today() + '-TEACHERS').Records)[t] === 'غ'; }, T[2].id), 're-approve');
+
+    // التقرير الشهري
+    await page.click('[data-ci-mode="month"]');
+    await page.waitForSelector('[data-ci-month] [data-ci-mrow]');
+    const mo = await A(([t1, t3]) => { const a = document.body._x_dataStack[0], rows = a.ciMonthRows, f = id => rows.find(s => s.t.ID === id); return { n: document.querySelectorAll('[data-ci-mrow]').length, days: rows.days, p1: f(t1).present, far1: f(t1).far, l3: f(t3).leave, lt: a.ciLeavesText(f(t3)) }; }, [T[1].id, T[3].id]);
+    assert(mo.n === T.length && mo.days >= 1 && mo.p1 >= 1 && mo.far1 >= 1 && mo.l3 >= 1 && /مرضية/.test(mo.lt), JSON.stringify(mo));
+    const moPr = await printed(() => page.click('[data-ci-board] button:has-text("طباعة") >> visible=true'), 'f75-ci-month');
+    assert(moPr.includes('تقرير حضور المعلمين') && moPr.includes(T[3].name), 'month print');
+    await shot('f76-ci-month');
+    await page.click('[data-ci-mode="day"]');
+
+    // التسجيل اليدوي ممنوع لمن ليس له صلاحية، والمعلم لا يسجّل لغيره (القواعد تُختبر في firebase.test.js)
+    const blocked = await A(() => document.body._x_dataStack[0].localRun('checkIn', { kind: 'in', at: Date.now() }));
+    assert(!blocked.success && /مربوط/.test(blocked.error), JSON.stringify(blocked));
+    // حذف حساب الاختبار
+    await A(() => document.body._x_dataStack[0].quietCall('deleteUser', { username: 'citeach' })());
+    await page.waitForFunction(() => !document.body._x_dataStack[0].data.Users.some(u => u.Username === 'citeach'), null, { timeout: 15000 });
+    await ctx.clearPermissions();
+    await A(() => document.body._x_dataStack[0].goTab('home'));
+  });
+
   await step('المدارس المشتركة: المالك يضيف مدرسة من الإعدادات، والمدرسة تدخل بكودها ببيانات منفصلة، والاشتراك (انتهاء/تمديد/إيقاف) وكلمة المرور', async () => {
     const A = (fn, arg) => page.evaluate(fn, arg);
     await page.setViewportSize({ width: 1280, height: 860 });
@@ -2785,6 +2986,8 @@ function del(url) {
 
     // 7) نفس الجهاز: الخروج ثم الدخول للمدرسة الأساسية (بدون كود) ← بياناتها هي، ولا خلط في الذاكرة المحلية
     await S(() => document.body._x_dataStack[0].logout(true));
+    // شاشة الدخول تظهر بعد لحظة (خانة الكود مفتوحة بكود المدرسة السابقة)
+    await p3.waitForSelector('[data-school-code] input', { state: 'visible' });
     await login3('', 'admin', 'secret1');
     await p3.waitForFunction(() => document.body._x_dataStack[0].isLoggedIn && document.body._x_dataStack[0].data.Students.length > 0, null, { timeout: 20000 });
     t = await S(() => { const a = document.body._x_dataStack[0]; return { school: a.school, name: a.setting('Principal_Name', ''), code: localStorage.getItem('school_code'), key: a.cacheKey() }; });

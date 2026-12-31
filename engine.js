@@ -21,7 +21,8 @@ const SHEETS = {
   /** الوضع المخصص لعدد الحصص (للمدير): نسخة منفصلة من الخطة والجدول لا تمس الوضع الافتراضي */
   Assignments_X: ['ID', 'Class_ID', 'Subject_ID', 'Teacher_ID', 'Periods', 'Max_Per_Day', 'Notes'],
   Timetable_X: ['Class_ID', 'Day', 'Period', 'Subject_ID', 'Teacher_ID', 'Assignment_ID', 'Locked'],
-  Attendance:  ['ID', 'Date', 'Kind', 'Class_ID', 'Records', 'Present', 'Absent', 'Late', 'Excused', 'User', 'Updated_At', 'Escaped', 'Permitted'],
+  // Live = 1: كشف المعلمين لليوم لم يُعتمد بعد (فيه حالات من سُجّلت حالته فقط، والباقي يُعرف من تسجيلات الحضور)؛ فارغ = كشف كامل (من لا رمز له حاضر)
+  Attendance:  ['ID', 'Date', 'Kind', 'Class_ID', 'Records', 'Present', 'Absent', 'Late', 'Excused', 'User', 'Updated_At', 'Escaped', 'Permitted', 'Live'],
   Exams:       ['ID', 'Name', 'Term', 'Class_ID', 'Subject_ID', 'Date', 'Max_Score', 'Pass_Score', 'Scores', 'User', 'Created_At', 'Category'],
   FeePlans:    ['ID', 'Name', 'Grade', 'Amount', 'Notes', 'Created_At'],
   FeePayments: ['ID', 'Date', 'Student_ID', 'Amount', 'Notes', 'User'],
@@ -50,6 +51,14 @@ const SHEETS = {
    * Ref = S:طالب أو T:معلم، Form_ID + Data = النموذج وبياناته لإعادة طباعة المستند كما صدر.
    */
   Letters:     ['ID', 'Kind', 'No', 'Year', 'Date', 'Subject', 'Party', 'Ext_Ref', 'Ref', 'Form_ID', 'Data', 'Notes', 'User', 'Created_At'],
+  /**
+   * حضور وانصراف المعلمين من التطبيق: صف لكل (معلم × يوم)، ID = CI-التاريخ-المعلم.
+   * In/Out = الساعة HH:mm، و In_Ms/Out_Ms = نفس اللحظة بوقت الخادم (قواعد الأمان ترفض وقتاً مختلفاً عن وقت الخادم).
+   * In_Dist/In_Acc = البعد عن المدرسة ودقة الموقع بالمتر (لا تُحفظ الإحداثيات نفسها)، In_Far = من خارج النطاق بسبب In_Why.
+   * In_By/Out_By = من سجّل الوقت يدوياً من الإدارة (فارغ = المعلم بنفسه). Leave = نوع الإجازة، Note = ملاحظة الإدارة، By = آخر من عدّلهما.
+   * الحالة الرسمية (غائب / متأخر / بعذر / خروج بإذن) تُكتب في حضور المعلمين (Attendance Kind معلمين) فيستخدمها الاحتياط والتقارير.
+   */
+  CheckIns:    ['ID', 'Date', 'Teacher_ID', 'In', 'In_Ms', 'In_Dist', 'In_Acc', 'In_Far', 'In_Why', 'In_By', 'Out', 'Out_Ms', 'Out_Dist', 'Out_Acc', 'Out_Far', 'Out_Why', 'Out_By', 'Leave', 'Note', 'By', 'Created_At', 'Updated_At'],
   Settings:    ['Key', 'Value']
 };
 
@@ -61,8 +70,9 @@ const SUBJECT_COLORS_ = ['#ef4444', '#f97316', '#f59e0b', '#84cc16', '#10b981', 
 /** العمليات المسموحة لغير المدير (المدير مسموح له بكل شيء) */
 const PERMS = {
   staff:   ['saveStudent', 'importStudents', 'bulkImport', 'saveAttendance', 'saveExam', 'saveFeePayment', 'saveExpense', 'setFeeStatus', 'changePassword',
-    'saveSubstitutes', 'issueWarnings', 'saveDuties', 'transferStudent', 'saveControl', 'saveControlScores', 'saveForm', 'saveLetter'],
-  teacher: ['saveAttendance', 'saveExam', 'bulkImport', 'changePassword']
+    'saveSubstitutes', 'issueWarnings', 'saveDuties', 'transferStudent', 'saveControl', 'saveControlScores', 'saveForm', 'saveLetter',
+    'checkIn', 'saveTeacherDay', 'approveTeacherDay'],
+  teacher: ['saveAttendance', 'saveExam', 'bulkImport', 'changePassword', 'checkIn']
 };
 
 /**
@@ -126,6 +136,8 @@ const ACTION_PERM_ = {
   saveSubstitutes: ['subs', 'e'], issueWarnings: ['warn', 'e'], saveDuties: ['duties', 'e'],
   saveControl: ['control', 'e'], saveControlScores: ['control', 'e'],
   saveForm: ['forms', 'e'], deleteForm: ['forms', 'd'], saveLetter: ['forms', 'e'], deleteLetter: ['forms', 'd'],
+  // تسجيل الحضور بالتطبيق: كل معلم لنفسه فقط (يتحقق منه داخل العملية)، والتسجيل اليدوي لمن له تعديل حضور المعلمين
+  checkIn: ['', ''], saveTeacherDay: ['tattendance', 'e'], approveTeacherDay: ['tattendance', 'e'],
   changePassword: ['', ''], bulkImport: ['', '']
 };
 /** أقسام الاستيراد الجماعي ← الصفحة المطلوب لها صلاحية التعديل */
@@ -157,7 +169,7 @@ const ATT_CODES = { 'غ': 'غائب', 'ت': 'متأخر', 'ع': 'بعذر', 'ه'
 const SETTING_KEYS = ['School_Name', 'School_Phone', 'Academic_Year', 'Days', 'Periods_Per_Day', 'Period_Times', 'Absence_Alert', 'Terms', 'Fees_Mode', 'Governorate', 'Edu_Admin', 'Principal_Name',
   'Warn_Levels', 'Grade_Weights', 'Default_Quota', 'Duty_Places', 'Affiliation', 'Stage', 'Current_Term', 'Show_Section', 'Quota_Priority',
   'Class_Periods', 'Custom_Home', 'Priority_First', 'Priority_Subjects', 'Day_Rules', 'Day_Auto', 'Priority_Balance',
-  'School_Logo', 'School_Address', 'Vice_Principal', 'Form_Head'];
+  'School_Logo', 'School_Address', 'Vice_Principal', 'Form_Head', 'Check_Rules'];
 /**
  * الوضع المخصص: نفس العمليات (الخطة، الجدول، النصاب، عدد الحصص) تعمل على نسخة منفصلة عند إرسال _mode = 'custom' (للمدير فقط).
  * الجداول البديلة، وحقل النصاب البديل، ومفاتيح الإعدادات البديلة (Periods_Per_Day_X ...).
@@ -199,7 +211,7 @@ let TOUCH_ = {};
 const KEY_COLS = { Users: 'Username', Settings: 'Key' };
 const FULL_SHEETS = { Timetable: 1, Timetable_X: 1, Users: 1, Duties: 1 };
 /** جداول بتاريخ: الجهاز يحمّل منها العام الحالي فقط (من تاريخ since)، والأقدم عند الطلب */
-const DATED_SHEETS = { Attendance: 1, Exams: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1, Letters: 1 };
+const DATED_SHEETS = { Attendance: 1, Exams: 1, FeePayments: 1, Expenses: 1, Substitutes: 1, Warnings: 1, Letters: 1, CheckIns: 1 };
 
 function touch_(name, ids, deleted) {
   const t = TOUCH_[name] = TOUCH_[name] || { ids: {}, deleted: {}, full: !!FULL_SHEETS[name] };
@@ -295,6 +307,7 @@ const FB_ACTIONS_ = {
   saveControl: (d, u) => saveControl_(d, u), saveControlScores: (d, u) => saveControlScores_(d, u),
   saveForm: (d, u) => saveForm_(d, u), deleteForm: d => deleteById_('Forms', d.id),
   saveLetter: (d, u) => saveLetter_(d, u), deleteLetter: d => deleteById_('Letters', d.id),
+  checkIn: (d, u) => checkIn_(d, u), saveTeacherDay: (d, u) => saveTeacherDay_(d, u), approveTeacherDay: (d, u) => approveTeacherDay_(d, u),
   saveSettings: d => saveSettings_(d), loadDemoData: () => loadDemoData_(), customMode: d => customMode_(d), customToDefault: d => customToDefault_(d)
 };
 /** opts.seed (رقم الطلب) + opts.at (وقت العملية): أرقام سجلات ثابتة — انظر newId_ */
@@ -1259,12 +1272,210 @@ function saveAttendance_(data, user) {
   const obj = {
     Date: date, Kind: kind, Class_ID: classId, Records: JSON.stringify(records),
     Present: Math.max(0, total - absent - excused), Absent: absent, Late: late, Excused: excused, Escaped: escaped, Permitted: permitted,
-    User: user.username, Updated_At: new Date()
+    User: user.username, Updated_At: new Date(), Live: ''
   };
   const row = findById_('Attendance', id);
   if (row) updateRow_('Attendance', row._row, obj);
   else { obj.ID = id; appendObj_('Attendance', obj); }
   return { success: true, id: id };
+}
+
+/* ====================== حضور المعلمين بالتطبيق: الحضور والانصراف بالموقع ووقت الخادم ====================== */
+/** أنواع الإجازات (الحالة الرسمية «بعذر») */
+const CI_LEAVES_ = ['عارضة', 'اعتيادية', 'مرضية', 'مأمورية', 'رعاية طفل / وضع', 'بدون أجر', 'أخرى'];
+const HM_RE_ = /^([01]\d|2[0-3]):[0-5]\d$/;
+function hmMin_(v) { const m = /^(\d{1,2})[:.](\d{2})/.exec(String(v || '')); return m ? +m[1] * 60 + +m[2] : -1; }
+const ciOn_ = v => !(v === 0 || v === '0' || v === false);
+/**
+ * إعدادات الحضور بالتطبيق (Check_Rules) بعد التنظيف: on تفعيل، lat/lng موقع المدرسة (null = لم يُحدد)، r نصف القطر بالمتر،
+ * far السماح بالتسجيل من خارج النطاق بسبب يظهر للمدير، start/grace بداية الدوام ومهلة التأخير بالدقائق، end نهاية الدوام،
+ * rest المعلم الذي ليس له حصص في اليوم لا يُحسب غائباً عند اعتماد الكشف (يوم راحته)
+ */
+function ciRules(raw, periodTimes) {
+  const o = parseJson_(raw, {}) || {};
+  const n = (v, d) => (v === '' || v === null || v === undefined || !isFinite(Number(v)) ? d : Number(v));
+  const lat = n(o.lat, null), lng = n(o.lng, null);
+  const geo = lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !!(lat || lng);
+  const first = /^(\d{1,2})[:.](\d{2})/.exec(String(periodTimes || '').split(/[,،]/)[0].trim());
+  const def = first && +first[1] < 24 ? ('0' + first[1]).slice(-2) + ':' + first[2] : '07:30';
+  return {
+    on: ciOn_(o.on), lat: geo ? lat : null, lng: geo ? lng : null,
+    r: Math.min(5000, Math.max(30, Math.round(n(o.r, 200)))), far: ciOn_(o.far),
+    start: HM_RE_.test(o.start) ? o.start : def, grace: Math.min(120, Math.max(0, Math.round(n(o.grace, 15)))),
+    end: HM_RE_.test(o.end) ? o.end : '', rest: o.rest === 1 || o.rest === '1' || o.rest === true
+  };
+}
+function ciRules_() { return ciRules(setting_('Check_Rules'), setting_('Period_Times')); }
+/** المسافة بالمتر بين نقطتين (هافرساين) */
+function geoDist(lat1, lng1, lat2, lng2) {
+  const R = 6371000, rad = x => x * Math.PI / 180;
+  const a = Math.pow(Math.sin(rad(lat2 - lat1) / 2), 2) + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.pow(Math.sin(rad(lng2 - lng1) / 2), 2);
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+/** داخل نطاق المدرسة: مع سماح بخطأ GPS حتى 100 متر */
+function ciInside(R, dist, acc) { return dist !== '' && dist !== null && +dist <= R.r + Math.min(Math.max(+acc || 0, 0), 100); }
+/** دقائق التأخير بعد بداية الدوام (0 لو داخل المهلة) */
+function ciLateMin(R, hm) { const t = hmMin_(hm), s = hmMin_(R.start); return t < 0 || s < 0 || t - s <= R.grace ? 0 : t - s; }
+/** دقائق الانصراف قبل نهاية الدوام */
+function ciEarlyMin(R, hm) { const t = hmMin_(hm), e = hmMin_(R.end); return t < 0 || e < 0 || e <= t ? 0 : e - t; }
+function ciClock(ms) { return fmtDate_(new Date(+ms), TZ_, 'HH:mm'); }
+/** وقت الحضور/الانصراف المعروض: تسجيل المعلم بوقت الخادم (Ms)، أو الوقت المكتوب يدوياً */
+function ciTime(row, P) { const ms = +(row && row[P + '_Ms']); return ms > 0 ? ciClock(ms) : clean_(row && row[P]); }
+/**
+ * اعتماد كشف يوم: الإجازة والإذن والهروب تبقى، ومن سجّل حضوره حاضر أو متأخر حسب وقته،
+ * ومن لم يسجّل غائب (إلا يوم راحته لو مفعّل). نفس الحساب في المعاينة على الشاشة وفي الحفظ.
+ */
+function ciApproveCodes(teacherIds, rec, inTimes, R, free) {
+  const out = {};
+  teacherIds.forEach(id => {
+    const cur = rec[id] || '', inT = inTimes[id] || '';
+    out[id] = cur === 'ع' || cur === 'إ' || cur === 'ه' ? cur : inT ? (ciLateMin(R, inT) ? 'ت' : '') : cur === 'ت' ? 'ت' : free[id] ? '' : 'غ';
+  });
+  return out;
+}
+/** إعدادات الحضور كما تُحفظ */
+function checkRulesSave_(v) {
+  const o = typeof v === 'object' && v ? v : parseJson_(v, null);
+  if (!o || typeof o !== 'object') return '';
+  const coord = x => (x === '' || x === null || x === undefined ? '' : Number(x));
+  const lat = coord(o.lat), lng = coord(o.lng);
+  if ((lat === '') !== (lng === '')) throw new Error('موقع المدرسة: أدخل خط العرض وخط الطول معاً');
+  if (lat !== '' && (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (!lat && !lng))) throw new Error('موقع المدرسة غير صحيح');
+  const r = o.r === '' || o.r === undefined ? 200 : Math.round(num_(o.r));
+  if (!(r >= 30 && r <= 5000)) throw new Error('نطاق المدرسة من 30 إلى 5000 متر');
+  const grace = o.grace === '' || o.grace === undefined ? 15 : Math.round(num_(o.grace));
+  if (!(grace >= 0 && grace <= 120)) throw new Error('مهلة التأخير من 0 إلى 120 دقيقة');
+  const start = clean_(o.start), end = clean_(o.end);
+  if (start && !HM_RE_.test(start)) throw new Error('بداية الدوام غير صحيحة (مثال 07:30)');
+  if (end && !HM_RE_.test(end)) throw new Error('نهاية الدوام غير صحيحة (مثال 13:30)');
+  if (start && end && hmMin_(end) <= hmMin_(start)) throw new Error('نهاية الدوام يجب أن تكون بعد بدايته');
+  const round = x => (x === '' ? '' : Math.round(x * 1e6) / 1e6);
+  return JSON.stringify({ on: ciOn_(o.on) ? 1 : 0, lat: round(lat), lng: round(lng), r, far: ciOn_(o.far) ? 1 : 0, start, grace, end, rest: o.rest === 1 || o.rest === '1' || o.rest === true ? 1 : 0 });
+}
+/** موقع المعلم وقت التسجيل: تُحفظ المسافة والدقة فقط (لا تُحفظ الإحداثيات) */
+function ciLocate_(R, data) {
+  const lat = Number(data.lat), lng = Number(data.lng), acc = Math.max(0, Math.round(num_(data.acc)));
+  const got = data.lat !== undefined && data.lat !== null && data.lat !== '' && isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+  // الإدارة لم تحدد موقع المدرسة بعد: يُسجَّل الوقت فقط
+  if (R.lat === null) return { dist: '', acc: got ? acc : '', far: '', why: '' };
+  const dist = got ? Math.round(geoDist(R.lat, R.lng, lat, lng)) : '';
+  if (got && ciInside(R, dist, acc)) return { dist, acc, far: '', why: '' };
+  const km = d => (d >= 1000 ? (Math.round(d / 100) / 10) + ' كم' : d + ' متر');
+  if (!R.far) throw new Error(got ? 'أنت خارج نطاق المدرسة (على بعد ' + km(dist) + ') — سجّل من داخل المدرسة' : 'تعذّر تحديد موقعك — فعّل الموقع (GPS) واسمح للتطبيق باستخدامه ثم أعد المحاولة');
+  const why = clean_(data.why).slice(0, 120);
+  if (why.length < 3) throw new Error(got ? 'أنت خارج نطاق المدرسة (على بعد ' + km(dist) + ') — اكتب السبب' : 'تعذّر تحديد موقعك — اكتب السبب');
+  return { dist, acc: got ? acc : '', far: '1', why };
+}
+/** المعلم يسجّل حضوره أو انصرافه بنفسه: لنفسه فقط، لليوم فقط، وبوقت الخادم (قواعد الأمان ترفض غير ذلك) */
+function checkIn_(data, user) {
+  const tid = clean_(user && user.teacherId);
+  if (!tid) throw new Error('حسابك غير مربوط ببياناتك في قائمة المعلمين — اطلب من المدير ربطه (الإدارة ← المستخدمين)');
+  if (!findById_('Teachers', tid)) throw new Error('بياناتك غير موجودة في قائمة المعلمين — راجع المدير');
+  const R = ciRules_();
+  if (!R.on) throw new Error('تسجيل الحضور من التطبيق متوقف في مدرستك — راجع المدير');
+  const ms = Math.round(num_(data.at));
+  if (!(ms > 0)) throw new Error('تعذّر معرفة الوقت — تأكد من الاتصال بالإنترنت');
+  const out = data.kind === 'out', P = out ? 'Out' : 'In';
+  const date = dateKey_(new Date(ms)), id = 'CI-' + date + '-' + tid, row = findById_('CheckIns', id);
+  if (out) {
+    if (!row || !ciTime(row, 'In')) throw new Error('سجّل حضورك أولاً');
+    if (ciTime(row, 'Out')) throw new Error('سجّلت انصرافك اليوم الساعة ' + ciTime(row, 'Out'));
+  } else if (row && ciTime(row, 'In')) throw new Error('سجّلت حضورك اليوم الساعة ' + ciTime(row, 'In'));
+  const loc = ciLocate_(R, data), hm = ciClock(ms), at = new Date(ms);
+  const obj = { [P]: hm, [P + '_Ms']: ms, [P + '_Dist']: loc.dist, [P + '_Acc']: loc.acc, [P + '_Far']: loc.far, [P + '_Why']: loc.why, Updated_At: at };
+  if (row) updateRow_('CheckIns', row._row, obj);
+  else appendObj_('CheckIns', Object.assign({ ID: id, Date: date, Teacher_ID: tid, Created_At: at }, obj));
+  return { success: true, id, time: hm, late: out ? 0 : ciLateMin(R, hm), early: out ? ciEarlyMin(R, hm) : 0, far: !!loc.far, dist: loc.dist };
+}
+/** رموز المعلمين في كشف حضور المعلمين لليوم (final = اعتماد: يصبح كشفاً كاملاً) */
+function teacherCodes_(date, codes, user, final) {
+  const id = 'ATT-' + date + '-TEACHERS', row = findById_('Attendance', id);
+  const rec = row ? parseJson_(row.Records, {}) : {};
+  Object.keys(codes).forEach(t => { if (codes[t]) rec[t] = codes[t]; else delete rec[t]; });
+  if (!row && !final && !Object.keys(rec).length) return;
+  const total = readSheet_('Teachers').length, count = c => Object.keys(rec).filter(k => rec[k] === c).length;
+  const absent = count('غ'), excused = count('ع');
+  const obj = {
+    Date: date, Kind: 'معلمين', Class_ID: '', Records: JSON.stringify(rec),
+    Present: Math.max(0, total - absent - excused), Absent: absent, Late: count('ت'), Excused: excused, Escaped: count('ه'), Permitted: count('إ'),
+    User: user.username, Updated_At: new Date(), Live: final ? '' : (row ? clean_(row.Live) : '1')
+  };
+  if (row) updateRow_('Attendance', row._row, obj);
+  else { obj.ID = id; appendObj_('Attendance', obj); }
+}
+/**
+ * تسجيل يدوي من الإدارة لمعلم في يوم: in/out وقت الحضور والانصراف (HH:mm)، status: p حاضر (متأخر حسب وقته) / غ غائب / ع إجازة / إ خروج بإذن،
+ * leave نوع الإجازة، note ملاحظة، clear مسح كل تسجيلات اليوم لهذا المعلم
+ */
+function saveTeacherDay_(data, user) {
+  const date = dateKey_(requireField_(data.date, 'اختر التاريخ'));
+  const tid = requireField_(data.teacherId, 'اختر المعلم');
+  if (!findById_('Teachers', tid)) throw new Error('المعلم غير موجود');
+  const R = ciRules_(), id = 'CI-' + date + '-' + tid, row = findById_('CheckIns', id), now = new Date();
+  if (data.clear) {
+    if (row) deleteRow_('CheckIns', row);
+    teacherCodes_(date, { [tid]: '' }, user, false);
+    return { success: true, id };
+  }
+  // غائب: بلا وقت حضور أو انصراف (وإلا يُحسب حاضراً عند الاعتماد)
+  if (clean_(data.status) === 'غ') data = Object.assign({}, data, { in: '', out: '' });
+  const obj = {};
+  ['In', 'Out'].forEach(P => {
+    const k = P.toLowerCase();
+    if (!(k in data)) return;
+    const v = clean_(data[k]);
+    if (v && !HM_RE_.test(v)) throw new Error((P === 'In' ? 'وقت الحضور' : 'وقت الانصراف') + ' غير صحيح');
+    // نفس الوقت: يبقى تسجيل المعلم بموقعه كما هو
+    if (v === (row ? ciTime(row, P) : '')) return;
+    Object.assign(obj, { [P]: v, [P + '_Ms']: '', [P + '_Dist']: '', [P + '_Acc']: '', [P + '_Far']: '', [P + '_Why']: '', [P + '_By']: v ? user.username : '' });
+  });
+  const inT = 'In' in obj ? obj.In : ciTime(row, 'In'), outT = 'Out' in obj ? obj.Out : ciTime(row, 'Out');
+  if (outT && !inT) throw new Error('اكتب وقت الحضور قبل الانصراف');
+  if (outT && hmMin_(outT) < hmMin_(inT)) throw new Error('وقت الانصراف قبل وقت الحضور');
+  const st = 'status' in data ? clean_(data.status) : null;
+  if (st !== null && ['p', 'غ', 'ع', 'إ'].indexOf(st) < 0) throw new Error('الحالة غير صحيحة');
+  if (st === 'p' && !inT) throw new Error('اكتب وقت الحضور');
+  if (st === 'إ' && !outT) throw new Error('اكتب وقت الخروج بإذن');
+  let leave = 'leave' in data ? clean_(data.leave) : (row ? clean_(row.Leave) : '');
+  if (st === 'ع' && !leave) leave = CI_LEAVES_[0];
+  if (st !== null && st !== 'ع') leave = '';
+  if (leave && CI_LEAVES_.indexOf(leave) < 0) throw new Error('نوع الإجازة غير صحيح');
+  if (leave !== (row ? clean_(row.Leave) : '')) obj.Leave = leave;
+  if ('note' in data) { const nt = clean_(data.note).slice(0, 200); if (nt !== (row ? clean_(row.Note) : '')) obj.Note = nt; }
+  if ('Leave' in obj || 'Note' in obj) obj.By = user.username;
+  if (Object.keys(obj).length) {
+    obj.Updated_At = now;
+    const after = Object.assign({}, row || {}, obj);
+    const empty = !clean_(after.In) && !clean_(after.Out) && !clean_(after.Leave) && !clean_(after.Note);
+    if (row && empty) deleteRow_('CheckIns', row);
+    else if (row) updateRow_('CheckIns', row._row, obj);
+    else if (!empty) appendObj_('CheckIns', Object.assign({ ID: id, Date: date, Teacher_ID: tid, Created_At: now }, obj));
+  }
+  if (st !== null) teacherCodes_(date, { [tid]: st === 'p' ? (ciLateMin(R, inT) ? 'ت' : '') : st }, user, false);
+  return { success: true, id };
+}
+/** المعلمون الذين ليس لهم حصص في هذا اليوم (يوم راحتهم) — فقط لو الجدول موجود */
+function teachersFree_(date) {
+  const d = dayIndexOf_(date), tt = readSheet_('Timetable');
+  if (d < 0 || !tt.length) return {};
+  const busy = {}, out = {};
+  tt.forEach(t => { if (+t.Day === d) busy[String(t.Teacher_ID)] = 1; });
+  readSheet_('Teachers').forEach(t => { if (!busy[String(t.ID)]) out[String(t.ID)] = 1; });
+  return out;
+}
+/** اعتماد كشف حضور المعلمين ليوم: يكتب الحالة الرسمية للجميع (يستخدمها الاحتياط والتقارير والطباعة) */
+function approveTeacherDay_(data, user) {
+  const date = dateKey_(requireField_(data.date, 'اختر التاريخ'));
+  if (date > dateKey_(new Date())) throw new Error('لا يمكن اعتماد يوم لم يأتِ بعد');
+  const teachers = readSheet_('Teachers');
+  if (!teachers.length) throw new Error('لا يوجد معلمون');
+  const R = ciRules_(), att = findById_('Attendance', 'ATT-' + date + '-TEACHERS');
+  const rec = att ? parseJson_(att.Records, {}) : {}, inTimes = {};
+  readSheet_('CheckIns').forEach(r => { if (String(r.Date).slice(0, 10) === date) inTimes[String(r.Teacher_ID)] = ciTime(r, 'In'); });
+  const codes = ciApproveCodes(teachers.map(t => String(t.ID)), rec, inTimes, R, R.rest ? teachersFree_(date) : {});
+  teacherCodes_(date, codes, user, true);
+  const n = c => Object.keys(codes).filter(k => codes[k] === c).length;
+  return { success: true, absent: n('غ'), late: n('ت'), excused: n('ع'), present: teachers.length - n('غ') - n('ع') };
 }
 
 /* ====================== الامتحانات والدرجات ====================== */
@@ -1955,6 +2166,7 @@ function saveSettings_(data) {
     if (k === 'School_Address') v = clean_(v).slice(0, 200);
     if (k === 'Vice_Principal') v = clean_(v).slice(0, 100);
     if (k === 'Form_Head') v = formHead_(v);
+    if (k === 'Check_Rules') v = checkRulesSave_(v);
     if (k === 'Periods_Per_Day') {
       const n = Math.floor(num_(v));
       if (n < 1 || n > 12) throw new Error('عدد الحصص اليومية يجب أن يكون من 1 إلى 12');
@@ -2561,7 +2773,7 @@ function loadDemoData_() {
   return { success: true };
 }
 
-const api = { ACTIONS: Object.keys(FB_ACTIONS_), dayPlan: dayPlan_, PAGES, LEVEL_NAMES, ROLE_PERMS, cleanPerms: cleanPerms_, can: can_, userPerms: userPerms_, permSheets: permSheets_, IMPORT_PAGE: IMPORT_PAGE_, CTL_SESSIONS: CTL_SESSIONS_, EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, FORM_OPTS: FORM_OPTS_, FORM_HEAD_COLORS: FORM_HEAD_COLORS_, LOGO_MAX: LOGO_MAX_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_, gradeName: gradeName_, gradeNo: gradeNo_, nidInfo: nidInfo_ };
+const api = { ACTIONS: Object.keys(FB_ACTIONS_), dayPlan: dayPlan_, PAGES, LEVEL_NAMES, ROLE_PERMS, cleanPerms: cleanPerms_, can: can_, userPerms: userPerms_, permSheets: permSheets_, IMPORT_PAGE: IMPORT_PAGE_, CTL_SESSIONS: CTL_SESSIONS_, EXAM_CATEGORIES, INACTIVE, IMPORT_SECTIONS: IMPORT_SECTIONS_, IMPORT_ROLES: IMPORT_ROLES_, run: fbRun_, norm: fbNorm_, ciRules, ciInside, ciLateMin, ciEarlyMin, ciClock, ciTime, ciApproveCodes, geoDist, hmMin: hmMin_, CI_LEAVES: CI_LEAVES_, FORM_OPTS: FORM_OPTS_, FORM_HEAD_COLORS: FORM_HEAD_COLORS_, LOGO_MAX: LOGO_MAX_, SHEETS: SHEETS, KEY_COLS: KEY_COLS, FULL_SHEETS: FULL_SHEETS, DATED_SHEETS: DATED_SHEETS, PERMS: PERMS, ROLES: ROLES, ATT_CODES: ATT_CODES, clean: clean_, gradeName: gradeName_, gradeNo: gradeNo_, nidInfo: nidInfo_ };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else root.SchoolEngine = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -205,7 +205,7 @@ function openPrint(title, head, body) {
   fontsReady().then(() => setTimeout(() => window.print(), 80));
   return true;
 }
-const EMPTY_DATA = () => ({ Classes: [], Subjects: [], Teachers: [], Students: [], Assignments: [], Timetable: [], Assignments_X: [], Timetable_X: [], Attendance: [], Exams: [], FeePlans: [], FeePayments: [], Expenses: [], Users: [], Settings: [], Substitutes: [], Warnings: [], Duties: [], Control: [], Forms: [], Letters: [] });
+const EMPTY_DATA = () => ({ Classes: [], Subjects: [], Teachers: [], Students: [], Assignments: [], Timetable: [], Assignments_X: [], Timetable_X: [], Attendance: [], Exams: [], FeePlans: [], FeePayments: [], Expenses: [], Users: [], Settings: [], Substitutes: [], Warnings: [], Duties: [], Control: [], Forms: [], Letters: [], CheckIns: [] });
 /** حالات الطالب غير النشط */
 const INACTIVE = { 'منقول': 1, 'متخرج': 1 };
 /**
@@ -268,14 +268,16 @@ const idb = {
 const KEY_COLS = { Users: 'Username', Settings: 'Key' };
 /** عمليات تُحفظ فوراً على الجهاز وتُرسل في الخلفية (تنتظر في طابور لو النت مقطوع) */
 const QUEUED = { saveAttendance: 'Attendance', saveExam: 'Exams', saveFeePayment: 'FeePayments', saveExpense: 'Expenses' };
-const DATED_SHEETS = ['Attendance', 'Exams', 'FeePayments', 'Expenses', 'Letters'];
+const DATED_SHEETS = ['Attendance', 'Exams', 'FeePayments', 'Expenses', 'Letters', 'CheckIns'];
 /* ---- العمل بدون إنترنت ----
  * كل عملية بيانات تُنفَّذ على الجهاز بنفس محرك الخادم (engine.js) ونفس أرقام السجلات (رقم الطلب)، وتُحفظ في طابور
  * وتُرسل بالترتيب عند عودة الاتصال. العرض = نسخة الخادم + ما لم يُرسل بعد.
  * SHADOW_: نسخة الخادم من الجداول التي عليها تعديلات لم تُرسل (باقي الجداول: this.data هي نسخة الخادم نفسها). */
 let SHADOW_ = {};
-/** عمليات المحرك تعمل بدون اتصال؛ حسابات الدخول والتصدير الكامل ولوحة المنصة تحتاج الخادم */
-const canQueue_ = a => !!(window.SchoolEngine && SchoolEngine.ACTIONS.indexOf(a) >= 0);
+/** عمليات المحرك تعمل بدون اتصال؛ حسابات الدخول والتصدير الكامل ولوحة المنصة تحتاج الخادم،
+ *  وتسجيل المعلم لحضوره يحتاج الخادم أيضاً (بوقت الخادم لحظة التسجيل) */
+const NO_QUEUE_ = { checkIn: 1 };
+const canQueue_ = a => !NO_QUEUE_[a] && !!(window.SchoolEngine && SchoolEngine.ACTIONS.indexOf(a) >= 0);
 /** عملية أحدث لنفس السجل (مثل إعادة حفظ حضور نفس اليوم) تحل محل القديمة التي لم تُرسل */
 function queueKey_(action, d) {
   if (action === 'saveAttendance') return action + '|' + d.Date + '|' + (d.Kind === 'معلمين' ? '*' : d.Class_ID);

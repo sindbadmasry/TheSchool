@@ -26,8 +26,8 @@ service cloud.firestore {
     }
     // صلاحيات مخصصة لكل صفحة: مستند الدخول فيه w = الجداول المسموح الكتابة فيها (AttendanceT = حضور المعلمين) و rf = قراءة المالية
     function custom() { return 'w' in login(); }
-    // حضور المعلمين: مجموعة الشهر _T وأجزاؤها لو اتقسمت (_T~1, _T~2 ...)
-    function isTeacherAtt(sheet, bucket) { return sheet == 'Attendance' && bucket.matches('.*_T(~[0-9]+)?$'); }
+    // حضور المعلمين: مجموعة الشهر _T وأجزاؤها لو اتقسمت (_T~1, _T~2 ...)، وتسجيلات الحضور بالتطبيق (CheckIns) بنفس الصلاحية
+    function isTeacherAtt(sheet, bucket) { return sheet == 'CheckIns' || (sheet == 'Attendance' && bucket.matches('.*_T(~[0-9]+)?$')); }
     function customWrite(sheet, bucket) {
       return (isTeacherAtt(sheet, bucket) && 'AttendanceT' in login().w)
         || (!isTeacherAtt(sheet, bucket) && sheet in login().w);
@@ -36,7 +36,7 @@ service cloud.firestore {
       return isAdminIn(sid)
         || (activeIn(sid) && role() != 'admin' && custom() && customWrite(sheet, bucket))
         // الإداري (السكرتير): ومنها النماذج وسجل الصادر والوارد
-        || (activeIn(sid) && !custom() && role() == 'staff' && sheet in ['Students', 'Attendance', 'Exams', 'FeePayments', 'Expenses', 'Substitutes', 'Warnings', 'Duties', 'Control', 'Forms', 'Letters'])
+        || (activeIn(sid) && !custom() && role() == 'staff' && sheet in ['Students', 'Attendance', 'Exams', 'FeePayments', 'Expenses', 'Substitutes', 'Warnings', 'Duties', 'Control', 'Forms', 'Letters', 'CheckIns'])
         // المعلم: الحضور (بدون حضور المعلمين) والدرجات فقط
         || (activeIn(sid) && !custom() && role() == 'teacher' && ((sheet == 'Attendance' && !isTeacherAtt(sheet, bucket)) || sheet == 'Exams'));
     }
@@ -45,6 +45,45 @@ service cloud.firestore {
     }
     function canReadRegisterIn(sid) {
       return isAdminIn(sid) || (activeIn(sid) && custom() && login().get('rl', false) == true) || (activeIn(sid) && !custom() && isStaffIn(sid));
+    }
+
+    // ================= تسجيل حضور المعلمين بالتطبيق (CheckIns) =================
+    // مستند لكل (شهر × معلم) اسمه 2026-01_كود-المعلم. من يرى حضور المعلمين يقرأ الكل، وكل معلم يقرأ مستنداته هو فقط.
+    function myTeacher() { return login().get('teacherId', ''); }
+    function ownCheckIns(bucket) { return myTeacher() is string && myTeacher() != '' && bucket.size() > 8 && bucket[7:bucket.size()] == '_' + myTeacher(); }
+    function canReadCheckInsIn(sid, sheet, bucket) {
+      return sheet != 'CheckIns' || isAdminIn(sid)
+        || (activeIn(sid) && custom() && (login().get('rc', false) == true || 'AttendanceT' in login().w))
+        || (activeIn(sid) && !custom() && isStaffIn(sid))
+        || (activeIn(sid) && ownCheckIns(bucket));
+    }
+    // المعلم يسجّل حضوره وانصرافه بنفسه: صفه هو فقط، لليوم فقط، مرة واحدة، وبوقت الخادم (لا يمكن التقديم أو التأخير)
+    function pad2(n) { return n < 10 ? '0' + string(n) : string(n); }
+    function ciT(h) { return request.time + duration.value(h, 'h'); }
+    function ciMonth(h) { return string(ciT(h).year()) + '-' + pad2(ciT(h).month()); }
+    function ciDay(h) { return ciMonth(h) + '-' + pad2(ciT(h).day()); }
+    // الوقت المسجّل = وقت الخادم بفرق 3 دقائق على الأكثر
+    function ciNow(ms) { return ms is int && math.abs(ms - request.time.toMillis()) <= 180000; }
+    function ciRow(bucket, tid, month, day) {
+      let k = 'CI-' + day + '-' + tid;
+      let nw = request.resource.data;
+      let old = resource == null ? {} : resource.data.get('rows', {});
+      let r = nw.rows[k];
+      return bucket == month + '_' + tid
+        && nw.keys().hasOnly(['v', 'm', 'rows']) && nw.m == month
+        && nw.rows.diff(old).affectedKeys().hasOnly([k])
+        && r.ID == k && r.Date == day && r.Teacher_ID == tid
+        && (!(k in old)
+          // أول تسجيل لليوم: حضور فقط، بدون أي حقل للإدارة
+          ? (ciNow(r.In_Ms) && r.In != '' && r.In_By == '' && r.Out == '' && r.Out_Ms == '' && r.Out_By == '' && r.Leave == '' && r.Note == '' && r.By == '')
+          // الحضور لو لم يُسجَّل بعد، أو الانصراف بعد الحضور ولم يُسجَّل بعد
+          : ((old[k].In == '' && r.diff(old[k]).affectedKeys().hasOnly(['In', 'In_Ms', 'In_Dist', 'In_Acc', 'In_Far', 'In_Why', 'Updated_At']) && ciNow(r.In_Ms) && r.In != '')
+            || (old[k].In != '' && old[k].Out == '' && r.diff(old[k]).affectedKeys().hasOnly(['Out', 'Out_Ms', 'Out_Dist', 'Out_Acc', 'Out_Far', 'Out_Why', 'Updated_At']) && ciNow(r.Out_Ms) && r.Out != '')));
+    }
+    // اليوم بتوقيت المدرسة: نقبل تاريخ UTC حتى UTC+4 (مصر والخليج)
+    function selfCheckIn(sid, sheet, bucket) {
+      return sheet == 'CheckIns' && activeIn(sid) && myTeacher() is string && myTeacher() != ''
+        && (ciRow(bucket, myTeacher(), ciMonth(0), ciDay(0)) || ciRow(bucket, myTeacher(), ciMonth(4), ciDay(4)));
     }
 
     // ================= المنصة =================
@@ -97,8 +136,9 @@ service cloud.firestore {
       allow get, create: if activeIn('') && id.matches(request.auth.uid + '_.+');
     }
     match /data/{sheet}/buckets/{bucket} {
-      allow read: if activeIn('') && (!isFinance(sheet) || canReadFinanceIn('')) && (!isRegister(sheet) || canReadRegisterIn(''));
+      allow read: if activeIn('') && (!isFinance(sheet) || canReadFinanceIn('')) && (!isRegister(sheet) || canReadRegisterIn('')) && canReadCheckInsIn('', sheet, bucket);
       allow write: if canWriteIn('', sheet, bucket) || (sheet == 'Settings' && setupBatch());
+      allow create, update: if selfCheckIn('', sheet, bucket);
     }
 
     // ================= حسابات الدخول (كل المدارس) =================
@@ -158,8 +198,9 @@ service cloud.firestore {
       }
       // بيانات المدرسة: أعضاؤها فقط (المالك لا يقرؤها)
       match /data/{sheet}/buckets/{bucket} {
-        allow read: if activeIn(sid) && subRead(sid) && (!isFinance(sheet) || canReadFinanceIn(sid)) && (!isRegister(sheet) || canReadRegisterIn(sid));
+        allow read: if activeIn(sid) && subRead(sid) && (!isFinance(sheet) || canReadFinanceIn(sid)) && (!isRegister(sheet) || canReadRegisterIn(sid)) && canReadCheckInsIn(sid, sheet, bucket);
         allow write: if (canWriteIn(sid, sheet, bucket) && subWrite(sid)) || (sheet == 'Settings' && ownerSetup(sid));
+        allow create, update: if selfCheckIn(sid, sheet, bucket) && subWrite(sid);
       }
     }
   }

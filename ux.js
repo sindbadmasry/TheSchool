@@ -357,7 +357,7 @@ function uxTools() {
       let l = [], cur = '';
       if (id === 'attendance') {
         cur = this.attView;
-        l = [['take', 'تسجيل الحضور', 'fa-clipboard-check'], ['report', 'التقارير', 'fa-chart-pie'], this.can('subs') && ['subs', 'الاحتياط', 'fa-people-arrows'], this.can('warn') && ['warn', 'الإنذارات', 'fa-triangle-exclamation']];
+        l = [['take', 'تسجيل الحضور', 'fa-clipboard-check'], ['report', 'التقارير', 'fa-chart-pie'], this.can('tattendance') && ['tci', 'حضور المعلمين', 'fa-user-clock'], this.can('subs') && ['subs', 'الاحتياط', 'fa-people-arrows'], this.can('warn') && ['warn', 'الإنذارات', 'fa-triangle-exclamation']];
       } else if (id === 'timetable') {
         cur = this.ttView;
         l = [['grid', 'الجدول', 'fa-table-cells'], this.can('plan') && ['plan', 'خطة الحصص', 'fa-list-check'], ['duty', 'الإشراف', 'fa-person-chalkboard'], this.can('plan') && ['quota', 'النصاب', 'fa-scale-balanced']];
@@ -404,6 +404,9 @@ function uxTools() {
       cmd(this.can('students', 'e'), 'stu', 'طالب جديد', 'fa-user-plus', () => { this.goTab('students'); this.openStudentModal(); });
       cmd(this.can('timetable', 'e'), 'gen', 'توليد الجدول تلقائياً', 'fa-wand-magic-sparkles', () => { this.goTab('timetable'); this.ttView = 'grid'; this.openGenerate(); });
       cmd(this.can('attendance', 'e'), 'att', 'تسجيل حضور اليوم', 'fa-clipboard-check', () => this.openAttFor(this.attForm.classId));
+      cmd(this.ciCanSelf, 'ciMe', 'تسجيل حضوري / انصرافي', 'fa-fingerprint', () => this.ciOpen());
+      cmd(this.ciCanBoard, 'ciBoard', 'كشف حضور المعلمين اليوم', 'fa-user-clock', () => this.openCiBoard(this.today()));
+      cmd(this.isStaff && this.can('attendance'), 'msg', 'رسائل أولياء الأمور (واتساب)', 'fa-comments', () => this.openMsg('absent'));
       cmd(this.can('finance', 'e') && !this.isGovFees, 'pay', 'تحصيل مصروفات', 'fa-money-bill-wave', () => { this.goTab('finance'); this.openPayModal(); });
       cmd(this.isAdmin, 'backup', 'تنزيل نسخة احتياطية', 'fa-download', () => this.doBackup());
       cmd(this.isAdmin, 'wiz', 'معالج إعداد المدرسة', 'fa-rocket', () => this.wizOpen());
@@ -484,8 +487,13 @@ function uxTools() {
           const miss = this.missingClasses;
           if (miss.length) add('warn', 'att', 'fa-clipboard-check', miss.length === this.classes.length ? 'لم يُسجَّل حضور أي فصل اليوم' : miss.length + ' فصل لم يُسجَّل حضورها اليوم', list(miss.map(c => c.Name), 6), 'سجّل الآن', () => this.openAttFor(miss[0].ID));
         }
-        if (this.can('tattendance', 'e') && this.data.Teachers.length && !this.data.Attendance.some(r => r.Kind === 'معلمين' && r.Date === this.today()))
-          add('warn', 'tatt', 'fa-chalkboard-user', 'لم يُسجَّل حضور المعلمين اليوم', 'سجّل الغياب أولاً حتى يظهر الاحتياط المطلوب', 'سجّل الآن', () => this.openTeacherAtt());
+        if (this.can('tattendance', 'e') && this.data.Teachers.length) {
+          const tr = this.data.Attendance.find(r => r.Kind === 'معلمين' && r.Date === this.today());
+          // تسجيل الحضور بالتطبيق: التذكير يفتح كشف حضور المعلمين حتى يُعتمد (والشاشة القديمة كما هي من تسجيل الحضور ← المعلمين)
+          if (this.ciR.on && (!tr || String(tr.Live) === '1'))
+            add('warn', 'tatt', 'fa-user-clock', tr ? 'كشف حضور المعلمين اليوم لم يُعتمد بعد' : 'لم يُسجَّل حضور المعلمين اليوم', 'حضر ' + this.ciTodayBadge.replace('/', ' من ') + ' — اعتمد الكشف حتى يظهر الاحتياط المطلوب', 'الكشف', () => this.openCiBoard(this.today()));
+          else if (!tr) add('warn', 'tatt', 'fa-chalkboard-user', 'لم يُسجَّل حضور المعلمين اليوم', 'سجّل الغياب أولاً حتى يظهر الاحتياط المطلوب', 'سجّل الآن', () => this.openTeacherAtt());
+        }
         const subs = this.todoSubs;
         if (subs) add('warn', 'subs', 'fa-people-arrows', subs + ' حصة احتياط بدون بديل اليوم', 'حصص معلمين غائبين اليوم', 'وزّع الاحتياط', () => this.goSub('attendance', 'subs'));
       }
