@@ -686,6 +686,22 @@ function del(url) {
     const nSub = await D(() => document.body._x_dataStack[0].ctlSubjects.length);
     const nCards = (ex.match(/class="ec"/g) || []).length, nPages = (ex.match(/class="pg"/g) || []).length;
     assert(nCards === g0.n && nPages === Math.ceil(g0.n / 3) && ex.includes('كارت امتحان') && ex.includes('1001') && ex.includes('معمل العلوم') && (ex.match(/<tr>/g) || []).length === g0.n * (nSub + 2), 'exam cards ' + JSON.stringify({ nCards, nPages, nSub }));
+    // لا شيء مقطوع من الكارت مهما زاد عدد المواد (11 مادة كما في المدارس الحكومية)
+    for (const n of [nSub, 11, 14]) {
+      const [pop] = await Promise.all([page.waitForEvent('popup'), D(n => {
+        const a = document.body._x_dataStack[0], l = a.ctlSubjects, r = a.ctlRes.rows, o = a.ctlExamCards;
+        const many = Array.from({ length: n }, (_, i) => l[i % l.length]);
+        const gov = 'محافظة الجيزة — إدارة الصف التعليمية';
+        o.call(new Proxy(a, { get: (t, k) => k === 'ctlSubjects' ? many : k === 'govLine' ? gov : t[k] }));
+      }, n)]);
+      await pop.waitForLoadState();
+      await pop.setViewportSize({ width: 794, height: 1123 });
+      if (process.env.CAIRO_DIR) { const b = w => require('fs').readFileSync(path.join(process.env.CAIRO_DIR, 'cairo-arabic-' + w + '-normal.woff2')).toString('base64'); await pop.addStyleTag({ content: [700, 900].map(w => `@font-face{font-family:Cairo;font-weight:${w};src:url(data:font/woff2;base64,${b(w)})}`).join('') }); await pop.evaluate(() => document.fonts.ready); }
+      const cut = await pop.evaluate(() => [...document.querySelectorAll('.ec')].filter(c => { const box = c.querySelector('.in').getBoundingClientRect(); return [...c.querySelectorAll('.in *')].some(x => x.getBoundingClientRect().bottom > box.bottom - 4) || c.querySelector('table').getBoundingClientRect().bottom > c.querySelector('.sg').getBoundingClientRect().top + 1 || c.querySelector('.rl').getBoundingClientRect().top < c.querySelectorAll('.kv')[1].getBoundingClientRect().bottom; }).length);
+      if (SHOTS) { await pop.screenshot({ path: path.join(SHOTS, 'f17c-cards-' + n + '.png') }); }
+      await pop.close();
+      assert(!cut, 'exam card clipped with ' + n + ' subjects: ' + cut);
+    }
     const tm = await D(() => { const a = document.body._x_dataStack[0]; return [a.ctlExamTime('8:30 - 11'), a.ctlExamTime('9 - 10:30'), a.ctlExamTime('12 - 1')]; });
     assert(tm[0].from === '8:30' && tm[0].to === '11:00' && tm[0].dur === 'ساعتان ونصف' && tm[1].dur === 'ساعة ونصف' && tm[2].to === '13:00' && tm[2].dur === 'ساعة', JSON.stringify(tm));
     // معاينة Excel قبل التنزيل (وحتى لو لا توجد بيانات)
