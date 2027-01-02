@@ -209,6 +209,53 @@ function layoutToSheet_(rootEl, ws) {
 }
 
 /* ---- معاينة أي ملف Excel قبل تنزيله (حتى لو لا توجد بيانات) ---- */
+/** رسم شيت ExcelJS كجدول HTML بألوانه الأصلية: الخلفية، الخط (حجم/لون/عريض)، الحدود، المحاذاة، الدمج، عرض الأعمدة وارتفاع الصفوف */
+const XP_THEME_ = ['FFFFFF', '000000', 'E7E6E6', '44546A', '4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47'];
+function xpColor_(c) {
+  if (!c) return '';
+  if (c.argb) { const v = String(c.argb); return '#' + (v.length === 8 ? v.slice(2) : v); }
+  if (c.theme !== undefined && XP_THEME_[c.theme]) return '#' + XP_THEME_[c.theme];
+  return '';
+}
+function xpSheetHtml_(ws) {
+  const esc = t => String(t).replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));
+  const rows = ws.rowCount, cols = ws.columnCount;
+  if (!rows || !cols) return '<p class="xp-e">الورقة فارغة</p>';
+  // الدمج: الخلية الأولى تأخذ rowspan/colspan والباقي يُخفى
+  const span = {}, hide = {};
+  Object.values((ws._merges) || {}).forEach(m => {
+    const r = m.model || m; if (!r || !r.top) return;
+    span[r.top + ':' + r.left] = [r.bottom - r.top + 1, r.right - r.left + 1];
+    for (let y = r.top; y <= r.bottom; y++) for (let x = r.left; x <= r.right; x++) if (y !== r.top || x !== r.left) hide[y + ':' + x] = 1;
+  });
+  const bd = b => { if (!b || !b.style) return ''; const w = /medium|double/.test(b.style) ? 2 : /thick/.test(b.style) ? 3 : 1; return w + 'px ' + (/dash|dot/.test(b.style) ? 'dashed' : 'solid') + ' ' + (xpColor_(b.color) || '#000'); };
+  let h = '<table class="xp-x"><colgroup>';
+  for (let x = 1; x <= cols; x++) { const w = ws.getColumn(x).width || 9; h += '<col style="width:' + Math.round(w * 7 + 5) + 'px">'; }
+  h += '</colgroup>';
+  for (let y = 1; y <= rows; y++) {
+    const row = ws.getRow(y);
+    h += '<tr' + (row.height ? ' style="height:' + Math.round(row.height * 1.33) + 'px"' : '') + '>';
+    for (let x = 1; x <= cols; x++) {
+      if (hide[y + ':' + x]) continue;
+      const c = row.getCell(x), st = [], f = c.font || {}, fill = c.fill, al = c.alignment || {}, b = c.border || {};
+      if (fill && fill.type === 'pattern' && fill.pattern !== 'none') { const bg = xpColor_(fill.fgColor) || xpColor_(fill.bgColor); if (bg) st.push('background:' + bg); }
+      if (f.bold) st.push('font-weight:800'); if (f.italic) st.push('font-style:italic');
+      if (f.size) st.push('font-size:' + Math.round(f.size * 1.33) + 'px');
+      const fc = xpColor_(f.color); if (fc) st.push('color:' + fc);
+      if (al.horizontal) st.push('text-align:' + ({ left: 'left', right: 'right', center: 'center', centerContinuous: 'center' }[al.horizontal] || 'center'));
+      if (al.vertical) st.push('vertical-align:' + ({ top: 'top', middle: 'middle', bottom: 'bottom' }[al.vertical] || 'middle'));
+      if (al.wrapText) st.push('white-space:pre-wrap');
+      ['top', 'bottom', 'left', 'right'].forEach(k => { const v = bd(b[k]); if (v) st.push('border-' + k + ':' + v); });
+      let v = c.value;
+      if (v && typeof v === 'object') v = v.richText ? v.richText.map(t => t.text).join('') : v.result !== undefined ? v.result : v.text !== undefined ? v.text : v instanceof Date ? v.toISOString().slice(0, 10) : '';
+      const sp = span[y + ':' + x];
+      h += '<td' + (sp ? (sp[0] > 1 ? ' rowspan="' + sp[0] + '"' : '') + (sp[1] > 1 ? ' colspan="' + sp[1] + '"' : '') : '') + (st.length ? ' style="' + st.join(';') + '"' : '') + '>' + (v === null || v === undefined ? '' : esc(v)) + '</td>';
+    }
+    h += '</tr>';
+  }
+  return h + '</table>';
+}
+
 /** الملف نفسه خارج بيانات Alpine (حتى لا يُغلَّف في Proxy) */
 let XP_BLOB_ = null;
 function xlsxPreviewTools() {
@@ -224,12 +271,10 @@ function xlsxPreviewTools() {
         return;
       }
       try {
-        const X = await loadScriptOnce(XLSX_URL, 'XLSX');
-        const wb = X.read(new Uint8Array(await blob.arrayBuffer()), { type: 'array' });
-        this.xp.sheets = wb.SheetNames.map(n => {
-          const ws = wb.Sheets[n], has = ws['!ref'] && ws['!ref'] !== 'A1' || (ws.A1 && ws.A1.v !== undefined);
-          return { name: n, html: has ? X.utils.sheet_to_html(ws, { header: '', footer: '' }).replace(/ id="[^"]*"/g, '') : '<p class="xp-e">الورقة فارغة</p>' };
-        });
+        const ExcelJS = await loadScriptOnce(EXCELJS_URL, 'ExcelJS');
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(await blob.arrayBuffer());
+        this.xp.sheets = wb.worksheets.map(ws => ({ name: ws.name, html: xpSheetHtml_(ws) }));
         if (!this.xp.sheets.length) this.xp.sheets = [{ name: 'ورقة', html: '<p class="xp-e">الملف فارغ</p>' }];
       } catch (e) {
         this.xp.sheets = [{ name: 'ورقة', html: '<p class="xp-e">تعذّرت المعاينة، يمكنك تنزيل الملف مباشرة</p>' }];

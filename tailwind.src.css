@@ -442,3 +442,7 @@ html.dark .fd-stage { background: #070b14; }
 .xp-view th { background: #eef2ff; font-weight: 800; }
 .xp-view tr:first-child td { background: #eef2ff; font-weight: 800; }
 .xp-view .xp-e { padding: 40px; text-align: center; color: #94a3b8; font-weight: 700; }
+/* معاينة بألوان الشيت الأصلية: الخلايا بلا حدود افتراضية (حدود الشيت نفسها فقط) */
+.xp-view table.xp-x { min-width: 0; table-layout: fixed; font-family: Calibri, Arial, sans-serif; }
+.xp-view table.xp-x td { border: 1px solid #eef2f7; background: transparent; padding: 2px 4px; color: #000; font-weight: 400; vertical-align: bottom; overflow: hidden; }
+.xp-view table.xp-x tr:first-child td { background: transparent; font-weight: 400; }
