@@ -2714,8 +2714,8 @@ function del(url) {
     await synced();
     await page.waitForSelector('[data-ci-me]', { state: 'visible' });
     await shot('f70b-ci-home');
-    const me0 = await A(() => { const a = document.body._x_dataStack[0]; return { st: a.ciMe.st, can: a.ciCanSelf, board: a.ciCanBoard, tile: document.querySelector('[data-home-ci]').textContent.trim(), qs: a.qsPages.some(p => p.key === 'c:ciMe'), first: document.querySelector('[data-ci-me]').compareDocumentPosition(document.getElementById('myDay')) & 4 }; });
-    assert(me0.can && !me0.board && /تسجيل حضوري/.test(me0.tile) && me0.qs && me0.first && ['waiting', 'missing'].includes(me0.st), JSON.stringify(me0));
+    const me0 = await A(() => { const a = document.body._x_dataStack[0]; return { st: a.ciMe.st, can: a.ciCanSelf, board: a.ciCanBoard, tile: !!document.querySelector('[data-home-ci]').offsetParent, qs: a.qsPages.some(p => p.key === 'c:ciMe'), first: document.querySelector('[data-ci-me]').compareDocumentPosition(document.getElementById('myDay')) & 4 }; });
+    assert(me0.can && !me0.board && !me0.tile && me0.qs && me0.first && ['waiting', 'missing'].includes(me0.st), JSON.stringify(me0));
     await page.click('[data-ci-go]');
     await page.waitForSelector('[data-ci-sheet] [data-ci-clock]', { state: 'visible' });
     await page.waitForSelector('[data-ci-loc][data-lvl="ok"]', { timeout: 25000 });
