@@ -207,3 +207,40 @@ function layoutToSheet_(rootEl, ws) {
   place(rootEl, 1, 1, W);
   for (let c = 1; c <= W; c++) ws.getColumn(c).width = gapCols[c] && !colW[c] ? 2.5 : Math.min(60, Math.round((colW[c] || 12) * 10) / 10);
 }
+
+/* ---- معاينة أي ملف Excel قبل تنزيله (حتى لو لا توجد بيانات) ---- */
+/** الملف نفسه خارج بيانات Alpine (حتى لا يُغلَّف في Proxy) */
+let XP_BLOB_ = null;
+function xlsxPreviewTools() {
+  return {
+    xp: { show: false, name: '', sheets: [], tab: 0, empty: false, msg: '', busy: false },
+    /** blob = الملف الجاهز (أو null لو لا توجد بيانات)؛ html = شكل الكشف الفارغ إن وجد */
+    async xpOpen(blob, name, html, msg) {
+      XP_BLOB_ = blob;
+      this.xp = { show: true, name: String(name || 'ملف Excel.xlsx'), sheets: [], tab: 0, empty: !blob, msg: '', busy: !!blob };
+      if (!blob) {
+        this.xp.msg = (msg && !/تم تنزيل/.test(msg) ? msg + ' — ' : '') + 'لا توجد بيانات في هذا الملف بعد؛ هذه معاينة لشكله، وسيمتلئ عند إدخال البيانات.';
+        this.xp.sheets = [{ name: 'معاينة', html: html || '<table><tr><th>لا توجد بيانات</th></tr><tr><td>&nbsp;</td></tr></table>' }];
+        return;
+      }
+      try {
+        const X = await loadScriptOnce(XLSX_URL, 'XLSX');
+        const wb = X.read(new Uint8Array(await blob.arrayBuffer()), { type: 'array' });
+        this.xp.sheets = wb.SheetNames.map(n => {
+          const ws = wb.Sheets[n], has = ws['!ref'] && ws['!ref'] !== 'A1' || (ws.A1 && ws.A1.v !== undefined);
+          return { name: n, html: has ? X.utils.sheet_to_html(ws, { header: '', footer: '' }).replace(/ id="[^"]*"/g, '') : '<p class="xp-e">الورقة فارغة</p>' };
+        });
+        if (!this.xp.sheets.length) this.xp.sheets = [{ name: 'ورقة', html: '<p class="xp-e">الملف فارغ</p>' }];
+      } catch (e) {
+        this.xp.sheets = [{ name: 'ورقة', html: '<p class="xp-e">تعذّرت المعاينة، يمكنك تنزيل الملف مباشرة</p>' }];
+      } finally { this.xp.busy = false; }
+    },
+    xpDownload() {
+      if (!XP_BLOB_) return;
+      this.saveBlob(XP_BLOB_, this.xp.name, true);
+      this.notify('تم تنزيل ' + this.xp.name);
+      this.xpClose();
+    },
+    xpClose() { this.xp.show = false; XP_BLOB_ = null; }
+  };
+}

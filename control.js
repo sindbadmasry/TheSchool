@@ -1097,7 +1097,10 @@ function controlTools() {
     async ctlExport(kind, fmt) {
       if (this.ctl.busy) return;
       const spec = this.reportSpec(kind);
-      if (!spec || !spec.sheets.length || spec.sheets.every(sh => !sh.rows.length)) return this.notify('لا توجد بيانات لهذا الكشف', 'error');
+      if (!spec || !spec.sheets.length || spec.sheets.every(sh => !sh.rows.length)) {
+        if (fmt === 'xlsx') return this.xpOpen(null, ((spec && spec.file) || 'ملف Excel') + '.xlsx', spec ? this.reportHtml(spec) : '');
+        return this.notify('لا توجد بيانات لهذا الكشف', 'error');
+      }
       this.ctl.busy = kind + ':' + fmt;
       try {
         if (fmt === 'xlsx') await this.exportExcel(spec);
@@ -1227,8 +1230,63 @@ function controlTools() {
       this.ctlPrintDoc('ملصقات أرقام الجلوس', css + `<div class="g">${rows.map(card).join('')}</div>`);
     },
 
+    /** "8:30 - 10" ← {from:'8:30', to:'10:00', dur:'ساعة ونصف'} */
+    ctlExamTime(t) {
+      const m = String(t || '').match(/(\d{1,2})(?:[:.](\d{1,2}))?\s*[-–—إلى]+\s*(\d{1,2})(?:[:.](\d{1,2}))?/);
+      if (!m) return { from: String(t || ''), to: '', dur: '' };
+      const a = +m[1] * 60 + +(m[2] || 0); let b = +m[3] * 60 + +(m[4] || 0);
+      if (b <= a) b += 12 * 60;
+      const f = x => Math.floor(x / 60) % 24 + ':' + String(x % 60).padStart(2, '0'), d = b - a, h = Math.floor(d / 60), mi = d % 60;
+      const hs = h === 0 ? '' : h === 1 ? 'ساعة' : h === 2 ? 'ساعتان' : h + ' ساعات';
+      const ms = mi === 30 ? 'نصف' : mi === 15 ? 'ربع' : mi === 45 ? 'ثلاثة أرباع' : mi ? mi + ' دقيقة' : '';
+      return { from: f(a), to: f(b), dur: hs && ms ? hs + ' و' + ms : hs || (mi === 30 ? 'نصف ساعة' : mi === 15 ? 'ربع ساعة' : ms) };
+    },
+    /** كروت الامتحانات: 3 كروت في ورقة A4 — بيانات الطالب + جدول امتحاناته */
+    ctlExamCards() {
+      const rows = this.ctlRes.rows.filter(r => r.seat).sort((a, b) => a.seat - b.seat);
+      if (!rows.length) return this.notify('وزّع أرقام الجلوس أولاً', 'error');
+      const e = x => this.escape(x), rooms = (this.ctlCfg.com || {}).rooms || {};
+      const subs = this.ctlSubjects.slice().sort((a, b) => String(a.date || '9').localeCompare(String(b.date || '9')));
+      const day = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? AR_DAYS[new Date(d + 'T12:00:00').getDay()] : '';
+      const dt = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d.split('-').reverse().map(Number).join('/') : (d || '');
+      const table = '<table><tr><th rowspan="2">اليوم</th><th rowspan="2">التاريخ</th><th rowspan="2">المادة</th><th colspan="3">الوقت</th></tr><tr><th>من</th><th>إلى</th><th>الزمن</th></tr>'
+        + subs.map(sb => { const t = this.ctlExamTime(sb.time); return `<tr><td class="b">${e(day(sb.date))}</td><td dir="ltr">${e(dt(sb.date))}</td><td class="b s">${e(this.subjectName(sb.id))}</td><td dir="ltr">${e(t.from)}</td><td dir="ltr">${e(t.to)}</td><td>${e(t.dur)}</td></tr>`; }).join('') + '</table>';
+      const gov = this.govLine, p = this.principalName;
+      const card = r => `<div class="ec"><div class="in">
+        <div class="side">
+          <div class="hd">${gov ? e(gov).split(' — ').join('<br>') + '<br>' : ''}<b>${e(this.schoolName)}</b></div>
+          <div class="tt">كارت امتحان<small>${e(this.ctlSessionName())} — ${e(this.cg)}</small><small>العام الدراسي ${e(this.ctlYear)}</small></div>
+          <div class="nm"><span>اسم الطالب</span><b>${e(r.name)}</b></div>
+          <div class="kv"><div class="seat"><span>رقم الجلوس</span><b>${r.seat}</b></div><div><span>رقم اللجنة</span><b>${e(r.com)}</b></div></div>
+          <div class="kv"><div><span>الفصل</span><b>${e(r.className)}</b></div><div><span>مقر اللجنة</span><b>${e(rooms[r.com] || '—')}</b></div></div>
+        </div>
+        <div class="main">${table}
+          <ul class="rl"><li>الحضور قبل موعد الامتحان بوقت كافٍ ومعك هذا الكارت</li><li>الالتزام بالزي المدرسي</li><li>ممنوع اصطحاب الهاتف المحمول</li></ul>
+          <div class="sg"><div>رئيس الكنترول<span>..................</span></div><div class="st">خاتم المدرسة</div><div>مدير المدرسة<span>${p ? e(p) : '..................'}</span></div></div>
+        </div></div></div>`;
+      const css = `<style>.pg{height:297mm;padding:5mm 7mm;display:flex;flex-direction:column;gap:0;page-break-after:always}.pg:last-child{page-break-after:auto}
+        .ec{height:95.6mm;padding:2.5mm 0;border-bottom:1px dashed #94a3b8}.ec:last-child{border-bottom:0}
+        .in{height:100%;display:flex;gap:3mm;border:2px solid #312e81;border-radius:4mm;padding:2.5mm;background:#fff;overflow:hidden}
+        .side{width:68mm;display:flex;flex-direction:column;gap:1.6mm;background:linear-gradient(#eef2ff,#f8fafc);border-radius:3mm;padding:2.5mm}
+        .hd{font-size:9px;font-weight:700;color:#475569;text-align:center;line-height:1.35}.hd b{font-size:11px;color:#1e1b4b}
+        .tt{background:#312e81;color:#fff;border-radius:2.5mm;text-align:center;font-weight:900;font-size:15px;padding:1.2mm;line-height:1.3}.tt small{display:block;font-size:9px;font-weight:700;opacity:.9}
+        .nm{background:#fff;border:1px solid #c7d2fe;border-radius:2mm;padding:1.2mm 2mm}.nm span,.kv span{display:block;font-size:8.5px;color:#64748b;font-weight:700}.nm b{font-size:12.5px;font-weight:900}
+        .kv{display:grid;grid-template-columns:1fr 1fr;gap:1.6mm}.kv>div{background:#fff;border:1px solid #c7d2fe;border-radius:2mm;padding:1mm 2mm;text-align:center}.kv b{font-size:11.5px;font-weight:900}
+        .kv .seat{background:#1e1b4b;border-color:#1e1b4b}.kv .seat span{color:#c7d2fe}.kv .seat b{color:#fff;font-size:17px}
+        .main{flex:1;display:flex;flex-direction:column;min-width:0}
+        table{width:100%;border-collapse:collapse;font-size:10.5px}th{background:#312e81;color:#fff;font-weight:800;padding:1mm;border:1px solid #312e81}
+        td{border:1px solid #c7d2fe;padding:1mm;text-align:center;font-weight:600}tr:nth-child(odd) td{background:#f5f3ff}td.b{font-weight:900}td.s{color:#1e1b4b}
+        .rl{margin:1.5mm 0 0;padding:0 4mm 0 0;font-size:8.5px;color:#475569;font-weight:700;line-height:1.45}
+        .sg{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;font-size:10px;font-weight:900;color:#1e1b4b}.sg span{display:block;font-size:9.5px;font-weight:700;color:#334155}
+        .sg .st{width:17mm;height:17mm;border:1.5px dashed #a5b4fc;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:7.5px;color:#818cf8;text-align:center}</style>`;
+      const pages = []; for (let i = 0; i < rows.length; i += 3) pages.push(rows.slice(i, i + 3));
+      this.ctlPrintDoc('كروت الامتحانات', css + pages.map(pg => `<div class="pg">${pg.map(card).join('')}</div>`).join(''));
+    },
+
     /* ================= التصدير ================= */
-    saveBlob(blob, name) {
+    saveBlob(blob, name, direct) {
+      // أي ملف Excel: معاينة أولاً ثم التنزيل من زر المعاينة
+      if (!direct && /\.xlsx$/i.test(name) && window.SCHOOL_XLSX_PREVIEW !== false) return this.xpOpen(blob, name);
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob); a.download = name;
       document.body.appendChild(a); a.click(); a.remove();

@@ -1048,7 +1048,7 @@ function schoolTools() {
       info['!cols'] = [{ wch: 110 }];
       X.utils.book_append_sheet(wb, ws, 'المعلمين');
       X.utils.book_append_sheet(wb, info, 'تعليمات');
-      X.writeFile(wb, (withData ? 'المعلمين-' + this.today() : 'نموذج-المعلمين') + '.xlsx');
+      this.saveBlob(new Blob([X.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), (withData ? 'المعلمين-' + this.today() : 'نموذج-المعلمين') + '.xlsx');
     },
     /** فصول من نص الخانة: أسماء فصول أو اسم صف (كل فصوله) */
     txClasses(v) {
@@ -1469,6 +1469,7 @@ function withTools(base) {
   if (typeof uxTools === 'function') Object.defineProperties(base, Object.getOwnPropertyDescriptors(uxTools()));
   if (typeof saasTools === 'function') Object.defineProperties(base, Object.getOwnPropertyDescriptors(saasTools()));
   if (typeof formsTools === 'function') Object.defineProperties(base, Object.getOwnPropertyDescriptors(formsTools()));
+  if (typeof xlsxPreviewTools === 'function') Object.defineProperties(base, Object.getOwnPropertyDescriptors(xlsxPreviewTools()));
   if (typeof checkinTools === 'function') Object.defineProperties(base, Object.getOwnPropertyDescriptors(checkinTools()));
   return base;
 }

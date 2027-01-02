@@ -200,7 +200,7 @@ function siteServer(dir) {
       await pop.close();
       const x = path.join(OUT, 'tt.xlsx');
       await app.evaluate(({ session }, f) => { session.defaultSession.once('will-download', (_e, item) => item.setSavePath(f)); }, x);
-      await A(() => { const a = document.body._x_dataStack[0]; a.toXlsx(() => a.printTT()); });
+      await A(() => { window.SCHOOL_XLSX_PREVIEW = false; const a = document.body._x_dataStack[0]; a.toXlsx(() => a.printTT()); });
       for (let i = 0; i < 100 && !(fs.existsSync(x) && fs.statSync(x).size > 1000); i++) await page.waitForTimeout(150);
       assert(fs.existsSync(x) && fs.readFileSync(x).slice(0, 2).toString() === 'PK', 'xlsx missing');
     });

@@ -435,3 +435,10 @@ html.dark .fd-stage { background: #070b14; }
 .fm-head-pv { background: #fff; color: #0f172a; border-radius: var(--r); border: 1px solid rgb(var(--line)); padding: 4mm 5mm; overflow: hidden; color-scheme: light; }
 .fm-sw { width: 2rem; height: 2rem; border-radius: 99px; border: 3px solid rgb(var(--bg-white)); box-shadow: 0 0 0 1.5px rgb(var(--line)); }
 .fm-sw.on { box-shadow: 0 0 0 2.5px rgb(var(--brand)); }
+
+/* معاينة ملف Excel */
+.xp-view table { border-collapse: collapse; font-size: 12px; min-width: 100%; }
+.xp-view td, .xp-view th { border: 1px solid #cbd5e1; padding: 4px 8px; white-space: pre-wrap; text-align: center; color: #0f172a; background: #fff; }
+.xp-view th { background: #eef2ff; font-weight: 800; }
+.xp-view tr:first-child td { background: #eef2ff; font-weight: 800; }
+.xp-view .xp-e { padding: 40px; text-align: center; color: #94a3b8; font-weight: 700; }

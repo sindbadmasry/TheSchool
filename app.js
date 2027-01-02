@@ -2172,7 +2172,7 @@ function schoolApp() {
         ws['!cols'] = def.cols.map(c => ({ wch: Math.max(12, c[1].length + 6) }));
         X.utils.book_append_sheet(wb, ws, def.sheet);
       });
-      X.writeFile(wb, (withData ? 'بيانات-المدرسة-' + this.today() : 'نموذج-استيراد-المدرسة') + '.xlsx');
+      this.saveBlob(new Blob([X.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), (withData ? 'بيانات-المدرسة-' + this.today() : 'نموذج-استيراد-المدرسة') + '.xlsx');
     },
     xlsCell(v, field, key) {
       if (v === undefined || v === null) return '';
@@ -2324,7 +2324,7 @@ function schoolApp() {
       const wb = X.utils.book_new();
       wb.Workbook = { Views: [{ RTL: true }] };
       X.utils.book_append_sheet(wb, ws, 'الدرجات');
-      X.writeFile(wb, ('درجات ' + x.Name + ' - ' + this.subjectName(x.Subject_ID) + ' - ' + this.className(x.Class_ID)).replace(/[\\/:*?"<>|]/g, '-') + '.xlsx');
+      this.saveBlob(new Blob([X.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), ('درجات ' + x.Name + ' - ' + this.subjectName(x.Subject_ID) + ' - ' + this.className(x.Class_ID)).replace(/[\\/:*?"<>|]/g, '-') + '.xlsx');
     },
     /** يقرأ أول ورقة فيها عمود "الدرجة" ويملأ الخانات (بدون حفظ) لتراجعها ثم تضغط حفظ */
     async readScoresXls(ev) {
@@ -2377,10 +2377,11 @@ function schoolApp() {
       try {
         await fn();
         const job = window.__xlsxJob;
-        if (!job) return;   // لم تُنشأ ورقة (مثلاً لا توجد بيانات — الرسالة ظهرت من دالة الطباعة)
+        // لم تُنشأ ورقة (لا توجد بيانات): معاينة فارغة توضح السبب
+        if (!job) { if (window.SCHOOL_XLSX_PREVIEW !== false) this.xpOpen(null, 'ملف Excel.xlsx', '', this.toast && this.toast.message); return; }
         const out = await job;
         this.saveBlob(out.blob, out.name);
-        this.notify('تم تنزيل ' + out.name);
+        if (window.SCHOOL_XLSX_PREVIEW === false) this.notify('تم تنزيل ' + out.name);
       } catch (e) {
         this.notify((e && e.message) || 'تعذر التصدير إلى Excel', 'error');
       } finally { window.__printTarget = ''; window.__xlsxJob = null; this.xlsxBusy = false; }

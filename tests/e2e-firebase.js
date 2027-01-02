@@ -35,6 +35,8 @@ function del(url) {
   const base = 'http://127.0.0.1:' + server.address().port + '/';
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
+  // تنزيل Excel مباشر في الاختبارات (المعاينة قبل التنزيل لها اختبار خاص في خطوة الكنترول)
+  await ctx.addInitScript(() => { window.SCHOOL_XLSX_PREVIEW = false; });
   const errors = global.__errs = [];
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push('pageerror: ' + e.message));
@@ -679,6 +681,28 @@ function del(url) {
     assert(cm.includes('معمل العلوم') && cm.includes('1001'), 'committees print');
     const cards = await printed(() => page.click('#ctlSeats button:has-text("ملصقات الجلوس")'), 'f17-seat-cards');
     assert((cards.match(/class="sc"/g) || []).length === g0.n, 'seat cards');
+    // كروت الامتحانات: 3 في كل ورقة A4، وفي كل كارت جدول امتحانات الطالب
+    const ex = await printed(() => page.click('[data-exam-cards]'), 'f17c-exam-cards');
+    const nSub = await D(() => document.body._x_dataStack[0].ctlSubjects.length);
+    const nCards = (ex.match(/class="ec"/g) || []).length, nPages = (ex.match(/class="pg"/g) || []).length;
+    assert(nCards === g0.n && nPages === Math.ceil(g0.n / 3) && ex.includes('كارت امتحان') && ex.includes('1001') && ex.includes('معمل العلوم') && (ex.match(/<tr>/g) || []).length === g0.n * (nSub + 2), 'exam cards ' + JSON.stringify({ nCards, nPages, nSub }));
+    const tm = await D(() => { const a = document.body._x_dataStack[0]; return [a.ctlExamTime('8:30 - 11'), a.ctlExamTime('9 - 10:30'), a.ctlExamTime('12 - 1')]; });
+    assert(tm[0].from === '8:30' && tm[0].to === '11:00' && tm[0].dur === 'ساعتان ونصف' && tm[1].dur === 'ساعة ونصف' && tm[2].to === '13:00' && tm[2].dur === 'ساعة', JSON.stringify(tm));
+    // معاينة Excel قبل التنزيل (وحتى لو لا توجد بيانات)
+    await D(() => { window.SCHOOL_XLSX_PREVIEW = true; });
+    await page.click('[data-xlsx="ctlExamCards"]');
+    await page.waitForSelector('[data-xp] [data-xp-view] table', { state: 'visible', timeout: 20000 });
+    assert(/كارت امتحان/.test(await page.textContent('[data-xp-view]')) && /كروت الامتحانات/.test(await page.textContent('[data-xp-name]')), 'xlsx preview');
+    await shot('f17d-xlsx-preview');
+    const [xdl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.click('[data-xp-dl]')]);
+    await page.waitForSelector('[data-xp]', { state: 'hidden' });
+    const xm = await D(() => document.body._x_dataStack[0].toast.message);
+    assert(/كروت الامتحانات\.xlsx/.test(xm) && require('fs').readFileSync(await xdl.path()).slice(0, 2).toString() === 'PK', 'preview download ' + xm);
+    await D(() => { const a = document.body._x_dataStack[0]; return a.toXlsx(() => a.notify('لا توجد بيانات', 'error')); });
+    await page.waitForSelector('[data-xp] [data-xp-empty]', { state: 'visible' });
+    assert(await page.isDisabled('[data-xp-dl]'), 'empty preview: no download');
+    await page.click('[data-xp] button:text-is("إغلاق")');
+    await D(() => { window.SCHOOL_XLSX_PREVIEW = false; });
     // لجان منفصلة بنين/بنات (إعادة توزيع بتأكيد)
     await page.click('#seatGender button:has-text("بنين وبنات منفصلة")');
     await page.click('#ctlSeatRun');
@@ -1109,6 +1133,7 @@ function del(url) {
 
   await step('قاعدة البيانات المدمجة: يتصل مباشرة بدون أي إعداد', async () => {
     const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+    await ctx2.addInitScript(() => { window.SCHOOL_XLSX_PREVIEW = false; });
     await ctx2.route(/www\.gstatic\.com\/firebasejs\/.*\/firebase-(\w+)-compat\.js/, r => r.fulfill({ contentType: 'text/javascript', body: fbJs(/firebase-(\w+)-compat/.exec(r.request().url())[1]) }));
     if (LIBS) {
       const nm = path.join(LIBS, 'node_modules');
@@ -2855,6 +2880,7 @@ function del(url) {
     // متصفح جديد بقاعدة بيانات مدمجة (موجّهة للمحاكي): مثل أي مدرسة تفتح الموقع
     const newCtx = async () => {
       const c = await browser.newContext({ viewport: { width: 1280, height: 860 }, serviceWorkers: 'block' });
+      await c.addInitScript(() => { window.SCHOOL_XLSX_PREVIEW = false; });
       await c.route(/www\.gstatic\.com\/firebasejs\/.*\/firebase-(\w+)-compat\.js/, r => r.fulfill({ contentType: 'text/javascript', body: fbJs(/firebase-(\w+)-compat/.exec(r.request().url())[1]) }));
       if (LIBS) {
         const nm = path.join(LIBS, 'node_modules');

@@ -1527,6 +1527,7 @@
         <div x-show="ctlCommittees.length" class="grid grid-cols-2 gap-2">
           <button @click="ctlExport('committees', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-print ml-1"></i> كشوف اللجان</button><button @click="toXlsx(() => ctlExport('committees', 'print'))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlExport"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           <button @click="ctlSeatCards()" class="btn btn-s text-xs"><i class="fa-solid fa-id-badge ml-1"></i> ملصقات الجلوس</button><button @click="toXlsx(() => ctlSeatCards())" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlSeatCards"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
+          <button @click="ctlExamCards()" class="btn btn-s text-xs" data-exam-cards><i class="fa-solid fa-address-card ml-1"></i> كروت الامتحانات</button><button @click="toXlsx(() => ctlExamCards())" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlExamCards"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           <button @click="ctlExport('seats', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-hashtag ml-1"></i> أرقام الجلوس للفصول</button><button @click="toXlsx(() => ctlExport('seats', 'print'))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlExport"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
           <button @click="ctlExport('comSummary', 'print')" class="btn btn-s text-xs"><i class="fa-solid fa-door-open ml-1"></i> بيان اللجان</button><button @click="toXlsx(() => ctlExport('comSummary', 'print'))" class="btn btn-s text-xs" title="تصدير Excel بنفس شكل الطباعة" data-xlsx="ctlExport"><i class="fa-solid fa-file-excel text-emerald-600"></i> <span>Excel</span></button>
         </div>
@@ -3876,6 +3877,27 @@
 </div>
 
 <!-- تسجيل يدوي لحضور معلم (الإدارة) -->
+<!-- معاينة ملف Excel قبل التنزيل -->
+<div x-show="xp.show" x-cloak class="fixed inset-0 z-[650] modal-ov flex items-end sm:items-center justify-center sm:p-4" @keydown.escape.window="xp.show && xpClose()" data-xp>
+  <div class="modal-box bg-white w-full sm:max-w-5xl rounded-t-[1.75rem] sm:rounded-[1.75rem] sheet max-h-[92vh] flex flex-col p-4 gap-3">
+    <div class="flex items-center justify-between gap-2">
+      <h3 class="font-black text-base min-w-0 truncate"><i class="fa-solid fa-file-excel text-emerald-600 ml-1"></i> معاينة: <span x-text="xp.name" data-xp-name></span></h3>
+      <button @click="xpClose()" class="text-slate-400 text-xl shrink-0" title="إغلاق"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div x-show="xp.empty" class="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5" data-xp-empty><i class="fa-solid fa-circle-info ml-1"></i><span x-text="xp.msg"></span></div>
+    <div x-show="xp.sheets.length > 1" class="seg overflow-x-auto no-scrollbar" data-xp-tabs>
+      <template x-for="(sh, i) in xp.sheets" :key="i"><button :class="xp.tab === i ? 'on' : ''" @click="xp.tab = i" x-text="sh.name" class="whitespace-nowrap"></button></template>
+    </div>
+    <div class="xp-view flex-1 overflow-auto rounded-xl border border-slate-200 bg-white min-h-[200px]" dir="rtl" data-xp-view>
+      <div x-show="xp.busy" class="p-10 text-center text-slate-400"><i class="fa-solid fa-spinner fa-spin text-2xl"></i></div>
+      <div x-show="!xp.busy" x-html="(xp.sheets[xp.tab] || {}).html || ''"></div>
+    </div>
+    <div class="flex gap-2 justify-end">
+      <button @click="xpClose()" class="btn btn-s">إغلاق</button>
+      <button @click="xpDownload()" :disabled="xp.empty || xp.busy" class="btn btn-p disabled:opacity-50" data-xp-dl><i class="fa-solid fa-download ml-1"></i> تنزيل Excel</button>
+    </div>
+  </div>
+</div>
 <div x-show="ciEd.show" x-cloak class="fixed inset-0 z-[610] modal-ov flex items-end sm:items-center justify-center sm:p-4" data-ci-edit-modal>
   <div class="modal-box bg-white w-full max-w-md rounded-t-[1.75rem] sm:rounded-[1.75rem] sheet p-5 max-h-[92vh] overflow-y-auto space-y-3">
     <div class="flex justify-between items-start gap-2">
